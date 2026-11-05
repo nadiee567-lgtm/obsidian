@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/img/logo.png" alt="OBSIDIAN" width="180">
+</p>
+
 # OBSIDIAN
 
 **An OSINT and reconnaissance framework: typed data, transforms, an interactive graph, and automatic risk correlation.**
@@ -6,7 +10,7 @@
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
 ![Python 3.14](https://img.shields.io/badge/python-3.14-3776ab)
-![Tests](https://img.shields.io/badge/tests-355%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-356%20passing-brightgreen)
 ![Transforms](https://img.shields.io/badge/transforms-114-orange)
 
 OBSIDIAN takes two ideas that already work — Maltego's model (entities you expand
@@ -71,7 +75,7 @@ username, wallet, and 17 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
-**Transform engine — 112 of them.** DNS, RDAP, Certificate Transparency, subdomain
+**Transform engine — 114 of them.** DNS, RDAP, Certificate Transparency, subdomain
 enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**, **Anubis**), **passive DNS
 (AlienVault OTX)**, **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
@@ -88,7 +92,7 @@ theHarvester). Writing a new one is a decorator and a function.
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
 was reached, a timeline, and PNG export.
 
-**Risk correlation — 18 rules.** The engine reads the whole graph and flags patterns
+**Risk correlation — 17 rules.** The engine reads the whole graph and flags patterns
 no single transform sees on its own: a sensitive port exposed to the internet, an
 expired TLS certificate, a malicious IP, a leaked email next to an exposed login
 panel, software past its end-of-life. Findings are scored and sorted. An optional
@@ -380,13 +384,29 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 297 tests
+python -m pytest -q       # 356 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads
 mocked), the security validators, correlation, workspaces, the vault, the report,
 export, the monitor, notifications, OPSEC, the AI layer, the multilingual sources,
 and the CLI.
+
+---
+
+## ⚠️ Disclaimer & authorized use
+
+OBSIDIAN is for **authorized security testing, research, and education only.**
+
+- Use it **only** against systems, domains, accounts, or people you **own** or have
+  **explicit written permission** to test. Unauthorized use is illegal in most places.
+- **You are solely responsible** for your use and for complying with all applicable
+  laws (computer-misuse and privacy laws such as the CFAA, UK CMA, GDPR, CCPA, LFPDPPP).
+- Provided **"as is", without warranty.** The author is **not liable** for any damage,
+  data loss, legal consequence, or misuse.
+- Using OBSIDIAN to **harass, stalk, dox, or harm anyone is strictly prohibited.**
+
+Full terms: **[DISCLAIMER.md](DISCLAIMER.md)**. Using OBSIDIAN means you accept them.
 
 ---
 
