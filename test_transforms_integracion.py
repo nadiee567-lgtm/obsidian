@@ -9,8 +9,10 @@ from core.transforms import run_by_name
 
 
 class FakeResp:
-    def __init__(self, data):
+    def __init__(self, data, status_code=200, ctype='application/json'):
         self._data = data
+        self.status_code = status_code
+        self.headers = {'Content-Type': ctype}
     def json(self):
         return self._data
 

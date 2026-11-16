@@ -2191,17 +2191,22 @@ def _t_subdomains_ht(entity, ctx):
 @transform(input='domain', outputs=('subdomain',), name='crtsh',
            description='Subdomains from crt.sh (Certificate Transparency)')
 def _t_crtsh(entity, ctx):
-    try:
-        r = SESSION.get(f'https://crt.sh/?q=%.{entity.value}&output=json', timeout=12)
-        seen = set()
-        for cert in r.json():
-            for s in cert.get('name_value', '').split('\n'):
-                s = s.strip().lstrip('*.')
-                if s.endswith(entity.value) and s != entity.value and s not in seen:
-                    seen.add(s)
-                    ctx.emit('subdomain', s, label='subdomain')
-    except Exception as _e:
-        log.debug("crtsh unavailable: %s", _e)
+    # NO atrapamos el fallo de la fuente: si crt.sh esta baneado/caido (429, 5xx,
+    # pagina de error HTML), dejamos propagar la excepcion para que el runner lo
+    # marque status='error' ("la fuente fallo") y no como 'empty' ("objetivo
+    # limpio"). Un 200 con JSON vacio SI es objetivo limpio (0 emits -> 'empty').
+    r = SESSION.get(f'https://crt.sh/?q=%.{entity.value}&output=json', timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'crt.sh HTTP {r.status_code} (posible rate-limit/baneo)')
+    if 'json' not in r.headers.get('Content-Type', '').lower():
+        raise RuntimeError('crt.sh no respondio JSON (pagina de error/mantenimiento)')
+    seen = set()
+    for cert in r.json():   # JSON invalido -> ValueError -> runner lo marca 'error'
+        for s in cert.get('name_value', '').split('\n'):
+            s = s.strip().lstrip('*.')
+            if s.endswith(entity.value) and s != entity.value and s not in seen:
+                seen.add(s)
+                ctx.emit('subdomain', s, label='subdomain')
 
 @transform(input='domain', outputs=('subdomain',), name='ct_certspotter',
            description='Subdomains from Certificate Transparency (certspotter, keyless)')

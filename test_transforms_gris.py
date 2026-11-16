@@ -193,3 +193,56 @@ def test_geo_ip_stores_coords(monkeypatch):
     run_by_name('geo_ip', e, store)
     assert e.properties['lat'] == 39.04 and e.properties['lon'] == -77.48
     assert e.properties['city'] == 'Ashburn'
+
+
+# --- crtsh: distinguir "la fuente fallo" de "objetivo limpio" (regla no-exito-silencioso) ---
+from core.transforms import REGISTRO, run_with_status
+
+
+class _CrtResp:
+    """Fake respuesta con status_code + Content-Type, lo que crtsh ahora revisa."""
+    def __init__(self, status_code=200, ctype='application/json', data=None, bad_json=False):
+        self.status_code = status_code
+        self.headers = {'Content-Type': ctype}
+        self._data = data
+        self._bad_json = bad_json
+    def json(self):
+        if self._bad_json:
+            raise ValueError('Expecting value: line 1 column 1 (char 0)')
+        return self._data
+
+
+def _run_crtsh(monkeypatch, resp):
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: resp)
+    store = Store()
+    e = store.create('domain', 'ejemplo.com')
+    return run_with_status(REGISTRO.by_name('crtsh'), e, store)
+
+
+def test_crtsh_ok_emite_subdominios(monkeypatch):
+    data = [{'name_value': 'mail.ejemplo.com\n*.ejemplo.com'},
+            {'name_value': 'api.ejemplo.com'}]
+    prod, status, err = _run_crtsh(monkeypatch, _CrtResp(data=data))
+    assert status == 'ok' and err is None
+    assert {p.value for p in prod} == {'mail.ejemplo.com', 'api.ejemplo.com'}  # apex (*.) excluido
+
+
+def test_crtsh_200_vacio_es_objetivo_limpio(monkeypatch):
+    prod, status, err = _run_crtsh(monkeypatch, _CrtResp(data=[]))
+    assert status == 'empty' and prod == []   # objetivo realmente limpio, no fallo
+
+
+def test_crtsh_429_es_fuente_fallida_no_limpio(monkeypatch):
+    prod, status, err = _run_crtsh(monkeypatch, _CrtResp(status_code=429))
+    assert status == 'error' and '429' in err   # baneo NO se pinta como "0 resultados"
+
+
+def test_crtsh_html_de_error_es_fuente_fallida(monkeypatch):
+    prod, status, err = _run_crtsh(
+        monkeypatch, _CrtResp(ctype='text/html', data=None))
+    assert status == 'error' and 'JSON' in err
+
+
+def test_crtsh_json_corrupto_es_fuente_fallida(monkeypatch):
+    prod, status, err = _run_crtsh(monkeypatch, _CrtResp(bad_json=True))
+    assert status == 'error'   # 200 pero cuerpo no-JSON -> error, no 'empty'
