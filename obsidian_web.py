@@ -179,6 +179,16 @@ def _load_or_create_auth():
 
 app.secret_key = _load_secret_key()
 app.permanent_session_lifetime = datetime.timedelta(days=7)
+# Hardening de la cookie de sesion (seg #1/#3). SameSite=Strict: el navegador NO
+# manda la cookie en una peticion cross-site, asi que una pagina maliciosa no puede
+# dispararle POSTs autenticados al terminal/distro/caso (CSRF). Secure solo si se
+# sirve por HTTPS (OBSIDIAN_HTTPS=1); ponerlo siempre romperia el login sobre http
+# loopback/LAN, que es el modo por defecto.
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Strict',
+    SESSION_COOKIE_SECURE=(os.environ.get('OBSIDIAN_HTTPS') == '1'),
+)
 _AUTH = _load_or_create_auth()
 _login_attempts = {}
 _LOCK_THRESHOLD = 5
@@ -187,6 +197,24 @@ _PUBLIC_PATHS   = {'/login', '/manifest.json', '/sw.js', '/cert.pem'}
 _PUBLIC_PREFIXES = ('/static/', '/icon-', '/api/v2/webhook/')  # webhook verifies its own token
 
 _LOGIN_HTML = _load_web('login.html')
+
+_SAFE_METHODS = {'GET', 'HEAD', 'OPTIONS'}
+
+@app.before_request
+def _csrf_origin_guard():
+    """Defensa CSRF de segunda capa (ademas de SameSite=Strict). Si una peticion que
+    MUTA trae cabecera Origin (todo navegador la manda en POST/PUT/DELETE), su host
+    debe coincidir con el Host de la peticion. Una pagina maliciosa en otro origen que
+    intente postear al terminal/distro/caso trae un Origin ajeno -> 403. Clientes
+    same-origin, curl, el CLI y el webhook no-navegador no mandan Origin -> pasan."""
+    if request.method in _SAFE_METHODS:
+        return
+    origin = request.headers.get('Origin')
+    if not origin:
+        return
+    from urllib.parse import urlparse
+    if urlparse(origin).netloc != request.host:
+        return jsonify({'error': 'cross-origin request rejected (CSRF guard)'}), 403
 
 @app.before_request
 def _require_auth():

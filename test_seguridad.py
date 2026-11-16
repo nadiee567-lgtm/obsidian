@@ -130,3 +130,35 @@ def test_distro_run_permitido_en_loopback(monkeypatch):
     c = _auth()
     r = c.post('/api/v2/distro/run', json={'distro': 'noexiste', 'tool': 'x', 'arg': 'a.com'})
     assert r.status_code != 403
+
+
+# ── seg #1/#3: hardening de cookie + guard CSRF por Origin ──
+
+def test_cookie_endurecida():
+    assert ob.app.config['SESSION_COOKIE_SAMESITE'] == 'Strict'
+    assert ob.app.config['SESSION_COOKIE_HTTPONLY'] is True
+
+
+def test_csrf_origin_ajeno_rechazado():
+    """Un POST autenticado con Origin de otro sitio (lo que mandaria una pagina
+    maliciosa) se rechaza con 403 antes de tocar la logica."""
+    c = _auth()
+    r = c.post('/api/v2/scratch', json={'name': 'x'},
+               headers={'Origin': 'https://evil.example'})
+    assert r.status_code == 403
+    assert 'cross-origin' in r.get_json().get('error', '').lower()
+
+
+def test_csrf_origin_propio_pasa():
+    """Mismo origen (Origin.host == Host): el guard NO interfiere."""
+    c = _auth()
+    r = c.post('/api/v2/scratch', json={'name': 'x'},
+               headers={'Origin': 'http://localhost', 'Host': 'localhost'})
+    assert r.status_code != 403
+
+
+def test_csrf_sin_origin_pasa():
+    """curl/CLI/webhook no mandan Origin -> no se bloquean por el guard."""
+    c = _auth()
+    r = c.post('/api/v2/scratch', json={'name': 'x'})
+    assert r.status_code != 403
