@@ -234,6 +234,26 @@ def logout():
 SESSION = requests.Session()
 SESSION.headers.update({'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0'})
 
+# Resiliencia de red (responde a la critica "wrapper fragil"): reintento con
+# BACKOFF EXPONENCIAL + respeto de Retry-After en fallos transitorios (429 de
+# ip-api/crt.sh, 5xx). Antes un 429 se traducia a "0 resultados"; ahora la
+# SESSION espera lo que pida la fuente y reintenta. Se monta UNA vez y lo heredan
+# los ~60 SESSION.get/post sin tocar un solo call-site. Por defecto Retry solo
+# reintenta metodos idempotentes (GET), nunca POST (no re-enviar formularios).
+# raise_on_status=False: si tras los reintentos sigue fallando, devuelve la
+# respuesta normal para que el call-site la maneje como siempre (r.ok / status).
+try:
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
+    _RETRY = Retry(total=3, connect=2, read=2, backoff_factor=0.6,
+                   status_forcelist=(429, 500, 502, 503, 504),
+                   respect_retry_after_header=True, raise_on_status=False)
+    _RETRY_ADAPTER = HTTPAdapter(max_retries=_RETRY)
+    SESSION.mount('http://', _RETRY_ADAPTER)
+    SESSION.mount('https://', _RETRY_ADAPTER)
+except Exception as _e:
+    log.warning("no se pudo montar backoff/retry en SESSION: %s", _e)
+
 case = {'name': None, 'target': None, 'data': {}, 'history': [], 'started': None}
 case_lock = threading.Lock()
 
