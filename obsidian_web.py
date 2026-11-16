@@ -2245,23 +2245,28 @@ def _t_wayback(entity, ctx):
 @transform(input='domain', outputs=('subdomain', 'ip'), name='subdomains_ht',
            description='Subdomains (+ their IP) via HackerTarget hostsearch (keyless)')
 def _t_subdomains_ht(entity, ctx):
-    try:
-        text = SESSION.get(f'https://api.hackertarget.com/hostsearch/?q={entity.value}', timeout=12).text
-        if 'API count exceeded' in text or 'error' in text.lower():
-            return
-        for linea in text.splitlines()[:150]:
-            if ',' not in linea:
-                continue
-            sub, ip = (x.strip() for x in linea.split(',', 1))
-            if not sub.endswith(entity.value) or sub == entity.value:
-                continue
-            sub_ent = ctx.emit('subdomain', sub, label='subdomain')
-            if sub_ent and re.fullmatch(r'\d+\.\d+\.\d+\.\d+', ip):
-                ip_ent = ctx.store.create('ip', ip, sources={'subdomains_ht'})
-                ip_ent.note_provenance('subdomains_ht', input_id=sub_ent.id)
-                ctx.store.relate(sub_ent, ip_ent, 'A')
-    except Exception as _e:
-        log.debug("subdominios_ht unavailable: %s", _e)
+    # Fallo de red / HTTP malo -> propaga -> runner marca 'error'. La quota keyless
+    # agotada ('API count exceeded') es un fallo de la fuente, NO 'objetivo limpio':
+    # tambien se eleva para que la UI no lo pinte como 0 resultados autoritativos.
+    r = SESSION.get(f'https://api.hackertarget.com/hostsearch/?q={entity.value}', timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'HackerTarget HTTP {r.status_code}')
+    text = r.text
+    if 'API count exceeded' in text:
+        raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
+    if 'error' in text.lower():
+        return   # host invalido / sin registros -> genuinamente vacio
+    for linea in text.splitlines()[:150]:
+        if ',' not in linea:
+            continue
+        sub, ip = (x.strip() for x in linea.split(',', 1))
+        if not sub.endswith(entity.value) or sub == entity.value:
+            continue
+        sub_ent = ctx.emit('subdomain', sub, label='subdomain')
+        if sub_ent and re.fullmatch(r'\d+\.\d+\.\d+\.\d+', ip):
+            ip_ent = ctx.store.create('ip', ip, sources={'subdomains_ht'})
+            ip_ent.note_provenance('subdomains_ht', input_id=sub_ent.id)
+            ctx.store.relate(sub_ent, ip_ent, 'A')
 
 @transform(input='domain', outputs=('subdomain',), name='crtsh',
            description='Subdomains from crt.sh (Certificate Transparency)')
@@ -2305,11 +2310,12 @@ def _t_ct_certspotter(entity, ctx):
 @transform(input='domain', outputs=('subdomain', 'ip'), name='rapiddns',
            description='Subdomains (+ their IP) from RapidDNS.io passive DNS (keyless)')
 def _t_rapiddns(entity, ctx):
-    try:
-        html_txt = SESSION.get(f'https://rapiddns.io/subdomain/{entity.value}?full=1', timeout=15).text
-    except Exception as _e:
-        log.debug("rapiddns unavailable: %s", _e)
-        return
+    # Fallo de red / HTTP malo propaga -> runner lo marca 'error' en vez de pintar
+    # 0 subdominios como objetivo limpio. Un 200 sin filas SI es vacio.
+    r = SESSION.get(f'https://rapiddns.io/subdomain/{entity.value}?full=1', timeout=15)
+    if r.status_code != 200:
+        raise RuntimeError(f'RapidDNS HTTP {r.status_code}')
+    html_txt = r.text
     seen = set()
     for row in html_txt.split('<tr')[1:]:
         cells = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
@@ -2374,13 +2380,14 @@ def _t_asn_netblocks(entity, ctx):
 @transform(input='ip', outputs=('domain',), name='reverse_ip',
            description='Other domains sharing this IP — co-hosted neighbors (reverse IP lookup, keyless)')
 def _t_reverse_ip(entity, ctx):
-    try:
-        text = SESSION.get(f'https://api.hackertarget.com/reverseiplookup/?q={entity.value}', timeout=12).text
-    except Exception as _e:
-        log.debug("reverse_ip unavailable: %s", _e)
-        return
-    if 'API count exceeded' in text or 'error' in text.lower():
-        return
+    r = SESSION.get(f'https://api.hackertarget.com/reverseiplookup/?q={entity.value}', timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'HackerTarget HTTP {r.status_code}')
+    text = r.text
+    if 'API count exceeded' in text:
+        raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
+    if 'error' in text.lower():
+        return   # sin vecinos / entrada invalida -> genuinamente vacio
     seen = set()
     for line in text.splitlines():
         host = line.strip().lower().rstrip('.')

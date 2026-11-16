@@ -6,9 +6,11 @@ from core.transforms import run_by_name
 
 
 class _Resp:
-    def __init__(self, text='', data=None):
+    def __init__(self, text='', data=None, status_code=200, ctype='application/json'):
         self._text = text
         self._data = data
+        self.status_code = status_code
+        self.headers = {'Content-Type': ctype}
     @property
     def text(self):
         return self._text
@@ -77,10 +79,33 @@ def test_reverse_ip(monkeypatch):
 
 
 def test_reverse_ip_api_limit(monkeypatch):
+    """trans #9: quota keyless agotada = fallo de la fuente (status 'error'), NO
+    'objetivo limpio'. La UI debe poder avisar que la fuente fallo."""
+    from core.transforms import REGISTRO, run_with_status
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(text='API count exceeded'))
     store = Store()
     e = store.create('ip', '1.2.3.4')
-    assert run_by_name('reverse_ip', e, store) == []
+    prod, status, err = run_with_status(REGISTRO.by_name('reverse_ip'), e, store)
+    assert prod == [] and status == 'error' and 'quota' in err.lower()
+
+
+def test_subdomains_ht_quota_es_error(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(text='API count exceeded'))
+    store = Store()
+    e = store.create('domain', 'ejemplo.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('subdomains_ht'), e, store)
+    assert status == 'error' and 'quota' in err.lower()
+
+
+def test_rapiddns_http_malo_es_error(monkeypatch):
+    """Un 5xx/403 de rapiddns es fallo de fuente, no 0 subdominios autoritativos."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(text='<html>502</html>', status_code=502))
+    store = Store()
+    e = store.create('domain', 'ejemplo.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('rapiddns'), e, store)
+    assert status == 'error' and '502' in err
 
 
 def test_otx_passivedns(monkeypatch):
