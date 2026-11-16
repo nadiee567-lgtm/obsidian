@@ -4520,7 +4520,16 @@ def _host_tool_run(tool_dict, tool_id, arg):
         return {'error': f'{binary} is not installed on the host', 'needs_install': binary}
     if not _safe_target(arg):
         return {'error': 'invalid argument: disallowed characters'}
-    cmd = tool['cmd'].replace('{arg}', arg.strip())
+    # Estos templates corren en el HOST. Varias plantillas leen archivos
+    # (strings/exiftool/file/binwalk {arg}); _safe_target permite '/', asi que sin
+    # esto un arg como /home/<user>/.obsidian/vault.key filtraria la llave maestra
+    # del vault. Rechazamos rutas absolutas y traversal: un target de recon es un
+    # dominio/IP/URL, no una ruta del host (para analizar un archivo local esta la
+    # terminal, que SI esta gateada).
+    a = arg.strip()
+    if a.startswith('/') or a.startswith('~') or '..' in a:
+        return {'error': 'invalid argument: absolute paths / traversal not allowed'}
+    cmd = tool['cmd'].replace('{arg}', a)
     # These host tool templates are shell pipelines (echo | tool, tool | head, && ),
     # so bash -c is required -- but it is the ONLY shell in the app, localized here
     # with an arg already checked by _safe_target above.
@@ -4543,6 +4552,9 @@ def api_v2_distro_tools(distro):
 @app.route('/api/v2/distro/run', methods=['POST'])
 def api_v2_distro_run():
     """Runs one pentest tool on the host (clear notice if it's not installed)."""
+    if not _terminal_allowed():
+        return _error('host tool execution is disabled on a non-loopback bind '
+                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
     d = request.json or {}
     cat = _TOOLSETS.get((d.get('distro', '') or '').lower())
     if cat is None:
@@ -6399,6 +6411,9 @@ def api_netlas():
 
 @app.route('/api/kali', methods=['POST'])
 def api_kali():
+    if not _terminal_allowed():
+        return _error('distro tool execution is disabled on a non-loopback bind '
+                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
     d = request.json or {}
     tool_id = d.get('tool', '')
     arg = d.get('arg', '').strip()
@@ -6419,6 +6434,9 @@ def api_kali_tools():
 
 @app.route('/api/parrot', methods=['POST'])
 def api_parrot():
+    if not _terminal_allowed():
+        return _error('distro tool execution is disabled on a non-loopback bind '
+                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
     d = request.json or {}
     tool_id = d.get('tool','')
     arg = d.get('arg','').strip()
@@ -6439,6 +6457,9 @@ def api_parrot_tools():
 
 @app.route('/api/remnux', methods=['POST'])
 def api_remnux():
+    if not _terminal_allowed():
+        return _error('distro tool execution is disabled on a non-loopback bind '
+                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
     d = request.json or {}
     tool_id = d.get('tool','')
     arg = d.get('arg','').strip()
@@ -6459,6 +6480,9 @@ def api_remnux_tools():
 
 @app.route('/api/blackarch', methods=['POST'])
 def api_blackarch():
+    if not _terminal_allowed():
+        return _error('distro tool execution is disabled on a non-loopback bind '
+                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
     d       = request.json or {}
     tool_id = d.get('tool','')
     arg     = d.get('arg','')

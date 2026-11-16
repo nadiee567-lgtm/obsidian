@@ -75,3 +75,58 @@ def test_valid_case_names_ok():
         assert path is not None
         import os
         assert os.path.realpath(path).startswith(os.path.realpath(ob.CASES_DIR) + os.sep)
+
+
+# ── seg #2 (HIGH): ejecucion de tools en host/distro gateada + sin lectura de archivos ──
+
+def test_host_tool_run_bloquea_ruta_absoluta(monkeypatch):
+    """_safe_target permite '/', asi que sin guard un arg = ruta de la llave del
+    vault llegaria al template 'strings {arg} | head' y la filtraria. Debe cortarse
+    ANTES de ejecutar nada."""
+    monkeypatch.setattr(ob, '_which', lambda b: True)        # fingir binario instalado
+    ejecutado = []
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: ejecutado.append(a) or 'NUNCA')
+    fake = {'cat': [{'id': 'strings_cmd', 'name': 'strings', 'cmd': 'strings {arg} | head -100'}]}
+    # la ruta de la llave del vault pega en el guard nuevo (absolute)
+    r = ob._host_tool_run(fake, 'strings_cmd', '/home/x/.obsidian/vault.key')
+    assert 'error' in r and 'absolute' in r['error'].lower()
+    # ~ y traversal tambien quedan bloqueados (por un guard u otro); lo clave: 'error'
+    for mal in ('~/.ssh/id_rsa', '../../etc/passwd'):
+        assert 'error' in ob._host_tool_run(fake, 'strings_cmd', mal), mal
+    assert ejecutado == []   # el binario jamas se corrio con una ruta del host
+
+
+def test_host_tool_run_permite_target_normal(monkeypatch):
+    """Un target de recon normal (dominio) sigue pasando."""
+    monkeypatch.setattr(ob, '_which', lambda b: True)
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'OK-OUTPUT')
+    fake = {'cat': [{'id': 'nmap_cmd', 'name': 'nmap', 'cmd': 'nmap {arg}'}]}
+    r = ob._host_tool_run(fake, 'nmap_cmd', 'example.com')
+    assert r.get('output') == 'OK-OUTPUT' and 'error' not in r
+
+
+def _auth():
+    c = ob.app.test_client()
+    with c.session_transaction() as s:
+        s['auth'] = True
+    return c
+
+
+def test_distro_y_tools_gateados_en_bind_no_loopback(monkeypatch):
+    """En un bind expuesto (_terminal_allowed() False) las rutas de ejecucion en
+    host/contenedor devuelven 403 -- no mas RCE/lectura remota via distro-run."""
+    monkeypatch.setattr(ob, '_terminal_allowed', lambda: False)
+    c = _auth()
+    assert c.post('/api/v2/distro/run',
+                  json={'distro': 'kali', 'tool': 'x', 'arg': 'example.com'}).status_code == 403
+    for ruta in ('/api/kali', '/api/parrot', '/api/remnux', '/api/blackarch'):
+        assert c.post(ruta, json={'tool': 'x', 'arg': 'example.com'}).status_code == 403, ruta
+
+
+def test_distro_run_permitido_en_loopback(monkeypatch):
+    """En loopback (default) el gate deja pasar (el 404 es por toolset desconocido,
+    no por el gate -- lo que importa es que NO es 403)."""
+    monkeypatch.setattr(ob, '_terminal_allowed', lambda: True)
+    c = _auth()
+    r = c.post('/api/v2/distro/run', json={'distro': 'noexiste', 'tool': 'x', 'arg': 'a.com'})
+    assert r.status_code != 403
