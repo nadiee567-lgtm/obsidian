@@ -138,17 +138,39 @@ def r_sensitive_port(store):
             yield Finding('sensitive-port', 'high',
                            f'Port {num} ({_SENSITIVE_PORTS[num]}) exposed: {p.value}', [p.id])
 
+# OpenSSL emite notAfter siempre con el mes en inglés (ej. "Jan 15 12:00:00 2026 GMT").
+# strptime('%b') dependía del locale del sistema -> en es_ES no parseaba "Jan" y la regla
+# nunca disparaba (fallo silencioso). Este mapa la vuelve independiente del locale.
+_MESES_CERT_EN = {'Jan': 1, 'Feb': 2, 'Mar': 3, 'Apr': 4, 'May': 5, 'Jun': 6,
+                  'Jul': 7, 'Aug': 8, 'Sep': 9, 'Oct': 10, 'Nov': 11, 'Dec': 12}
+
+
+def _parse_cert_notafter(s):
+    """Parsea 'Jan 15 12:00:00 2026 GMT' sin depender del locale. Devuelve datetime UTC naive o None."""
+    partes = s.replace(' GMT', '').strip().split()
+    if len(partes) != 4:
+        return None
+    mes = _MESES_CERT_EN.get(partes[0])
+    if not mes:
+        return None
+    dia, anio = int(partes[1]), int(partes[3])
+    hh, mm, ss = (int(x) for x in partes[2].split(':'))
+    return datetime.datetime(anio, mes, dia, hh, mm, ss)
+
+
 @rule
 def r_cert_expired(store):
     """Expired TLS certificate on a domain (step 61)."""
-    now = datetime.datetime.now()
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
     for d in store.of_type('domain'):
         exp = d.properties.get('cert_expires')
         if not exp:
             continue
         try:
-            date = datetime.datetime.strptime(exp.replace(' GMT', ''), '%b %d %H:%M:%S %Y')
-        except ValueError:
+            date = _parse_cert_notafter(exp)
+        except (ValueError, TypeError):
+            date = None
+        if date is None:
             continue
         if date < now:
             yield Finding('cert-expired', 'medium',
