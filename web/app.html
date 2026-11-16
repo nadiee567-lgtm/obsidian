@@ -539,6 +539,16 @@ let modActivo = null;
 let tabActiva = 'grafo';
 let grafoNet  = null;
 
+// Escapa datos OSINT (controlados por el objetivo investigado) antes de meterlos
+// en innerHTML. Evita XSS almacenado -- misma clase que el CVE-2026-75626 de
+// SpiderFoot. La UI por defecto (v2.html) ya usa textContent/esc(); esto cubre
+// la vista clasica legacy.
+function escHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function switchTab(tab) {
   tabActiva = tab;
   document.querySelectorAll('.tab').forEach(t => {
@@ -1374,7 +1384,7 @@ async function refreshStatus() {
     window.casoActivo = !!d.caso;
     const ci = document.getElementById('caso-info');
     if (d.caso) {
-      ci.innerHTML = `<b>${d.caso}</b> · target: <b>${d.target}</b> · <span class="badge p">${d.modulos} modules</span>`;
+      ci.innerHTML = `<b>${escHtml(d.caso)}</b> · target: <b>${escHtml(d.target)}</b> · <span class="badge p">${escHtml(d.modulos)} modules</span>`;
     } else {
       ci.textContent = 'No active case — create one above';
     }

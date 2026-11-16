@@ -175,3 +175,21 @@ def test_security_headers_presentes():
     csp = h.get('Content-Security-Policy', '')
     assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
     assert "default-src 'self'" in csp
+
+
+# ── seg #7: XSS en UI legacy escapado + control chars rechazados en /api/run ──
+
+def test_api_run_rechaza_control_chars():
+    c = _auth()
+    for mal in ('a\nb', 'x\x00y', 'tar\rget'):
+        r = c.post('/api/run', json={'module': 'person', 'argument': mal})
+        assert r.status_code == 400, repr(mal)
+        assert 'control' in r.get_json().get('error', '').lower()
+
+
+def test_app_html_escapa_caso_target():
+    """Regresion: el innerHTML del caso/target en la UI clasica debe pasar por
+    escHtml (clase XSS del CVE-2026-75626 de SpiderFoot)."""
+    html = open('web/app.html', encoding='utf-8').read()
+    assert 'function escHtml' in html
+    assert '${escHtml(d.caso)}' in html and '${escHtml(d.target)}' in html

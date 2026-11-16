@@ -2022,6 +2022,14 @@ def api_run():
         return jsonify({'error': 'Argument required'}), 400
     if mod in _MODULE_TYPE and not _validate(arg, _MODULE_TYPE[mod]):
         return jsonify({'error': f'Invalid target: not shaped like {_MODULE_TYPE[mod]}'}), 400
+    # Los modulos tipados (user/domain/ip/email/ssl/...) que van a subprocess ya se
+    # validan arriba con _validate. Los freeform (person/phone/darkweb/password/...)
+    # NO pasan por shell -- usan requests+quote y su salida se guarda y se renderiza
+    # (ese sink XSS ya se escapa en v2.html y en app.html). Lo unico que nunca es
+    # legitimo en NINGUN arg y puede corromper el JSON del caso / los logs son los
+    # caracteres de control: los rechazamos para todos.
+    if arg and any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in arg):
+        return jsonify({'error': 'Invalid target: control characters not allowed'}), 400
 
     def _run_stream():
         yield f"data: {json.dumps({'status':'starting','module':mod})}\n\n"
