@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import datetime
+import threading
 from dataclasses import dataclass, field, asdict
 
 from core.validacion import _validate
@@ -188,13 +189,20 @@ class Relation:
 
 class Store:
     """Holds a case's entities and relations. Deduplicates by id on add. If given
-    a Bus, publishes events on create/merge/relate (step 19)."""
+    a Bus, publishes events on create/merge/relate (step 19).
+
+    THREAD-SAFE: run_batch merges results from parallel transforms while the
+    Monitor (or the UI) reads the store in another thread. Mutations and the
+    reads that iterate the internal dicts take an RLock, so a concurrent read
+    never sees a half-applied merge nor crashes with 'dictionary changed size
+    during iteration'. RLock (not Lock) because create()/from_dict() reenter add()."""
 
     def __init__(self, bus=None):
         self._entities: dict[str, Entity] = {}
         self._relations: dict[str, Relation] = {}
         self._by_type: dict[str, set] = {}
         self._bus = bus
+        self._lock = threading.RLock()
 
     def _publish(self, event, *args):
         if self._bus is not None:
@@ -202,15 +210,16 @@ class Store:
 
     def add(self, entity: Entity) -> Entity:
         """Adds or merges. Returns the live entity in the store (step 17)."""
-        existing = self._entities.get(entity.id)
-        if existing:
-            existing.merge(entity)
-            self._publish('entity_updated', existing)
-            return existing
-        self._entities[entity.id] = entity
-        self._by_type.setdefault(entity.type, set()).add(entity.id)
-        self._publish('entity_new', entity)
-        return entity
+        with self._lock:
+            existing = self._entities.get(entity.id)
+            if existing:
+                existing.merge(entity)
+                self._publish('entity_updated', existing)
+                return existing
+            self._entities[entity.id] = entity
+            self._by_type.setdefault(entity.type, set()).add(entity.id)
+            self._publish('entity_new', entity)
+            return entity
 
     def create(self, type, value, **kw) -> Entity:
         """Shortcut: builds an Entity and adds it (deduplicating)."""
@@ -225,34 +234,39 @@ class Store:
         return self._entities.get(eid)
 
     def of_type(self, type) -> list:
-        return [self._entities[i] for i in self._by_type.get(type, ())]
+        with self._lock:
+            return [self._entities[i] for i in list(self._by_type.get(type, ()))]
 
     def relate(self, source, target, label='') -> Relation:
         """Connects two entities (by id or Entity object). Deduplicates."""
         oid = source.id if isinstance(source, Entity) else source
         did = target.id if isinstance(target, Entity) else target
         rel = Relation(source=oid, target=did, label=label)
-        if rel.id not in self._relations:
-            self._relations[rel.id] = rel
-            self._publish('relation_new', rel)
-        return self._relations[rel.id]
+        with self._lock:
+            if rel.id not in self._relations:
+                self._relations[rel.id] = rel
+                self._publish('relation_new', rel)
+            return self._relations[rel.id]
 
     @property
     def entities(self) -> list:
-        return list(self._entities.values())
+        with self._lock:
+            return list(self._entities.values())
 
     @property
     def relations(self) -> list:
-        return list(self._relations.values())
+        with self._lock:
+            return list(self._relations.values())
 
     def __len__(self) -> int:
         return len(self._entities)
 
     def to_dict(self) -> dict:
-        return {
-            'entities': [e.to_dict() for e in self._entities.values()],
-            'relations': [r.to_dict() for r in self._relations.values()],
-        }
+        with self._lock:
+            return {
+                'entities': [e.to_dict() for e in self._entities.values()],
+                'relations': [r.to_dict() for r in self._relations.values()],
+            }
 
     @classmethod
     def from_dict(cls, d: dict) -> 'Store':
