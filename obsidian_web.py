@@ -10,7 +10,7 @@ from core.validacion import (_SHELL_DANGEROUS, _MODULE_TYPE, _is_ip, _validate,
                              _safe_target, _case_slug, _safe_case_path, _public_url)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES
-from core.transforms import transform, REGISTRO, run_by_name, run_batch
+from core.transforms import transform, REGISTRO, run_by_name, run_with_status, run_batch
 from core.migracion import migrate_case
 from core.workspaces import Manager
 from core.boveda import Vault
@@ -4404,12 +4404,18 @@ _almacen_lock = threading.RLock()
 
 def _run_transform_internal(type, value, name):
     """Runs a transform and persists (autosave). Shared by /run and the monitor.
-    Raises ValueError/KeyError; the caller decides what to do with the error."""
+    Raises ValueError/KeyError on bad input/unknown transform; a FAILURE of the
+    source itself (timeout, ban, 500) does NOT raise -- it comes back as
+    status='error' so the UI can tell 'source failed' from 'clean target'.
+    Returns (produced, status, error), status = 'ok' | 'error' | 'empty'."""
     if not valid_type(type):
         raise ValueError('invalid entity type')
     seed = Entity(type, (value or '').strip())
     if not seed.well_formed():
         raise ValueError(f'malformed value for {type}')
+    tr = REGISTRO.by_name(name)
+    if tr is None:
+        raise KeyError(f'transform not registered: {name}')
     _opsec_guard()   # kill-switch: fail CLOSED if anonymity can't be verified
     if _PROXIES['pool']:
         _rotate_proxy()
@@ -4418,25 +4424,26 @@ def _run_transform_internal(type, value, name):
     _record_footprint(name, type, value)
     with _almacen_lock:
         seed = _store.add(seed)
-        produced = run_by_name(name, seed, _store)
+        produced, status, error = run_with_status(tr, seed, _store)
         if _ws_activo:
             try:
                 _gestor.save(_ws_activo, _store)
                 _gestor.record(_ws_activo, name, value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
-    return produced
+    return produced, status, error
 
 @app.route('/api/v2/run', methods=['POST'])
 def api_v2_run():
     """Runs a transform on an entity {type, value} (step 36)."""
     d = request.json or {}
     try:
-        produced = _run_transform_internal(
+        produced, status, error = _run_transform_internal(
             d.get('type', ''), d.get('value', ''), d.get('transform', ''))
     except (KeyError, ValueError) as e:
         return _error(str(e), 400)
     return jsonify({'produced': [e.to_dict() for e in produced],
+                    'status': status, 'error': error,
                     'total_entities': len(_store), 'workspace': _ws_activo})
 
 

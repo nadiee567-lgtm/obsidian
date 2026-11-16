@@ -686,8 +686,10 @@ async function correr(type,value,name,requiereKey){
       body:JSON.stringify({type,value,transform:name})});
     const d=await r.json();
     if(!r.ok){ setStatus('error: '+(d.error||r.status),'err'); return; }
-    const n=d.producidas?d.producidas.length:0;
-    if(n===0 && requiereKey){ setStatus(''+name+' returned nothing — needs an API key. Open it in API keys (top). Without a key, use the modules without (free).','err'); }
+    const n=d.produced?d.produced.length:0;
+    if(d.status==='error'){ setStatus('⚠ '+name+' falló: '+(d.error||'la fuente no respondió')+' — NO es que el objetivo esté limpio','err'); }
+    else if(n===0 && requiereKey){ setStatus(''+name+' returned nothing — needs an API key. Open it in API keys (top). Without a key, use the modules without (free).','err'); }
+    else if(n===0){ setStatus('○ '+name+': objetivo limpio, 0 resultados (total '+d.total_entities+')'); }
     else setStatus('✓ '+name+': +'+n+' entities (total '+d.total_entities+')');
     await pintarGrafo();
   }catch(e){ setStatus('error: '+e.message,'err'); }
