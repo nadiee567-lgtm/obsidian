@@ -162,3 +162,16 @@ def test_csrf_sin_origin_pasa():
     c = _auth()
     r = c.post('/api/v2/scratch', json={'name': 'x'})
     assert r.status_code != 403
+
+
+# ── seg #8: headers de seguridad en toda respuesta ──
+
+def test_security_headers_presentes():
+    c = _auth()
+    h = c.get('/api/status').headers
+    assert h.get('X-Frame-Options') == 'DENY'
+    assert h.get('X-Content-Type-Options') == 'nosniff'
+    assert h.get('Referrer-Policy') == 'no-referrer'
+    csp = h.get('Content-Security-Policy', '')
+    assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+    assert "default-src 'self'" in csp

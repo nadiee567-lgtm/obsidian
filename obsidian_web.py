@@ -227,6 +227,26 @@ def _require_auth():
     session['next'] = request.path
     return redirect('/login')
 
+# CSP permite inline a proposito: la UI (v2.html/app.html) usa <script> inline,
+# style="" y onclick= por todas partes; quitarlos seria un refactor grande, no un
+# arreglo contenido. Aun asi este CSP bloquea lo que de verdad convierte un XSS en
+# algo grave: cargar scripts EXTERNOS, enmarcar la pagina (clickjacking), <object>/
+# <embed> y secuestro de <base>. Defensa en profundidad junto al escape de v2.html.
+_CSP = ("default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; "
+        "connect-src 'self'; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+
+@app.after_request
+def _security_headers(resp):
+    resp.headers.setdefault('Content-Security-Policy', _CSP)
+    resp.headers.setdefault('X-Frame-Options', 'DENY')          # clickjacking (navegadores viejos sin CSP)
+    resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    resp.headers.setdefault('Referrer-Policy', 'no-referrer')   # no filtrar el target en el Referer (OPSEC)
+    return resp
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     ip = request.remote_addr
