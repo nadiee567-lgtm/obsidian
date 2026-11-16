@@ -13,7 +13,8 @@ services:
       # ntfy topic for monitor alerts (optional)
       OBSIDIAN_NTFY: "${OBSIDIAN_NTFY:-}"
     volumes:
-      - obsidian-data:/root/.obsidian
+      # el contenedor corre como usuario no-root 'obsidian' -> el vault vive en su home
+      - obsidian-data:/home/obsidian/.obsidian
     restart: unless-stopped
 
 volumes:
