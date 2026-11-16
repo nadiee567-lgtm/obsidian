@@ -96,6 +96,7 @@ class Monitor:
         self.last_cycle: str | None = None
         self._hilo: threading.Thread | None = None
         self._parar = threading.Event()
+        self._lock = threading.Lock()
 
     @property
     def active(self) -> bool:
@@ -128,12 +129,24 @@ class Monitor:
             self.cycle()
 
     def start(self):
-        if self.active:
-            return
-        self._parar.clear()
-        self._hilo = threading.Thread(target=self._loop, daemon=True)
-        self._hilo.start()
+        with self._lock:
+            if self.active:
+                return
+            self._parar.clear()
+            self._hilo = threading.Thread(target=self._loop, daemon=True)
+            self._hilo.start()
 
     def stop(self):
-        self._parar.set()
-        self._hilo = None
+        """Senala la parada y ESPERA a que el hilo muera antes de soltarlo. Si no
+        se uniera, un start() inmediato veria _hilo=None (active=False) y lanzaria
+        un SEGUNDO hilo mutando el mismo store a la vez (compone el bug de
+        thread-safety). Si el ciclo actual es lento (red) y no termina a tiempo,
+        dejamos _hilo intacto: active sigue True y start() no arranca otro."""
+        with self._lock:
+            self._parar.set()
+            h = self._hilo
+            if h is not None and h is not threading.current_thread():
+                h.join(timeout=5)
+                if h.is_alive():
+                    return
+            self._hilo = None

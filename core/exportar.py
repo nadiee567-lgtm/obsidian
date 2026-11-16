@@ -195,19 +195,31 @@ def export_stix(store, findings=None, meta=None) -> str:
     """A STIX 2.1 bundle of observables (SCOs) for the mappable entities, plus the
     risk findings as `note` objects. Importable into TIPs that speak STIX."""
     objects = []
+    oid_por_entidad = {}   # id de entidad -> id del SCO, para enlazar los notes
     for e in store.entities:
         m = _STIX_SCO.get(e.type)
         if not m:
             continue
         stype, prop = m
         oid = f'{stype}--{_uuid.uuid5(_uuid.NAMESPACE_URL, f"{stype}:{e.value}")}'
+        oid_por_entidad[e.id] = oid
         objects.append({'type': stype, 'spec_version': '2.1', 'id': oid, prop: e.value})
+    # Un SDO `note` REQUIERE created/modified (sin ellos un TIP conforme -OpenCTI/
+    # MISP- rechaza el note y el finding no importa). object_refs enlaza el note con
+    # los SCOs de sus entidades para que la correlacion no quede flotando.
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
     for h in (findings or []):
-        objects.append({
+        note = {
             'type': 'note', 'spec_version': '2.1',
             'id': f'note--{_uuid.uuid5(_uuid.NAMESPACE_URL, f"{h.rule}:{h.message}")}',
+            'created': now_iso, 'modified': now_iso,
             'abstract': f'[{h.severity}] {h.rule}', 'content': h.message,
-        })
+        }
+        refs = [oid_por_entidad[eid] for eid in (getattr(h, 'entities', None) or [])
+                if eid in oid_por_entidad]   # Finding.entities son ids de entidad
+        if refs:   # object_refs, si existe, no puede ir vacio
+            note['object_refs'] = refs
+        objects.append(note)
     bundle = {'type': 'bundle',
               'id': f'bundle--{_uuid.uuid4()}', 'objects': objects}
     return json.dumps(bundle, ensure_ascii=False, indent=2)
@@ -242,7 +254,11 @@ def export_misp(store, meta=None) -> str:
 
 
 def _xml(s) -> str:
-    return (str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+    # XML 1.0 prohibe la mayoria de los caracteres de control (p.ej. NUL); un banner
+    # o string OSINT con uno dejaria el GraphML ilegible en Gephi/yEd/Maltego. Los
+    # quitamos (dejando solo tab/LF/CR) ANTES de escapar las entidades.
+    s = ''.join(c for c in str(s) if c in '\t\n\r' or ord(c) >= 0x20)
+    return (s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
             .replace('"', '&quot;'))
 
 

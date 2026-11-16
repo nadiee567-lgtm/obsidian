@@ -85,3 +85,22 @@ def test_monitor_refresh_fails_no_kill_cycle():
     m = Monitor(lambda: snapshot(store), refrescar, interval=999)
     m.cycle()
     assert m.alerts == []
+
+
+def test_monitor_stop_hace_join_y_no_deja_dos_hilos():
+    """core #9: tras stop() el hilo esta realmente muerto (join), asi que un
+    start() posterior arranca UNO solo, no dos mutando el store a la vez."""
+    import threading
+    store = Store()
+    m = Monitor(lambda: snapshot(store), lambda: None, interval=999)
+    m.start()
+    h1 = m._hilo
+    assert m.active and h1.is_alive()
+    m.stop()
+    assert not h1.is_alive()        # join real: el hilo murio
+    assert m._hilo is None and not m.active
+    m.start()                        # arranca de nuevo
+    assert m.active
+    vivos = [t for t in threading.enumerate() if t is m._hilo or t is h1]
+    assert h1 not in vivos           # el viejo no sigue vivo -> no hay dos
+    m.stop()

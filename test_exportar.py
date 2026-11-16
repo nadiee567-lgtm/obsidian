@@ -8,7 +8,7 @@ import json
 
 from core.modelo import Store
 from core.correlacion import Finding
-from core.exportar import export_json, export_csv
+from core.exportar import export_json, export_csv, export_stix, export_graphml
 
 
 def _demo():
@@ -71,3 +71,38 @@ def test_csv_ninguna_celda_empieza_with_formula():
     for fila in rows[1:]:
         for celda in fila:
             assert not (celda and celda[0] in ('=', '+', '-', '@')), f'dangerous cell: {celda!r}'
+
+
+def test_stix_note_valido_con_timestamps_y_refs():
+    """core #7: un SDO note REQUIERE created/modified; object_refs enlaza el
+    finding con los SCOs de sus entidades (y si existe, no va vacio)."""
+    store, d, ip = _demo()
+    h = [Finding('ip-listed', 'high', 'ip en lista negra', [ip.id])]
+    bundle = json.loads(export_stix(store, h))
+    notes = [o for o in bundle['objects'] if o['type'] == 'note']
+    assert len(notes) == 1
+    note = notes[0]
+    assert note.get('created') and note.get('modified')   # requeridos
+    # el ip es mappable -> debe haber object_refs apuntando a su SCO
+    scos = {o['id'] for o in bundle['objects'] if o['type'] != 'note'}
+    assert note.get('object_refs') and set(note['object_refs']) <= scos
+
+
+def test_stix_note_sin_entidades_mappables_omite_object_refs():
+    """object_refs vacio es invalido en STIX; si no hay refs, se omite."""
+    store, d, ip = _demo()
+    h = [Finding('regla-x', 'low', 'sin entidades', [])]
+    bundle = json.loads(export_stix(store, h))
+    note = [o for o in bundle['objects'] if o['type'] == 'note'][0]
+    assert 'object_refs' not in note
+    assert note.get('created') and note.get('modified')
+
+
+def test_graphml_quita_control_chars():
+    """core #8: un valor con byte de control no debe aparecer crudo en el XML
+    (dejaria el GraphML ilegible)."""
+    store = Store()
+    store.create('user', 'ba\x00d\x07name')
+    xml = export_graphml(store)
+    assert '\x00' not in xml and '\x07' not in xml
+    assert 'badname' in xml   # el resto del valor se conserva
