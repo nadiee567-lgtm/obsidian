@@ -45,3 +45,48 @@ def test_migration_idempotent(tmp_path):
     a = load_store(db)
     assert {e.type for e in a.entities} == {'domain', 'ip'}
     assert len(a.entities) == 2
+
+
+def test_migration_non_normalized_value_no_dangling(tmp_path):
+    """Regression: a legacy value that is NOT normalized (upper-case, www.) must
+    migrate to the SAME id the model computes on load, or its relation dangles."""
+    db = str(tmp_path / 'old.db')
+    con = sqlite3.connect(db)
+    con.executescript("""
+        CREATE TABLE entidades (id TEXT PRIMARY KEY, tipo TEXT, valor TEXT,
+            propiedades TEXT, origenes TEXT, tags TEXT, procedencia TEXT,
+            confianza REAL, creada TEXT);
+        CREATE TABLE relaciones (id TEXT PRIMARY KEY, origen TEXT, destino TEXT, etiqueta TEXT);
+    """)
+    con.execute("INSERT INTO entidades VALUES ('A','domain','Example.COM','{}','[]','[]','[]',1.0,'t')")
+    con.execute("INSERT INTO entidades VALUES ('B','subdominio','WWW.Example.COM','{}','[]','[]','[]',1.0,'t')")
+    con.execute("INSERT INTO relaciones VALUES ('R','B','A','parent')")
+    con.commit(); con.close()
+    store = load_store(db)
+    ids = {e.id for e in store.entities}
+    assert len(store.relations) == 1
+    r = store.relations[0]
+    assert r.source in ids and r.target in ids, "relation endpoint dangles after migration"
+    # values are stored normalized
+    assert store.find('domain', 'example.com') is not None
+
+
+def test_migration_id_collision_merges(tmp_path):
+    """Regression: two legacy rows collapsing to one normalized id must MERGE
+    (keep both sources), not silently overwrite (data loss)."""
+    db = str(tmp_path / 'old.db')
+    con = sqlite3.connect(db)
+    con.executescript("""
+        CREATE TABLE entidades (id TEXT PRIMARY KEY, tipo TEXT, valor TEXT,
+            propiedades TEXT, origenes TEXT, tags TEXT, procedencia TEXT,
+            confianza REAL, creada TEXT);
+        CREATE TABLE relaciones (id TEXT PRIMARY KEY, origen TEXT, destino TEXT, etiqueta TEXT);
+    """)
+    con.execute("INSERT INTO entidades VALUES ('A','user','bob','{}','[\"srcA\"]','[]','[]',1.0,'2019')")
+    con.execute("INSERT INTO entidades VALUES ('B','username','bob','{}','[\"srcB\"]','[]','[]',1.0,'2021')")
+    con.commit(); con.close()
+    store = load_store(db)
+    bobs = [e for e in store.entities if e.type == 'user' and e.value == 'bob']
+    assert len(bobs) == 1, "collision should merge into one entity, not duplicate"
+    assert set(bobs[0].sources) == {'srcA', 'srcB'}, "merge must keep both sources"
+    assert bobs[0].created == '2019'  # oldest wins

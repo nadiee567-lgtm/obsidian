@@ -8,8 +8,11 @@ PURE module with respect to Flask: takes the DB path, does not depend on the ser
 import sqlite3
 import json
 import datetime
+import logging
 
 from core.modelo import Entity, Store
+
+log = logging.getLogger("obsidian.persistencia")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entities (
@@ -84,8 +87,14 @@ def _sha1_id(base: str) -> str:
 
 def _migrate_type_values(con) -> None:
     """Rewrites legacy Spanish type values to English, recomputing entity ids and
-    remapping relation endpoints. Runs at raw-SQL level, before the model (which
-    would reject the old type values) ever sees the rows. No-op if already English."""
+    remapping relation endpoints. Runs at raw-SQL level (before the model would see
+    the old Spanish type values) but builds each row THROUGH the model so the id and
+    the stored value are normalized EXACTLY as load_store will recompute them --
+    otherwise a non-normalized legacy value (`Example.COM`, a `www.`-prefixed host)
+    migrates to a raw-value id while the entity loads under its normalized id, and
+    the relation endpoints dangle. On an id collision (two legacy rows -> one
+    normalized entity, e.g. `username:bob` + `user:bob`) it MERGES instead of
+    silently overwriting (which lost data). No-op if already English + normalized."""
     try:
         tipos = {r[0] for r in con.execute("SELECT DISTINCT type FROM entities")}
     except sqlite3.OperationalError:
@@ -95,27 +104,52 @@ def _migrate_type_values(con) -> None:
     rows = con.execute(
         "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities"
     ).fetchall()
-    idmap = {}
-    nuevas = []
+    idmap = {}        # old (raw) id -> new (normalized) id
+    por_id = {}       # new id -> Entity, merging collisions
     for (eid, type_, value, props, srcs, tags, prov, conf, created) in rows:
         ntype = _TYPE_VALUE_RENAME.get(type_, type_)
-        nid = _sha1_id(f"{ntype}:{value}")
-        idmap[eid] = nid
-        nuevas.append((nid, ntype, value, props, srcs, tags, prov, conf, created))
+        try:
+            e = Entity(
+                type=ntype, value=value,
+                properties=json.loads(props or '{}'),
+                sources=set(json.loads(srcs or '[]')),
+                provenance=json.loads(prov or '[]'),
+                tags=set(json.loads(tags or '[]')),
+                confidence=conf if conf is not None else 1.0,
+            )
+            e.created = created or e.created
+        except ValueError as ex:
+            # value the model rejects (empty after normalize, malformed): it would
+            # crash load_store anyway. Drop it, but LOUDLY -- no silent data loss.
+            log.warning("migracion: fila descartada type=%r value=%r: %s", type_, value, ex)
+            continue
+        idmap[eid] = e.id
+        if e.id in por_id:
+            por_id[e.id].merge(e)
+        else:
+            por_id[e.id] = e
     rels = con.execute("SELECT id,source,target,label FROM relations").fetchall()
-    nrels = []
+    nrels = {}        # new rel id -> row, deduped
     for (_rid, src, tgt, label) in rels:
         ns, nt = idmap.get(src, src), idmap.get(tgt, tgt)
-        nrels.append((_sha1_id(f"{ns}>{nt}:{label or ''}"), ns, nt, label))
+        rid = _sha1_id(f"{ns}>{nt}:{label or ''}")
+        nrels[rid] = (rid, ns, nt, label)
     with con:
         con.execute("DELETE FROM entities")
         con.executemany(
             "INSERT OR REPLACE INTO entities "
             "(id,type,value,properties,sources,tags,provenance,confidence,created) "
-            "VALUES (?,?,?,?,?,?,?,?,?)", nuevas)
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            [(e.id, e.type, e.value,
+              json.dumps(e.properties, default=str),
+              json.dumps(sorted(e.sources)),
+              json.dumps(sorted(e.tags)),
+              json.dumps(e.provenance, default=str),
+              e.confidence, e.created) for e in por_id.values()])
         con.execute("DELETE FROM relations")
         con.executemany(
-            "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)", nrels)
+            "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
+            list(nrels.values()))
 
 
 def _connect(db_path):
