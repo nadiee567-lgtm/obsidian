@@ -71,9 +71,9 @@ def load_yaml_rules(text: str) -> int:
     return len(specs)
 
 
-def _evaluate_yaml(store) -> list:
+def _evaluate_yaml(store, reglas) -> list:
     out = []
-    for spec in _YAML_RULES:
+    for spec in reglas:
         when = spec.get('when', {}) or {}
         type = when.get('type')
         ents = store.of_type(type) if type else store.entities
@@ -84,11 +84,18 @@ def _evaluate_yaml(store) -> list:
     return out
 
 
-def correlate(store) -> list:
+def correlate(store, yaml_rules=None) -> list:
     """Runs all rules (built-in + user YAML) and returns the findings ordered by
     severity. Honors analyst feedback: if ALL entities of a finding are tagged
     'discarded'/'false-positive', the finding is suppressed (feedback loop --
-    learns from human corrections)."""
+    learns from human corrections).
+
+    yaml_rules: the YAML rule specs to apply. Pass a list to correlate a case with
+    ITS OWN rules (isolated, deterministic -- output depends only on the args, no
+    hidden process state). Omit (None) to fall back to the installation-wide rules
+    loaded via load_yaml_rules() -- the current single-file default. Pass [] to run
+    with NO user rules regardless of what is loaded globally."""
+    reglas = _YAML_RULES if yaml_rules is None else yaml_rules
     out = []
     for fn in _RULES:
         try:
@@ -96,7 +103,7 @@ def correlate(store) -> list:
         except Exception:
             pass
     try:
-        out.extend(_evaluate_yaml(store))
+        out.extend(_evaluate_yaml(store, reglas))
     except Exception:
         pass
     idx = {e.id: e for e in store.entities}

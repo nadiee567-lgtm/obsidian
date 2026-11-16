@@ -70,3 +70,19 @@ def test_feedback_suppresses_discarded():
     assert len(correlate(store)) == 1
     ip.tag('false-positive')
     assert correlate(store) == []
+
+
+def test_yaml_rules_arg_isolated():
+    """Finding #4: correlate(store, yaml_rules=...) is deterministic from its args
+    -- a rule given for one case does NOT leak into another store. And yaml_rules=[]
+    runs with no user rules regardless of global state."""
+    regla = [{'name': 'flagme', 'severity': 'high', 'when': {'type': 'domain', 'tag': 'x'}}]
+    a = Store(); d = a.create('domain', 'a.com'); d.tag('x')
+    b = Store(); b.create('domain', 'b.com')  # mismo tag ausente, otro caso
+    # el caso A con SU regla dispara
+    assert any(f.rule == 'flagme' for f in correlate(a, yaml_rules=regla))
+    # el caso B, correlacionado sin esa regla, NO la ve (no se filtra)
+    assert not any(f.rule == 'flagme' for f in correlate(b, yaml_rules=[]))
+    # aunque B tuviera el tag, con yaml_rules=[] no hay regla que lo marque
+    b2 = Store(); d2 = b2.create('domain', 'c.com'); d2.tag('x')
+    assert not any(f.rule == 'flagme' for f in correlate(b2, yaml_rules=[]))
