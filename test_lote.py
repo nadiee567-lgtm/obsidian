@@ -53,3 +53,32 @@ def test_batch_no_data_loss_parallel():
     run_batch(tasks, store, max_workers=8)
     assert len(store.of_type('domain')) == 20
     assert len(store.of_type('ip')) == 2
+
+
+_ev_hung = threading.Event()
+
+
+@transform(input='domain', outputs=('ip',), name='_test_lote_hung')
+def _fake_hung(entity, ctx):
+    _ev_hung.wait(10)   # simula un transform colgado (hasta 10s o hasta liberarlo)
+
+
+def test_batch_timeout_no_bloquea_el_recon():
+    """core #5: un transform colgado NO debe bloquear el batch entero. Con un
+    task_timeout corto, el batch abandona al colgado y devuelve; el transform rapido
+    del mismo lote si entrega resultados."""
+    import time
+    _ev_hung.clear()
+    store = Store()
+    t0 = time.monotonic()
+    try:
+        res = run_batch([('domain', 'a.com', '_test_lote_hung'),
+                         ('domain', 'a.com', '_test_lote_a')],
+                        store, task_timeout=1)
+    finally:
+        _ev_hung.set()   # libera el hilo colgado para no dejarlo vivo
+    elapsed = time.monotonic() - t0
+    d = dict(res)
+    assert elapsed < 8                         # no esperamos los 10s del hang
+    assert d.get('_test_lote_hung') == 0       # colgado -> abandonado
+    assert d.get('_test_lote_a') == 2          # el rapido si corrio

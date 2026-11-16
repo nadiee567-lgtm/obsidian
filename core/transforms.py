@@ -188,11 +188,20 @@ def run_by_name(name: str, entity: Entity, store: Store) -> list:
 
 
 def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
-                  on_progreso=None) -> list:
+                  on_progreso=None, task_timeout: float = 90) -> list:
     """Runs several transforms IN PARALLEL (step 102). Transforms are I/O-bound
     (network), so they are launched concurrently -- each in an ISOLATED Store, no
     shared state during the fetch. When done, results are merged into `store`
     (dedup by deterministic id). If `lock` is passed, the merge runs under it.
+
+    FAILURE ISOLATION: a transform that *raises* is isolated per-task (run_with_status
+    marks it 'error'). A transform that *hangs* (while True, a request without a
+    timeout, a dead-slow endpoint) is bounded by a WALL-CLOCK budget derived from
+    `task_timeout`: when it is exceeded, the stragglers are abandoned as
+    'error: timeout' and the batch returns instead of blocking the whole recon on the
+    executor's join. (A hung worker thread cannot be force-killed in Python, so it
+    keeps running in the background -- hence transforms must still set their own
+    request timeouts; this is the safety net, not a substitute.)
 
     on_progreso(name, n, hechas, total): optional callback called as EACH
     transform finishes (step 37, for progress streaming).
@@ -200,7 +209,7 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
     tasks: iterable of (type, value, transform_name).
     Returns [(name, n_produced), ...]."""
     import contextlib
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as _FutTimeout
 
     tasks = list(tasks)
     if not tasks:
@@ -225,19 +234,49 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
         return name, n, status, error, local
 
     results, locales, total = [], [], len(tasks)
-    with ThreadPoolExecutor(max_workers=min(max_workers, total)) as ex:
-        futs = [ex.submit(_uno, t) for t in tasks]
-        for i, fut in enumerate(as_completed(futs), 1):
-            name, n, status, error, local = fut.result()
-            results.append((name, n))
-            locales.append(local)
-            if on_progreso:
-                try:
-                    on_progreso(name, n, i, total, status, error)
-                except TypeError:
-                    on_progreso(name, n, i, total)   # callbacks viejos de 4 args
-                except Exception:
-                    pass
+    workers = max(1, min(max_workers, total))
+    # presupuesto global acotado: aunque un transform ignore su propio timeout, el
+    # recon no se cuelga para siempre. ~task_timeout por "oleada" de workers + margen.
+    oleadas = (total + workers - 1) // workers
+    overall = task_timeout * oleadas + 2   # +slack de planificacion
+    ex = ThreadPoolExecutor(max_workers=workers)
+    try:
+        fut_task = {ex.submit(_uno, t): t for t in tasks}
+        hechas = 0
+        try:
+            for fut in as_completed(list(fut_task), timeout=overall):
+                name, n, status, error, local = fut.result()
+                hechas += 1
+                results.append((name, n))
+                locales.append(local)
+                if on_progreso:
+                    try:
+                        on_progreso(name, n, hechas, total, status, error)
+                    except TypeError:
+                        on_progreso(name, n, hechas, total)   # callbacks viejos de 4 args
+                    except Exception:
+                        pass
+        except _FutTimeout:
+            # stragglers: no terminaron dentro del presupuesto -> se abandonan
+            for fut, t in fut_task.items():
+                if fut.done() and not fut.cancelled():
+                    continue
+                name = t[2]
+                hechas += 1
+                results.append((name, 0))
+                log.warning("run_batch: %s excedio el presupuesto (%.0fs) y se abandona",
+                            name, overall)
+                if on_progreso:
+                    try:
+                        on_progreso(name, 0, hechas, total, 'error',
+                                    f'timeout (> {overall:.0f}s)')
+                    except TypeError:
+                        on_progreso(name, 0, hechas, total)
+                    except Exception:
+                        pass
+    finally:
+        # no esperamos a los hilos colgados (cancela los que no arrancaron)
+        ex.shutdown(wait=False, cancel_futures=True)
 
     ctx = lock if lock is not None else contextlib.nullcontext()
     with ctx:
