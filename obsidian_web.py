@@ -4642,9 +4642,10 @@ def api_v2_recon_async():
         tasks = [(type, value, t.name) for t in ts]
         emit({'type': 'inicio', 'total': len(tasks)})
 
-        def prog(name, n, hechas, total):
+        def prog(name, n, hechas, total, status='ok', error=None):
             emit({'type': 'progreso', 'transform': name, 'nuevas': n,
-                  'hechas': hechas, 'total': total, 'entities': len(_store)})
+                  'hechas': hechas, 'total': total, 'entities': len(_store),
+                  'status': status, 'error': error})
         res = run_batch(tasks, _store, lock=_almacen_lock, on_progreso=prog)
         if _ws_activo:
             with _almacen_lock:

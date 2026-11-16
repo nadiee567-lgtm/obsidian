@@ -20,6 +20,10 @@ from typing import Callable
 
 from core.modelo import Store, Entity, valid_type
 
+import logging
+
+log = logging.getLogger("obsidian.transforms")
+
 
 @dataclass
 class Transform:
@@ -97,6 +101,8 @@ class Context:
         self.input = input
         self._nombre = nombre_transform
         self.emitidas: list = []
+        self.status: str = 'ok'      # 'ok' | 'error' | 'empty'
+        self.error: str | None = None
 
     def emit(self, type, value, label='', **properties) -> Entity | None:
         try:
@@ -132,11 +138,11 @@ def limites() -> dict:
     return dict(_LIMITES)
 
 
-def run(t: Transform, entity: Entity, store: Store) -> list:
-    """Runs a transform on an entity (step 28). Returns the produced entities.
-    ISOLATES failures (step 38): if the transform crashes, it does not propagate
-    -- it returns whatever it managed to emit. Honors the transform's rate limit
-    (step 40)."""
+def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
+    """Corre el transform llenando el Context con el resultado y su ESTADO.
+    Sigue aislando fallos (step 38) pero ya NO en silencio: un error se registra
+    en el log y queda en ctx.status/ctx.error, para que la UI distinga 'fallo de
+    la fuente' de 'objetivo limpio' (regla: nunca exito silencioso)."""
     if entity.type != t.input:
         raise ValueError(f"{t.name} expects '{t.input}', got '{entity.type}'")
     ctx = Context(store, entity, t.name)
@@ -147,9 +153,31 @@ def run(t: Transform, entity: Entity, store: Store) -> list:
                 t.fn(entity, ctx)
         else:
             t.fn(entity, ctx)
-    except Exception:
-        pass
-    return ctx.emitidas
+    except Exception as e:
+        ctx.status = 'error'
+        ctx.error = f"{e.__class__.__name__}: {e}"
+        log.warning("transform %s fallo sobre %s=%s: %s",
+                    t.name, entity.type, entity.value, ctx.error)
+    else:
+        if not ctx.emitidas:
+            ctx.status = 'empty'
+    return ctx
+
+
+def run(t: Transform, entity: Entity, store: Store) -> list:
+    """Runs a transform on an entity (step 28). Returns the produced entities.
+    ISOLATES failures (step 38): if the transform crashes, it does not propagate
+    -- it returns whatever it managed to emit (and the error is logged; use
+    run_with_status to get the ok/error/empty status). Honors the rate limit (step 40)."""
+    return _ejecutar(t, entity, store).emitidas
+
+
+def run_with_status(t: Transform, entity: Entity, store: Store):
+    """Como run() pero devuelve (entidades, status, error), status = 'ok' |
+    'error' | 'empty'. Deja que la UI avise cuando una fuente fallo o fue
+    baneada, en vez de pintarlo como 'sin resultados'."""
+    ctx = _ejecutar(t, entity, store)
+    return ctx.emitidas, ctx.status, ctx.error
 
 
 def run_by_name(name: str, entity: Entity, store: Store) -> list:
@@ -181,24 +209,33 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
     def _uno(t):
         type, value, name = t
         local = Store()
-        n = 0
+        n, status, error = 0, 'ok', None
         try:
             seed = local.create(type, value)
-            n = len(run_by_name(name, seed, local))
-        except Exception:
-            pass
-        return name, n, local
+            tr = REGISTRO.by_name(name)
+            if tr is None:
+                status, error = 'error', f'transform no registrado: {name}'
+                log.warning("run_batch: %s", error)
+            else:
+                ents, status, error = run_with_status(tr, seed, local)
+                n = len(ents)
+        except Exception as e:
+            status, error = 'error', f"{e.__class__.__name__}: {e}"
+            log.warning("run_batch %s fallo: %s", name, error)
+        return name, n, status, error, local
 
     results, locales, total = [], [], len(tasks)
     with ThreadPoolExecutor(max_workers=min(max_workers, total)) as ex:
         futs = [ex.submit(_uno, t) for t in tasks]
         for i, fut in enumerate(as_completed(futs), 1):
-            name, n, local = fut.result()
+            name, n, status, error, local = fut.result()
             results.append((name, n))
             locales.append(local)
             if on_progreso:
                 try:
-                    on_progreso(name, n, i, total)
+                    on_progreso(name, n, i, total, status, error)
+                except TypeError:
+                    on_progreso(name, n, i, total)   # callbacks viejos de 4 args
                 except Exception:
                     pass
 
