@@ -1,5 +1,5 @@
 # OBSIDIAN -- reproducible image (F7 step 100)
-FROM python:3.14-slim
+FROM python:3.13-slim
 
 # System tools that enrich some transforms (all optional: the engine degrades if
 # missing). nuclei/playwright are left out on purpose to keep the image light --
