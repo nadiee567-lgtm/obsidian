@@ -107,6 +107,65 @@ def normalize(type: str, value: str) -> str:
     return v
 
 
+# A curated subset of the Public Suffix List (publicsuffix.org): the common
+# multi-label suffixes under which names are registered, so example.co.uk is a
+# registrable domain and not a subdomain. NOT the full ~9000-entry list -- a
+# documented common subset. host_tipo() applies it UNIFORMLY, so even a host whose
+# suffix is not listed always classifies the same way (consistent dedup), which is
+# the property the graph needs; the only cost of a missing suffix is that an apex
+# under it reads as a subdomain. Extend this set as needed.
+_MULTI_SUFFIX = frozenset("""
+co.uk org.uk me.uk ltd.uk plc.uk net.uk sch.uk ac.uk gov.uk nhs.uk police.uk mod.uk
+com.au net.au org.au edu.au gov.au asn.au id.au
+co.nz net.nz org.nz govt.nz ac.nz geek.nz school.nz
+co.za org.za net.za gov.za ac.za web.za
+co.jp or.jp ne.jp ac.jp go.jp ad.jp ed.jp gr.jp lg.jp
+co.kr or.kr ne.kr re.kr go.kr ac.kr pe.kr
+com.cn net.cn org.cn gov.cn edu.cn ac.cn
+co.in net.in org.in gen.in firm.in ind.in gov.in ac.in edu.in res.in
+com.br net.br org.br gov.br edu.br art.br blog.br
+com.mx net.mx org.mx gob.mx edu.mx
+com.ar net.ar org.ar gob.ar edu.ar
+co.il org.il net.il ac.il gov.il muni.il
+co.id or.id web.id ac.id go.id my.id biz.id
+com.sg net.sg org.sg edu.sg gov.sg
+com.hk org.hk net.hk edu.hk gov.hk idv.hk
+com.tw org.tw net.tw edu.tw gov.tw
+com.tr net.tr org.tr gov.tr edu.tr bel.tr
+com.pl net.pl org.pl gov.pl edu.pl waw.pl
+com.ua net.ua org.ua kiev.ua
+com.co net.co org.co edu.co gov.co
+co.th in.th ac.th go.th or.th
+com.vn net.vn org.vn gov.vn edu.vn
+com.my net.my org.my gov.my edu.my
+com.ph net.ph org.ph gov.ph edu.ph
+com.sa net.sa org.sa gov.sa edu.sa
+com.ng org.ng net.ng gov.ng edu.ng
+co.ke or.ke ne.ke go.ke ac.ke
+com.pk net.pk org.pk gov.pk edu.pk
+com.es nom.es org.es gob.es edu.es
+com.pt edu.pt gov.pt org.pt nome.pt
+com.ru net.ru org.ru
+com.ro
+""".split())
+
+
+def host_tipo(value: str) -> str:
+    """'domain' if the host is a registrable name (eTLD+1), else 'subdomain'.
+
+    Uses _MULTI_SUFFIX so example.co.uk is a domain (not a subdomain) and the same
+    host never enters the graph as BOTH a domain and a subdomain from two sources
+    (the dedup bug of typing by raw dot-count). Classification is on the normalized
+    host, so www./case/IDN never change the verdict."""
+    h = normalize('domain', value)
+    labels = h.split('.')
+    if len(labels) <= 2:
+        return 'domain'
+    if '.'.join(labels[-2:]) in _MULTI_SUFFIX:
+        return 'domain' if len(labels) == 3 else 'subdomain'
+    return 'subdomain'
+
+
 def _now() -> str:
     return datetime.datetime.now().isoformat(timespec='seconds')
 

@@ -37,6 +37,17 @@ def test_normalization_extended():
     assert normalize('hash', 'DEADBEEF') == 'deadbeef'
 
 
+def test_host_tipo_clasifica():
+    """trans #7: domain vs subdomain by registrable structure, not raw dot-count."""
+    from core.modelo import host_tipo
+    assert host_tipo('example.com') == 'domain'
+    assert host_tipo('WWW.Example.com') == 'domain'       # www/case don't matter
+    assert host_tipo('foo.example.com') == 'subdomain'
+    assert host_tipo('a.b.example.com') == 'subdomain'
+    assert host_tipo('example.co.uk') == 'domain'         # multi-label suffix -> apex
+    assert host_tipo('foo.example.co.uk') == 'subdomain'
+
+
 def test_dedup_extended_types():
     """The headline guarantee (same datum -> one node) now holds for user/phone."""
     store = Store()

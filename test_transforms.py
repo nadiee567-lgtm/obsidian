@@ -8,6 +8,18 @@ from core.eventos import Bus, ENTITY_NEW
 import core.transforms as tr
 
 
+def test_emit_host_dedups_domain_and_subdomain():
+    """trans #7: the same host emitted as 'domain' by one source and 'subdomain'
+    by another collapses into ONE node (emit reclassifies by PSL structure)."""
+    store = Store()
+    root = store.create('ip', '1.2.3.4')
+    ctx = tr.Context(store, root, 'src')
+    a = ctx.emit('subdomain', 'example.com')   # wrong guess -> reclassified to domain
+    b = ctx.emit('domain', 'example.com')
+    assert a.id == b.id and a.type == 'domain'
+    assert len([e for e in store.entities if e.value == 'example.com']) == 1
+
+
 @pytest.fixture(autouse=True)
 def _registro_aislado():
     """Each test starts with an empty registry, but RESTORES whatever was there

@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
-from core.modelo import Store, Entity, valid_type
+from core.modelo import Store, Entity, valid_type, host_tipo
 
 import logging
 
@@ -105,6 +105,11 @@ class Context:
         self.error: str | None = None
 
     def emit(self, type, value, label='', **properties) -> Entity | None:
+        # One PSL-based host classifier applied before EVERY host emit (trans #7):
+        # whatever a transform guesses, a hostname is typed domain-vs-subdomain by
+        # its registrable structure, so the same host never becomes two nodes.
+        if type in ('domain', 'subdomain'):
+            type = host_tipo(value)
         try:
             ent = Entity(type=type, value=value, properties=properties)
         except ValueError:

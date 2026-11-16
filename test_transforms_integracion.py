@@ -42,9 +42,20 @@ def test_dns_a_ignores_garbage(monkeypatch):
 
 
 def test_ptr(monkeypatch):
+    # host.ejemplo.com is a SUBDOMAIN of ejemplo.com -- the PSL classifier (trans #7)
+    # now types it correctly instead of always emitting 'domain'.
     monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'host.ejemplo.com.\n')
     prod = _run_one('ptr', 'ip', '1.2.3.4')
-    assert prod[0].type == 'domain' and prod[0].value == 'host.ejemplo.com'
+    assert prod[0].type == 'subdomain' and prod[0].value == 'host.ejemplo.com'
+
+
+def test_ptr_apex_is_domain(monkeypatch):
+    """A PTR that resolves to a registrable name is a domain; one under a
+    multi-label suffix (co.uk) is still correctly a domain, not a subdomain."""
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'ejemplo.com.\n')
+    assert _run_one('ptr', 'ip', '1.2.3.4')[0].type == 'domain'
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'ejemplo.co.uk.\n')
+    assert _run_one('ptr', 'ip', '1.2.3.5')[0].type == 'domain'
 
 
 def test_crtsh(monkeypatch):
