@@ -1,0 +1,53 @@
+# Contributing to OBSIDIAN
+
+Thanks for taking a look. OBSIDIAN is a solo project, but clean issues and PRs are
+welcome.
+
+## Dev setup
+
+```bash
+git clone <your-fork>
+cd OBSIDIAN
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt     # runtime + pytest + pyflakes
+```
+
+Some transforms call system tools (`dig`, `nmap`, `whois`, `exiftool`, `nuclei`,
+`sherlock`/`maigret`). The test suite mocks the network and those tools, so you do
+**not** need them installed to run the tests.
+
+## Running the tests
+
+```bash
+pytest                 # the whole suite
+pytest test_seguridad.py -q
+python -m pyflakes obsidian_web.py core/ blueprints/ obsidian_cli.py
+```
+
+CI runs the same thing on Python 3.11–3.13 for every push and PR. A PR should be
+green before review. **Every behavior change needs a test** — that's the rule that
+keeps the suite meaningful.
+
+## How the engine works (quick map)
+
+- `core/modelo.py` — `Entity` / `Store`, deterministic ids, dedup by normalized value.
+- `core/transforms.py` — the `@transform(input=, outputs=)` contract + the runner.
+- `core/correlacion.py` — `@rule` + YAML rules over the accumulated graph.
+- `obsidian_web.py` — the Flask app **and** (for now) all 114 transforms inline.
+
+A transform is a small function decorated with `@transform`. Add one near the others
+in `obsidian_web.py`, emit entities with `ctx.emit(...)`, and add a mocked test.
+
+## Style
+
+- Match the surrounding code: no new frameworks, minimal dependencies, surgical diffs.
+- **Never swallow a source failure silently.** If a source errors / is rate-limited /
+  returns garbage, let it raise (or set an error status) so the UI can tell "the source
+  failed" apart from "the target is clean". Silent `except: pass` on network calls is a
+  bug, not a style choice.
+- OSINT data is attacker-controlled: never put it into `innerHTML` unescaped, and
+  validate anything that reaches a subprocess.
+
+## Commits
+
+Clear, present-tense messages explaining the *why*. Group related changes.

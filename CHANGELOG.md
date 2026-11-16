@@ -1,0 +1,57 @@
+# Changelog
+
+All notable changes to OBSIDIAN are documented here.
+Format based on [Keep a Changelog](https://keepachangelog.com/); this project aims
+to follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+Foundations pass ("cimientos"): fixing what a 4-agent audit found before adding new
+capabilities. Every change ships with tests.
+
+### Security
+- Gate host/distro tool execution (`/api/v2/distro/run`, `/api/kali|parrot|remnux|blackarch`)
+  behind the same loopback check as the web terminal, and block absolute-path /
+  traversal args in `_host_tool_run` so a request can no longer read the vault key.
+- Harden the session cookie (`SameSite=Strict`, explicit `HttpOnly`, `Secure` when
+  served over HTTPS) and add an `Origin`-based CSRF guard on state-changing requests.
+- Add security headers on every response (CSP that blocks external scripts / framing /
+  object / base-hijack, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`).
+- Escape OSINT data (`caso` / `target`) in the legacy classic UI before `innerHTML`
+  (stored-XSS class), and reject control characters in `/api/run` arguments.
+- Prune the per-IP login-attempt map so it can't grow unbounded.
+
+### Fixed
+- `Store` is now thread-safe (RLock): the background monitor and request threads no
+  longer crash it mid-iteration.
+- Schema migration normalizes a value before computing its id and merges on id
+  collision, instead of orphaning relations and silently dropping rows.
+- `cert-expired` correlation rule is locale-independent (was silently dead on a
+  non-English locale).
+- `Monitor.stop()` joins its thread, so a quick stop→start can't run two mutator
+  threads at once.
+- STIX export: `note` objects now carry the required `created`/`modified` and link
+  to their observables via `object_refs`.
+- GraphML export strips XML-illegal control characters (was producing unparseable files).
+- Dead sources: `eth_balance` uses a current keyless RPC (was the deprecated
+  cloudflare-eth gateway); the dead `hibp-api-key: free` placeholder is gone.
+- `github_sec` filters false positives with Shannon entropy + a placeholder/test-file
+  allowlist, so example keys no longer surface as "critical" leaks.
+
+### Changed
+- Transforms carry an `ok` / `error` / `empty` status: a failed, banned or rate-limited
+  source is no longer indistinguishable from "the target is clean". Applied to `crtsh`,
+  `subdomains_ht`, `reverse_ip`, `rapiddns`, and reported by `/api/v2/run`.
+- Shared HTTP session now retries with exponential backoff and honors `Retry-After`
+  on 429/5xx.
+- Correlation accepts `yaml_rules=` so a case's rules no longer leak into another.
+
+### Added
+- GitHub Actions CI (pytest on Python 3.11–3.13 + pyflakes) — the test badge is now enforced.
+- `pyproject.toml` (PEP 621) with metadata, pinned dependencies, a `dev` extra, an
+  `obsidian` entry point, and centralized pytest config.
+
+## [1.0.0]
+
+- First consolidated release: Maltego-style typed entity graph + SpiderFoot-style
+  correlation engine, 114 transforms, 17 correlation rules, web UI and CLI, all local.
