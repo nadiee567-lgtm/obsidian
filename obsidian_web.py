@@ -247,10 +247,23 @@ def _security_headers(resp):
     resp.headers.setdefault('Referrer-Policy', 'no-referrer')   # no filtrar el target en el Referer (OPSEC)
     return resp
 
+def _prune_login_attempts(now):
+    """Evita que _login_attempts crezca sin limite (DoS de memoria lento, p.ej. un
+    atacante distribuido con muchas IPs). Quita entradas ya ociosas (sin bloqueo
+    activo y mas viejas que la ventana de bloqueo) y, como tope duro, si el dict
+    sigue enorme deja solo las entradas con bloqueo vivo."""
+    for ip in [ip for ip, (_i, hasta) in _login_attempts.items()
+               if now >= hasta and now - hasta > _LOCK_SECONDS]:
+        _login_attempts.pop(ip, None)
+    if len(_login_attempts) > 2048:
+        for ip in [ip for ip, (_i, hasta) in _login_attempts.items() if now >= hasta]:
+            _login_attempts.pop(ip, None)
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     ip = request.remote_addr
     now = time.time()
+    _prune_login_attempts(now)
     intentos, bloqueado_hasta = _login_attempts.get(ip, [0, 0])
     if now < bloqueado_hasta:
         err = f'<div class="err">Too many attempts. Wait {int(bloqueado_hasta - now)}s.</div>'

@@ -193,3 +193,18 @@ def test_app_html_escapa_caso_target():
     html = open('web/app.html', encoding='utf-8').read()
     assert 'function escHtml' in html
     assert '${escHtml(d.caso)}' in html and '${escHtml(d.target)}' in html
+
+
+# ── seg #6: _login_attempts se poda (no crece sin limite) ──
+
+def test_login_attempts_prune(monkeypatch):
+    now = 1_000_000.0
+    ob._login_attempts.clear()
+    ob._login_attempts['1.1.1.1'] = [3, now + 100]            # bloqueo vivo -> se queda
+    ob._login_attempts['2.2.2.2'] = [5, now - 10]             # recien expirado -> se queda (ventana)
+    ob._login_attempts['3.3.3.3'] = [5, now - ob._LOCK_SECONDS - 50]  # ocioso viejo -> se va
+    ob._prune_login_attempts(now)
+    assert '1.1.1.1' in ob._login_attempts
+    assert '2.2.2.2' in ob._login_attempts
+    assert '3.3.3.3' not in ob._login_attempts
+    ob._login_attempts.clear()
