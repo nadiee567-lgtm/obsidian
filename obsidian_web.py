@@ -3061,25 +3061,39 @@ def _t_tech_sub(entity, ctx):
     for t in _tech_detect(entity):
         ctx.emit('tech', t, label='uses')
 
+def _cvss_severity(cve):
+    """baseSeverity de un CVE del NVD (CVSS v3.1/v3.0/v2), en mayusculas o ''."""
+    m = cve.get('metrics', {}) or {}
+    for key in ('cvssMetricV31', 'cvssMetricV30', 'cvssMetricV2'):
+        arr = m.get(key) or []
+        if arr:
+            data = arr[0].get('cvssData', {}) or {}
+            sev = data.get('baseSeverity') or arr[0].get('baseSeverity')
+            if sev:
+                return sev.upper()
+    return ''
+
 @transform(input='tech', outputs=('cve',), name='cve_lookup',
-           description='Critical CVEs associated with the technology (NVD). NO version -> verify applicability')
+           description='High/Critical CVEs associated with the technology (NVD). NO version -> verify applicability')
 def _t_cve_lookup(entity, ctx):
     kw = entity.value
-    try:
-        d = SESSION.get('https://services.nvd.nist.gov/rest/json/cves/2.0',
-                        params={'keywordSearch': kw, 'cvssV3Severity': 'CRITICAL', 'resultsPerPage': 8},
-                        timeout=15).json()
-    except Exception as _e:
-        log.debug("nvd unavailable: %s", _e)
-        return
-    for v in d.get('vulnerabilities', [])[:15]:
+    # Una sola request SIN filtro de severidad y filtramos HIGH+CRITICAL del lado
+    # cliente: antes se pedia solo cvssV3Severity=CRITICAL y se perdian los HIGH.
+    # Una request por tech respeta mejor el limite keyless (5/30s) que dos.
+    d = SESSION.get('https://services.nvd.nist.gov/rest/json/cves/2.0',
+                    params={'keywordSearch': kw, 'resultsPerPage': 20},
+                    timeout=15).json()
+    for v in d.get('vulnerabilities', [])[:30]:
         cve = v.get('cve', {}) or {}
         cid = cve.get('id')
         if not cid:
             continue
+        sev = _cvss_severity(cve)
+        if sev not in ('HIGH', 'CRITICAL'):
+            continue
         cpes = json.dumps(cve.get('configurations', [])).lower()
         if f':{kw.lower()}:' in cpes:
-            e = ctx.emit('cve', cid, label='critical CVE')
+            e = ctx.emit('cve', cid, label=f'{sev.lower()} CVE', severity=sev)
             if e:
                 e.tag('version-unverified')
 

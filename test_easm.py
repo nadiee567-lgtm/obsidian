@@ -65,18 +65,26 @@ def test_infra_shared_without_group():
     assert not [x for x in correlate(store) if x.rule == 'shared-infra']
 
 
+def _cve(cid, cpe, sev):
+    return {'cve': {'id': cid,
+                    'metrics': {'cvssMetricV31': [{'cvssData': {'baseSeverity': sev}}]},
+                    'configurations': [{'nodes': [{'cpeMatch': [{'criteria': cpe}]}]}]}}
+
+
 def test_cve_lookup_tech(monkeypatch):
+    """Filtra por CPE aplicable Y por severidad: CRITICAL/HIGH de nginx entran,
+    MEDIUM se descarta, y un CVE de otro producto (apache) tampoco entra."""
     resp = {'vulnerabilities': [
-        {'cve': {'id': 'CVE-2021-1234',
-                 'configurations': [{'nodes': [{'cpeMatch': [{'criteria': 'cpe:2.3:a:nginx:nginx:1.0'}]}]}]}},
-        {'cve': {'id': 'CVE-2021-9999',
-                 'configurations': [{'nodes': [{'cpeMatch': [{'criteria': 'cpe:2.3:a:apache:httpd:2.4'}]}]}]}},
+        _cve('CVE-2021-1234', 'cpe:2.3:a:nginx:nginx:1.0', 'CRITICAL'),
+        _cve('CVE-2021-5555', 'cpe:2.3:a:nginx:nginx:1.2', 'HIGH'),
+        _cve('CVE-2021-0001', 'cpe:2.3:a:nginx:nginx:1.3', 'MEDIUM'),   # severidad baja -> fuera
+        _cve('CVE-2021-9999', 'cpe:2.3:a:apache:httpd:2.4', 'CRITICAL'),  # otro producto -> fuera
     ]}
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _R(data=resp))
     store = Store()
     prod = run_by_name('cve_lookup', store.create('tech', 'nginx'), store)
     cids = {x.value for x in prod if x.type == 'cve'}
-    assert cids == {'CVE-2021-1234'}
+    assert cids == {'CVE-2021-1234', 'CVE-2021-5555'}   # HIGH ya no se pierde
 
 
 def test_score_exposure():
