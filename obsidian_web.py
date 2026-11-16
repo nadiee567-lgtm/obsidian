@@ -5499,22 +5499,44 @@ def api_v2_terminal():
 def _webhook_token():
     return os.environ.get('OBSIDIAN_WEBHOOK_TOKEN') or _boveda.get('webhook_token')
 
+_webhook_hits = {}
+_WEBHOOK_MAX = 30          # llamadas permitidas por ventana e IP
+_WEBHOOK_WINDOW = 60       # segundos
+
+def _webhook_rate_ok(ip, now):
+    """Rate-limit simple por IP (el webhook no tiene sesion que lo frene)."""
+    hits = [t for t in _webhook_hits.get(ip, []) if now - t < _WEBHOOK_WINDOW]
+    if len(hits) >= _WEBHOOK_MAX:
+        _webhook_hits[ip] = hits
+        return False
+    hits.append(now)
+    _webhook_hits[ip] = hits
+    if len(_webhook_hits) > 4096:   # poda para no crecer sin limite
+        for k in [k for k, v in _webhook_hits.items()
+                  if all(now - t >= _WEBHOOK_WINDOW for t in v)]:
+            _webhook_hits.pop(k, None)
+    return True
+
 @app.route('/api/v2/webhook', methods=['GET', 'POST'])
 def api_v2_webhook_admin():
-    """Authed: view or (re)generate the webhook token."""
+    """Authed: (re)generate the webhook token (POST, devuelto UNA vez) o ver si hay
+    uno configurado (GET). El GET ya NO devuelve el token en claro."""
     if request.method == 'POST':
         tok = ((request.json or {}).get('token') or '').strip() or secrets.token_urlsafe(24)
         _boveda.save('webhook_token', tok)
-        return jsonify({'token': tok})
-    return jsonify({'configured': bool(_webhook_token()), 'token': _webhook_token()})
+        return jsonify({'token': tok})   # unica vez que se muestra
+    return jsonify({'configured': bool(_webhook_token())})
 
-@app.route('/api/v2/webhook/<token>', methods=['POST'])
-def api_v2_webhook_run(token):
-    """Token-authed (no session): run a playbook on a target. For CI / SOAR / automation."""
+def _webhook_execute(token):
+    """Logica compartida: valida token + rate-limit y corre el playbook. El token NO
+    va en la URL (se filtra a logs/historial/proxies): preferir la cabecera."""
+    now = time.time()
+    if not _webhook_rate_ok(request.remote_addr, now):
+        return _error('rate limit — too many webhook calls', 429)
     cfg = _webhook_token()
     if not cfg:
         return _error('webhook disabled — set a token first', 403)
-    if not secrets.compare_digest(str(token), str(cfg)):
+    if not token or not secrets.compare_digest(str(token), str(cfg)):
         return _error('bad token', 403)
     d = request.json or {}
     pb = next((p for p in _PLAYBOOKS if p['name'] == d.get('playbook')), None)
@@ -5540,6 +5562,21 @@ def api_v2_webhook_run(token):
                 log.warning("autosave failed: %s", _e)
     return jsonify({'ok': True, 'playbook': pb['name'], 'produced': len(produced),
                     'total_entities': len(_store)})
+
+@app.route('/api/v2/webhook/run', methods=['POST'])
+def api_v2_webhook_run_hdr():
+    """Preferido: token en la cabecera X-OBSIDIAN-Token (o Authorization: Bearer),
+    NO en la URL. Para CI / SOAR / automation."""
+    token = (request.headers.get('X-OBSIDIAN-Token')
+             or request.headers.get('Authorization', '').removeprefix('Bearer ').strip()
+             or (request.json or {}).get('token', ''))
+    return _webhook_execute(token)
+
+@app.route('/api/v2/webhook/<token>', methods=['POST'])
+def api_v2_webhook_run(token):
+    """DEPRECATED: token en la URL (se filtra a logs). Se mantiene por compatibilidad;
+    usar /api/v2/webhook/run con cabecera X-OBSIDIAN-Token."""
+    return _webhook_execute(token)
 
 # ── Map: geolocated case data (points + arcs) ────────────────────────────────
 def _coords_of(e):

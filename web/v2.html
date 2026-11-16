@@ -806,13 +806,27 @@ async function panelExports(){
 }
 function renderWebhook(wh){
   const box=$('#whBox'); box.innerHTML='';
-  if(wh.configured && wh.token){
-    const t=el('div','pbd'); t.style.wordBreak='break-all'; t.innerHTML='token: <b>'+esc(wh.token)+'</b>';
+  // El token va en la cabecera X-OBSIDIAN-Token, NO en la URL (no se filtra a logs).
+  // El GET ya no devuelve el token: solo se muestra una vez, al generarlo.
+  const mkCmd=(tok)=>{
     const cmd=el('pre'); cmd.style.cssText='background:#05070a;border:1px solid var(--line);border-radius:6px;padding:.5rem;font-size:.66rem;white-space:pre-wrap;word-break:break-all;color:#c8d2dc;margin:.4rem 0';
-    cmd.textContent="curl -X POST "+location.origin+"/api/v2/webhook/"+wh.token+" -H 'Content-Type: application/json' -d '{\"playbook\":\"external_recon\",\"value\":\"example.com\"}'";
-    box.appendChild(t); box.appendChild(cmd);
-  } else { const s=el('span','pbd'); s.textContent='no token yet — generate one to enable the webhook'; box.appendChild(s); }
-  const b=el('button','modbtn'); b.textContent=wh.configured?'regenerate token':'generate token';
+    cmd.textContent="curl -X POST "+location.origin+"/api/v2/webhook/run"
+      +" -H 'X-OBSIDIAN-Token: "+(tok||'$OBSIDIAN_TOKEN')+"'"
+      +" -H 'Content-Type: application/json'"
+      +" -d '{\"playbook\":\"external_recon\",\"value\":\"example.com\"}'";
+    return cmd;
+  };
+  if(wh.token){                     // recien generado: se muestra UNA vez
+    const t=el('div','pbd'); t.style.wordBreak='break-all';
+    t.innerHTML='token (se muestra solo ahora, guardalo): <b>'+esc(wh.token)+'</b>';
+    box.appendChild(t); box.appendChild(mkCmd(wh.token));
+  } else if(wh.configured){         // ya hay token pero no se expone
+    const s=el('div','pbd'); s.textContent='webhook configurado (el token no se muestra; regeneralo si lo perdiste)';
+    box.appendChild(s); box.appendChild(mkCmd(null));
+  } else {
+    const s=el('span','pbd'); s.textContent='no token yet — generate one to enable the webhook'; box.appendChild(s);
+  }
+  const b=el('button','modbtn'); b.textContent=wh.configured||wh.token?'regenerate token':'generate token';
   b.onclick=async()=>{ try{ const d=await(await fetch('/api/v2/webhook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})})).json();
     renderWebhook({configured:true,token:d.token}); }catch(e){ setStatus('error: '+e.message,'err'); } };
   box.appendChild(b);

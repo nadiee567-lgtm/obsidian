@@ -142,6 +142,58 @@ def test_v2_webhook_flow(monkeypatch):
             pass
 
 
+def test_v2_webhook_header_route_y_sin_fuga(monkeypatch):
+    """seg #5: el GET ya NO expone el token; la ruta /run acepta el token por
+    cabecera (no en la URL) y /run no colisiona con /<token>."""
+    from core.transforms import REGISTRO
+    from core.modelo import Store
+    ob._webhook_hits.clear()
+    c = _client()
+    try:
+        tok = c.post('/api/v2/webhook', json={}).get_json()['token']
+        # GET no filtra el token
+        g = c.get('/api/v2/webhook').get_json()
+        assert g.get('configured') is True and 'token' not in g
+        monkeypatch.setattr(REGISTRO, 'by_name', lambda n: None)
+        ob._store = Store()
+        # token correcto por cabecera -> 200 (prueba que /run ruteo al handler de cabecera)
+        r = c.post('/api/v2/webhook/run',
+                   json={'playbook': 'ip_recon', 'value': '1.2.3.4'},
+                   headers={'X-OBSIDIAN-Token': tok})
+        assert r.status_code == 200 and r.get_json()['ok'] is True
+        # cabecera equivocada -> 403
+        assert c.post('/api/v2/webhook/run',
+                      json={'playbook': 'ip_recon', 'value': '1.2.3.4'},
+                      headers={'X-OBSIDIAN-Token': 'nope'}).status_code == 403
+    finally:
+        ob._webhook_hits.clear()
+        try:
+            ob._boveda.delete('webhook_token')
+        except Exception:
+            pass
+
+
+def test_v2_webhook_rate_limit(monkeypatch):
+    """seg #5: el webhook (sin sesion) tiene rate-limit por IP."""
+    c = _client()
+    ob._webhook_hits.clear()
+    try:
+        c.post('/api/v2/webhook', json={})
+        # sin token valido da 403, pero el rate-limit se evalua ANTES: tras MAX
+        # llamadas desde la misma IP, pasa a 429.
+        import time
+        ob._webhook_hits['127.0.0.1'] = [time.time()] * ob._WEBHOOK_MAX
+        r = c.post('/api/v2/webhook/run', json={'playbook': 'ip_recon', 'value': 'x'},
+                   headers={'X-OBSIDIAN-Token': 'whatever'})
+        assert r.status_code == 429
+    finally:
+        ob._webhook_hits.clear()
+        try:
+            ob._boveda.delete('webhook_token')
+        except Exception:
+            pass
+
+
 def test_v2_news_countries():
     d = _client().get('/api/v2/news/countries').get_json()
     codes = {c['code'] for c in d['countries']}
