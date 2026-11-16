@@ -3742,6 +3742,36 @@ _SECRET_PATTERNS = [
     ('Private Key', r'-----BEGIN (?:RSA|EC|OPENSSH) PRIVATE KEY-----'),
 ]
 
+# Filtro de falsos positivos para github_sec. Reusa la logica del forge_scan.py de
+# nadiee (entropia Shannon + allowlist de placeholders): sin esto, cualquier
+# apiKey:"AbCd0123..." en codigo de ejemplo/test/vendored emitia una 'credential'
+# que r_secreto_github promovia a hallazgo CRITICO -> ruido vendido como fuga real.
+_SECRET_PLACEHOLDERS = ('example', 'placeholder', 'changeme', 'your_', 'your-',
+                        'xxxx', 'dummy', 'redacted', 'insert_', '<your', 'faketoken',
+                        'sample', 'lorem', 'test-', 'test_', 'foobar', 'deadbeef')
+_SECRET_FILE_RUIDO = ('/test', 'test/', '_test.', '.test.', 'tests/', '.spec.',
+                      'spec/', 'example', 'sample', 'mock', 'fixture', 'vendor/',
+                      '.min.', 'node_modules', '/demo', 'demo/')
+
+def _shannon_entropy(s):
+    import math
+    if not s:
+        return 0.0
+    freq = {c: s.count(c) for c in set(s)}
+    return -sum((n / len(s)) * math.log2(n / len(s)) for n in freq.values())
+
+def _secreto_creible(nombre_pat, valor, contexto, filename):
+    """True solo si el match parece un secreto real (no ejemplo/test ni basura de
+    baja entropia). AWS Key / Private Key son estructuralmente ciertos -> pasan sin
+    umbral de entropia (pero igual se descartan si estan en archivo/linea de ejemplo)."""
+    if any(p in (filename or '').lower() for p in _SECRET_FILE_RUIDO):
+        return False
+    if any(p in (contexto or '').lower() for p in _SECRET_PLACEHOLDERS):
+        return False
+    if nombre_pat in ('AWS Key', 'Private Key'):
+        return True
+    return _shannon_entropy(valor) >= 3.0
+
 @transform(input='user', outputs=('credential', 'repo'), name='github_sec',
            description='Hardcoded secrets in commits of the user public repos (F4 step 60)')
 def _t_github_sec(entity, ctx):
@@ -3769,14 +3799,20 @@ def _t_github_sec(entity, ctx):
                     continue
                 for f in (dr.json().get('files', []) or [])[:5]:
                     patch = f.get('patch', '') or ''
-                    for nombre_pat, patron in _SECRET_PATTERNS:
-                        for m in re.findall(patron, patch, re.IGNORECASE):
-                            val = (m if isinstance(m, str) else ':'.join(x for x in m if x)) or nombre_pat
-                            c = ctx.emit('credential', val[:60], label='secret',
-                                           secret_type=nombre_pat, repo=full,
-                                           commit=sha[:8], archivo=f.get('filename', '?'))
-                            if c:
-                                c.tag('github-secret')
+                    filename = f.get('filename', '?')
+                    for linea in patch.split('\n'):
+                        if not linea.startswith('+'):   # solo lineas AGREGADAS en el commit
+                            continue
+                        for nombre_pat, patron in _SECRET_PATTERNS:
+                            for m in re.findall(patron, linea, re.IGNORECASE):
+                                val = (m if isinstance(m, str) else ':'.join(x for x in m if x)) or nombre_pat
+                                if not _secreto_creible(nombre_pat, val, linea, filename):
+                                    continue   # ejemplo/test/baja entropia -> no es fuga
+                                c = ctx.emit('credential', val[:60], label='secret',
+                                               secret_type=nombre_pat, repo=full,
+                                               commit=sha[:8], archivo=filename)
+                                if c:
+                                    c.tag('github-secret')
     except Exception as _e:
         log.debug("github_sec unavailable: %s", _e)
 

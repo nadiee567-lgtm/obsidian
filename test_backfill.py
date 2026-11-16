@@ -72,12 +72,10 @@ class _Rj:
         return self._d
 
 
-def test_github_sec_rule(monkeypatch):
-    from core.correlacion import correlate
+def _github_sec_con_patch(monkeypatch, filename, patch):
     def fake_get(url, *a, **k):
         if '/commits/' in url:
-            return _Rj({'files': [{'filename': 'cfg.py',
-                                   'patch': 'api_key = "AKIAIOSFODNN7EXAMPLE12"'}]})
+            return _Rj({'files': [{'filename': filename, 'patch': patch}]})
         if '/commits?' in url:
             return _Rj([{'sha': 'abc123'}])
         if '/repos' in url:
@@ -85,11 +83,36 @@ def test_github_sec_rule(monkeypatch):
         return _Rj([])
     monkeypatch.setattr(ob._boveda, 'get', lambda s: '')
     monkeypatch.setattr(ob.SESSION, 'get', fake_get)
-    prod, _, store = _run_one('github_sec', 'user', 'user')
+    return _run_one('github_sec', 'user', 'user')
+
+
+def test_github_sec_rule(monkeypatch):
+    """Un secreto creible (alta entropia, linea agregada, archivo de prod) SI se
+    detecta y promueve a hallazgo critico."""
+    from core.correlacion import correlate
+    prod, _, store = _github_sec_con_patch(
+        monkeypatch, 'config.py', '+api_key = "aB3xK9mP2qR7sT1vW5yZ8nL4"')
     creds = [p for p in prod if p.type == 'credential']
     assert creds and 'github-secret' in creds[0].tags
     h = correlate(store)
     assert any(x.rule == 'github-secret' and x.severity == 'critical' for x in h)
+
+
+def test_github_sec_filtra_falsos_positivos(monkeypatch):
+    """trans #10: una key de EJEMPLO o en archivo de test NO debe emitir credential
+    (antes cualquier apiKey:'...EXAMPLE...' se vendia como fuga critica)."""
+    # valor de ejemplo (placeholder) en archivo de prod -> filtrado
+    prod, _, _ = _github_sec_con_patch(
+        monkeypatch, 'config.py', '+api_key = "AKIAIOSFODNN7EXAMPLE12"')
+    assert [p for p in prod if p.type == 'credential'] == []
+    # secreto de alta entropia pero en archivo de test -> filtrado
+    prod2, _, _ = _github_sec_con_patch(
+        monkeypatch, 'tests/test_cfg.py', '+token = "aB3xK9mP2qR7sT1vW5yZ8nL4"')
+    assert [p for p in prod2 if p.type == 'credential'] == []
+    # linea NO agregada (contexto del diff, no la introdujo el commit) -> ignorada
+    prod3, _, _ = _github_sec_con_patch(
+        monkeypatch, 'config.py', ' api_key = "aB3xK9mP2qR7sT1vW5yZ8nL4"')
+    assert [p for p in prod3 if p.type == 'credential'] == []
 
 
 def test_login_exposed_rule():
