@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "obsidian-osint"
+version = "1.0.0"
+description = "OBSIDIAN — local OSINT & recon framework: typed entity graph + correlation engine, 100% self-hosted"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "PolyForm-Noncommercial-1.0.0" }
+authors = [{ name = "nadiee" }]
+keywords = ["osint", "recon", "security", "graph", "correlation"]
+dependencies = [
+    "Flask==3.1.3",
+    "Werkzeug==3.1.8",
+    "requests==2.34.2",
+    "beautifulsoup4==4.15.0",
+    "cryptography==50.0.0",
+    "PyYAML==6.0.3",
+    "mmh3==5.2.1",
+    "Pillow==12.3.0",
+    "PySocks==1.7.1",
+    "telethon==1.44.0",
+    "flask-sock==0.7.0",
+    "msgpack==1.2.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1", "pyflakes==3.4.0"]
+
+[project.scripts]
+obsidian = "obsidian_cli:main"
+
+[tool.setuptools]
+py-modules = ["obsidian_web", "obsidian_cli", "telegram_login"]
+
+[tool.setuptools.packages.find]
+include = ["core*", "blueprints*"]
+
+# NOTA (follow-up): el wheel incluye el codigo (modulos + core/ + blueprints/) y
+# declara el comando `obsidian`, pero los data files de runtime (web/*.html,
+# obsidian-static/vis-network.min.js) todavia NO se empaquetan -- estan en
+# directorios top-level fuera de un paquete y _load_web los lee relativo al
+# archivo. Empaquetarlos para un `pip install` plenamente ejecutable va con el
+# restructure a paquete (Tanda 3 del plan). Hoy esto aporta metadata, deps,
+# extra [dev], entry point y config de pytest centralizada, y el wheel construye.
+
+[tool.pytest.ini_options]
+# Antes no habia config de pytest (hallazgo de arquitectura). Centralizada aqui.
+addopts = "-q"
+testpaths = ["."]
+python_files = ["test_*.py"]

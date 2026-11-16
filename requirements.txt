@@ -1,7 +1,7 @@
 # OBSIDIAN — runtime dependencies
 # Install everything at once:  pip install -r requirements.txt
 #
-# Versions pinned to what was tested (Python 3.14).
+# Versions pinned to what was tested (Python 3.13).
 
 Flask==3.1.3
 Werkzeug==3.1.8
@@ -25,5 +25,5 @@ mmh3==5.2.1
 Pillow==12.3.0        # optional: image ELA (126) + pHash (127)
 PySocks==1.7.1        # optional: .onion routing over Tor (F10)
 telethon==1.44.0      # optional: Telegram scraping (F10, needs your api_id/api_hash)
-flask-sock
-msgpack
+flask-sock==0.7.0    # websocket de tareas / PTY (ws de /ws/terminal, /api/v2/recon_async)
+msgpack==1.2.3       # RPC con msfconsole (blueprints/msf.py)

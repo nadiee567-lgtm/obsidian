@@ -9,6 +9,10 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+build/
+dist/
+*.whl
+.pytest_cache/
 
 # Investigation data and state — PRIVATE, never public
 obsidian-cases/
