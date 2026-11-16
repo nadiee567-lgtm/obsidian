@@ -13,7 +13,9 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import datetime
+import re
 import threading
+import unicodedata
 from dataclasses import dataclass, field, asdict
 
 from core.validacion import _validate
@@ -56,21 +58,50 @@ def valid_type(type: str) -> bool:
     return type in TYPES
 
 
+_WWW_RE = re.compile(r'^(?:www\.)+')
+
+
+def _norm_host(h: str) -> str:
+    """Canonical form of a hostname so the SAME host from any source collapses to
+    one id: NFC + casefold + strip trailing dots, then IDNA/punycode so a Unicode
+    domain and its xn-- form are the same node. IDNA is best-effort: on junk input
+    (empty/oversized labels, the underscore in DNS-SD names) it keeps the folded
+    form instead of raising -- a stable value beats a crash on hostile OSINT data."""
+    h = unicodedata.normalize('NFC', h or '').strip().rstrip('.').casefold()
+    if not h:
+        return ''
+    try:
+        h = h.encode('idna').decode('ascii')
+    except (UnicodeError, ValueError):
+        pass
+    return h
+
+
 def normalize(type: str, value: str) -> str:
     """Canonical form of a value, so two writes of the same datum yield the same
-    id. E.g.: 'WWW.Example.COM.' and 'example.com' -> 'example.com'."""
+    id. E.g.: 'WWW.Example.COM.' and 'example.com' -> 'example.com'; '@Bob' and
+    'bob' -> 'bob'; '+1 (555) 123' and '1555123' -> '1555123'.
+
+    person/org/etc. are left as-is on purpose: their value is also the displayed
+    label, so casefolding would lower-case names, and free-text dedup is unreliable
+    anyway -- only types with a well-defined canonical form are folded."""
     v = (value or '').strip()
     if type in ('domain', 'subdomain'):
-        v = v.lower().rstrip('.')
-        if v.startswith('www.'):
-            v = v[4:]
+        v = _WWW_RE.sub('', _norm_host(v))
     elif type == 'ip':
         try:
             v = str(ipaddress.ip_address(v))
         except ValueError:
             pass
     elif type == 'email':
-        v = v.lower()
+        local, sep, host = v.rpartition('@')
+        v = (local.casefold() + '@' + _norm_host(host)) if sep else v.casefold()
+    elif type == 'user':
+        v = v.lstrip('@').casefold()
+    elif type == 'phone':
+        v = re.sub(r'\D', '', v)
+    elif type == 'hash':
+        v = v.casefold()
     elif type == 'url':
         v = v.rstrip('/')
     return v

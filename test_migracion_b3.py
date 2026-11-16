@@ -1,4 +1,5 @@
 """Test for the Phase B3 data migration (Spanish schema+type values -> English)."""
+import hashlib
 import sqlite3
 from core.persistencia import load_store, save_store
 
@@ -90,3 +91,75 @@ def test_migration_id_collision_merges(tmp_path):
     assert len(bobs) == 1, "collision should merge into one entity, not duplicate"
     assert set(bobs[0].sources) == {'srcA', 'srcB'}, "merge must keep both sources"
     assert bobs[0].created == '2019'  # oldest wins
+
+
+# ── Versioned normalize-id migration (core #6): modern English-schema DBs ─────
+# These cases never had Spanish type values, so _migrate_type_values skips them;
+# only the user_version-guarded _migrate_normalize_ids catches their stale ids.
+
+def _old_id(type_, value):
+    """The id the OLD normalize() (which left user/phone untouched) would store."""
+    return hashlib.sha1(f"{type_}:{value}".encode()).hexdigest()[:16]
+
+
+def _create_modern_db(path, rows, rels):
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE entities (id TEXT PRIMARY KEY, type TEXT, value TEXT,
+            properties TEXT, sources TEXT, tags TEXT, provenance TEXT,
+            confidence REAL, created TEXT);
+        CREATE TABLE relations (id TEXT PRIMARY KEY, source TEXT, target TEXT, label TEXT);
+    """)
+    for (eid, t, v, srcs, created) in rows:
+        con.execute("INSERT INTO entities VALUES (?,?,?,?,?,?,?,?,?)",
+                    (eid, t, v, '{}', srcs, '[]', '[]', 1.0, created))
+    for (rid, s, tgt, lab) in rels:
+        con.execute("INSERT INTO relations VALUES (?,?,?,?)", (rid, s, tgt, lab))
+    con.commit()
+    con.close()
+
+
+def _user_version(path):
+    con = sqlite3.connect(path)
+    v = con.execute("PRAGMA user_version").fetchone()[0]
+    con.close()
+    return v
+
+
+def test_normalize_migration_remaps_relations(tmp_path):
+    """core #6: a modern case stored 'Bob'/'Carol' before normalize() folded users;
+    the migration must recompute ids AND remap the edge, or it dangles."""
+    db = str(tmp_path / 'modern.db')
+    bob, carol = _old_id('user', 'Bob'), _old_id('user', 'Carol')
+    _create_modern_db(
+        db,
+        rows=[(bob, 'user', 'Bob', '["gh"]', '2020'),
+              (carol, 'user', 'Carol', '["tw"]', '2021')],
+        rels=[('R', bob, carol, 'knows')],
+    )
+    store = load_store(db)
+    ids = {e.id for e in store.entities}
+    assert {e.value for e in store.entities} == {'bob', 'carol'}, "values renormalized"
+    assert len(store.relations) == 1
+    r = store.relations[0]
+    assert r.source in ids and r.target in ids, "relation endpoint dangles after migration"
+    assert r.label == 'knows'
+    assert _user_version(db) == 2, "migration must stamp user_version so it runs once"
+
+
+def test_normalize_migration_merges_and_is_idempotent(tmp_path):
+    """Two stale spellings of one user collapse + merge; a second load is a no-op."""
+    db = str(tmp_path / 'modern.db')
+    a, b = _old_id('user', 'Bob'), _old_id('user', '@bob')
+    _create_modern_db(
+        db,
+        rows=[(a, 'user', 'Bob', '["a"]', '2019'),
+              (b, 'user', '@bob', '["b"]', '2022')],
+        rels=[],
+    )
+    store = load_store(db)
+    bobs = [e for e in store.entities if e.value == 'bob']
+    assert len(bobs) == 1 and set(bobs[0].sources) == {'a', 'b'}
+    assert bobs[0].created == '2019'  # oldest wins
+    again = load_store(db)  # user_version==2 now -> skipped, data stable
+    assert len([e for e in again.entities if e.value == 'bob']) == 1

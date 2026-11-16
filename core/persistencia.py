@@ -152,11 +152,90 @@ def _migrate_type_values(con) -> None:
             list(nrels.values()))
 
 
+# Bump when normalize() starts producing different entity ids, so existing case
+# DBs get their ids recomputed and their relation endpoints remapped exactly once.
+#   2 -> normalize() extended (user/phone/email-host/IDN/repeated-www), 2026-11.
+_SCHEMA_USER_VERSION = 2
+
+
+def _migrate_normalize_ids(con) -> None:
+    """Recompute entity ids under the CURRENT normalize() and remap relation
+    endpoints, so a case created before normalize() was extended keeps deduping and
+    keeps its edges. Entities self-heal on load (the model recomputes the id), but
+    RELATIONS stored with the old endpoint ids would dangle -- that is what this
+    fixes. Same shape as _migrate_type_values: build each row THROUGH the model
+    (recomputes value + id), merge on id collision, remap + dedup relations. Guarded
+    by PRAGMA user_version so it runs once per DB, not on every connect."""
+    try:
+        if con.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_USER_VERSION:
+            return
+        rows = con.execute(
+            "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return
+    idmap = {}        # old id -> id under the new normalize()
+    por_id = {}       # new id -> Entity, merging collisions
+    changed = False
+    for (eid, type_, value, props, srcs, tags, prov, conf, created) in rows:
+        try:
+            e = Entity(
+                type=type_, value=value,
+                properties=json.loads(props or '{}'),
+                sources=set(json.loads(srcs or '[]')),
+                provenance=json.loads(prov or '[]'),
+                tags=set(json.loads(tags or '[]')),
+                confidence=conf if conf is not None else 1.0,
+            )
+            e.created = created or e.created
+        except ValueError as ex:
+            # value the model now rejects (empty after normalize): it would crash
+            # load_store anyway. Drop it, but LOUDLY -- no silent data loss.
+            log.warning("migracion normalize: fila descartada type=%r value=%r: %s", type_, value, ex)
+            changed = True
+            continue
+        idmap[eid] = e.id
+        if e.id != eid:
+            changed = True
+        if e.id in por_id:
+            por_id[e.id].merge(e)
+            changed = True
+        else:
+            por_id[e.id] = e
+    if not changed:
+        con.execute(f"PRAGMA user_version = {_SCHEMA_USER_VERSION}")
+        return
+    rels = con.execute("SELECT id,source,target,label FROM relations").fetchall()
+    nrels = {}        # new rel id -> row, deduped after endpoints are remapped
+    for (_rid, src, tgt, label) in rels:
+        ns, nt = idmap.get(src, src), idmap.get(tgt, tgt)
+        rid = _sha1_id(f"{ns}>{nt}:{label or ''}")
+        nrels[rid] = (rid, ns, nt, label)
+    with con:
+        con.execute("DELETE FROM entities")
+        con.executemany(
+            "INSERT OR REPLACE INTO entities "
+            "(id,type,value,properties,sources,tags,provenance,confidence,created) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            [(e.id, e.type, e.value,
+              json.dumps(e.properties, default=str),
+              json.dumps(sorted(e.sources)),
+              json.dumps(sorted(e.tags)),
+              json.dumps(e.provenance, default=str),
+              e.confidence, e.created) for e in por_id.values()])
+        con.execute("DELETE FROM relations")
+        con.executemany(
+            "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
+            list(nrels.values()))
+        con.execute(f"PRAGMA user_version = {_SCHEMA_USER_VERSION}")
+
+
 def _connect(db_path):
     con = sqlite3.connect(db_path)
     _migrate_schema(con)
     con.executescript(_SCHEMA)
     _migrate_type_values(con)
+    _migrate_normalize_ids(con)
     return con
 
 

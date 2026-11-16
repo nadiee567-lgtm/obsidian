@@ -18,6 +18,42 @@ def test_normalization():
     assert normalize('ip', '2001:4860:4860:0:0:0:0:8888') == '2001:4860:4860::8888'
     assert normalize('url', 'http://x.com/') == 'http://x.com'
 
+
+def test_normalization_extended():
+    """core #6 / #11: dedup must hold for the types that fell through before."""
+    # user: casefold + strip a leading '@'
+    assert normalize('user', 'Bob') == 'bob'
+    assert normalize('user', '@Bob') == 'bob'
+    # phone: digits only, so punctuation/spacing don't split one number into two
+    assert normalize('phone', '+1 (555) 123') == normalize('phone', '1555123')
+    # email host gets the same treatment as a domain (trailing dot stripped)
+    assert normalize('email', 'a@B.com.') == 'a@b.com'
+    # repeated leading www. (the old code stripped only one)
+    assert normalize('domain', 'www.www.x.com') == 'x.com'
+    # IDN: the Unicode form and its punycode form are the SAME node
+    assert normalize('domain', 'BÜCHER.de') == normalize('domain', 'xn--bcher-kva.de')
+    assert normalize('domain', 'xn--bcher-kva.de') == 'xn--bcher-kva.de'
+    # hash is case-insensitive hex
+    assert normalize('hash', 'DEADBEEF') == 'deadbeef'
+
+
+def test_dedup_extended_types():
+    """The headline guarantee (same datum -> one node) now holds for user/phone."""
+    store = Store()
+    store.create('user', 'Alice', sources={'github'})
+    store.create('user', '@alice', sources={'twitter'})
+    assert len(store) == 1, "user must dedup across case + '@'"
+    assert store.find('user', 'ALICE').sources == {'github', 'twitter'}
+    store.create('phone', '+1 (555) 000-1234', sources={'a'})
+    store.create('phone', '15550001234', sources={'b'})
+    assert len(store) == 2, "the two phone spellings collapse into one node"
+
+
+def test_junk_phone_rejected():
+    """A value with no digits is no longer accepted as a phone (was silent junk)."""
+    with pytest.raises(ValueError):
+        Entity('phone', 'not-a-number')
+
 def test_ids_distinct_per_type_value():
     assert Entity('domain', 'x.com').id != Entity('user', 'x.com').id
     assert Entity('ip', '8.8.8.8').id != Entity('ip', '1.1.1.1').id
@@ -32,9 +68,11 @@ def test_value_empty_fails():
         Entity('domain', '   ')
 
 def test_all_types_catalog_work():
+    # 'prueba1' survives every normalizer: phone keeps the digit ('1'), the rest
+    # stay non-empty. (A digit-less value is now correctly rejected as a phone.)
     for type in TYPES:
         assert valid_type(type)
-        Entity(type, 'value-de-prueba')
+        Entity(type, 'prueba1')
 
 
 def test_merge_merges_sources_props():
