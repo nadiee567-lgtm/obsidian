@@ -90,6 +90,26 @@ def test_eth_balance_ignores_btc():
     assert 'eth_balance' not in e.properties
 
 
+def test_eth_balance_usa_rpc_vigente(monkeypatch):
+    """Regresion (trans #6/#11): cloudflare-eth.com fue deprecado; eth_balance debe
+    pegarle a un RPC publico keyless vigente, no al gateway legacy."""
+    llamado = {}
+    def fake_post(url, *a, **k):
+        llamado['url'] = url
+        return _R(data={'result': '0x0'})
+    monkeypatch.setattr(ob.SESSION, 'post', fake_post)
+    _run_one('eth_balance', 'wallet', '0x' + 'b' * 40)
+    assert 'cloudflare-eth.com' not in llamado.get('url', '')
+    assert 'publicnode' in llamado.get('url', '')
+
+
+def test_no_queda_placeholder_hibp_free():
+    """Regresion (trans #11): el header muerto hibp-api-key:'free' (siempre 401
+    desde que HIBP es de pago) no debe volver al codigo."""
+    src = open('obsidian_web.py', encoding='utf-8').read().replace(' ', '')
+    assert "'hibp-api-key':'free'" not in src
+
+
 def test_monitor_detects_movement_wallet():
     """Watching a wallet = the monitor diffs its balance; a movement => alert."""
     from core.monitor import snapshot, diff

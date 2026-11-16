@@ -596,15 +596,21 @@ def _osint_email(email):
         if r.status_code == 200:
             data['results']['breach'] = r.json()
     except Exception as _e: log.debug("source unavailable: %s", _e)
-    try:
-        r = SESSION.get(f'https://haveibeenpwned.com/api/v3/breachedaccount/{requests.utils.quote(email)}',
-                       timeout=8, headers={'hibp-api-key':'free','User-Agent':'OBSIDIAN-OSINT'})
-        if r.status_code == 200:
-            breaches = [b.get('Name','?') for b in r.json()]
-            data['results']['hibp_breaches'] = breaches
-        elif r.status_code == 404:
-            data['results']['hibp_breaches'] = []
-    except Exception as _e: log.debug("source unavailable: %s", _e)
+    # HIBP es de pago desde 2019: el placeholder con la key literal "free" siempre
+    # daba 401 (codigo muerto). Usamos la key real si esta configurada (vault/env);
+    # si no, ni disparamos el request -- dejamos constancia de que falta la key.
+    hibp_key = _rotating_key('hibp') or os.environ.get('HIBP_API_KEY', '')
+    if hibp_key:
+        try:
+            r = SESSION.get(f'https://haveibeenpwned.com/api/v3/breachedaccount/{requests.utils.quote(email)}',
+                           timeout=8, headers={'hibp-api-key': hibp_key, 'User-Agent': 'OBSIDIAN-OSINT'})
+            if r.status_code == 200:
+                data['results']['hibp_breaches'] = [b.get('Name', '?') for b in r.json()]
+            elif r.status_code == 404:
+                data['results']['hibp_breaches'] = []
+        except Exception as _e: log.debug("source unavailable: %s", _e)
+    else:
+        data['results']['hibp_breaches'] = 'needs HIBP_API_KEY'
     if domain:
         spf   = run_tool(['dig', domain, 'TXT', '+short'], discard_stderr=True)
         dmarc = run_tool(['dig', f'_dmarc.{domain}', 'TXT', '+short'], discard_stderr=True)
@@ -4262,12 +4268,14 @@ def _t_tx_graph(entity, ctx):
 _ES_ETH = re.compile(r'0x[a-fA-F0-9]{40}\Z')
 
 @transform(input='wallet', outputs=(), name='eth_balance',
-           description='Balance of an Ethereum wallet (public RPC cloudflare-eth, keyless) (F11 step 142)')
+           description='Balance of an Ethereum wallet (public RPC publicnode, keyless) (F11 step 142)')
 def _t_eth_balance(entity, ctx):
     if not _ES_ETH.match(entity.value):
         return
+    # cloudflare-eth.com fue deprecado (gateway publico legacy). publicnode es un
+    # RPC publico keyless vigente.
     try:
-        d = SESSION.post('https://cloudflare-eth.com',
+        d = SESSION.post('https://ethereum-rpc.publicnode.com',
                          json={'jsonrpc': '2.0', 'method': 'eth_getBalance',
                                'params': [entity.value, 'latest'], 'id': 1}, timeout=10).json() or {}
         wei = int(d.get('result', '0x0'), 16)
