@@ -109,6 +109,16 @@ def test_merge_different_id_fails():
         Entity('ip', '8.8.8.8').merge(Entity('ip', '1.1.1.1'))
 
 
+def test_merge_confidence_aware_properties():
+    """core #11: a lower-confidence source can't clobber a good value; higher wins."""
+    good = Entity('ip', '8.8.8.8', properties={'org': 'Google'}, confidence=0.9)
+    good.merge(Entity('ip', '8.8.8.8', properties={'org': 'Unknown'}, confidence=0.3))
+    assert good.properties['org'] == 'Google'        # weak source did NOT overwrite
+    base = Entity('ip', '8.8.8.8', properties={'org': 'Guess'}, confidence=0.2)
+    base.merge(Entity('ip', '8.8.8.8', properties={'org': 'Hetzner'}, confidence=0.95))
+    assert base.properties['org'] == 'Hetzner'       # higher-confidence source wins
+
+
 def test_store_dedup():
     store = Store()
     store.create('domain', 'example.com', sources={'whois'})

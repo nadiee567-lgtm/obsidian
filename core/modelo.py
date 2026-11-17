@@ -234,7 +234,13 @@ class Entity:
 
     def merge(self, other: 'Entity') -> None:
         """Absorbs another entity of the same id (step 17): merges origins and
-        properties, raises confidence, keeps the oldest date."""
+        properties, raises confidence, keeps the oldest date.
+
+        Property merge is confidence-aware (core #11): a value fills an empty/missing
+        slot, but when BOTH sides have a (different) non-empty value for a key, the
+        higher-confidence source wins -- a lower-quality source can no longer silently
+        clobber a good value. At equal confidence the incumbent value is kept (stable,
+        deterministic), instead of the old blind last-writer-wins."""
         if other.id != self.id:
             raise ValueError("cannot merge entities of different id")
         self.sources |= other.sources
@@ -242,8 +248,12 @@ class Entity:
         for p in other.provenance:
             if p not in self.provenance:
                 self.provenance.append(p)
+        other_wins = other.confidence > self.confidence
         for k, v in other.properties.items():
-            if v not in (None, '', [], {}):
+            if v in (None, '', [], {}):
+                continue
+            cur = self.properties.get(k)
+            if cur in (None, '', [], {}) or other_wins:
                 self.properties[k] = v
         self.confidence = max(self.confidence, other.confidence)
         self.created = _min_created(self.created, other.created)
