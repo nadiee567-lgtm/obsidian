@@ -386,6 +386,34 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3):
         return r
     raise ValueError('Too many redirects')
 
+# ── ip-api.com con caché TTL (trans #3) ──────────────────────────────────────
+# El mismo IP lo consultan geo_ip e ip_reputation (y el flujo legacy), y re-correr
+# un caso repetía cada lookup -> eso es lo que dispara el límite keyless de ip-api
+# (45 req/min) y el ban. Una caché de 1h por IP, pidiendo TODOS los campos una vez,
+# colapsa esas N llamadas en una. Un fallo de FUENTE (HTTP/transporte) se propaga
+# (el runner lo marca 'error', no 'objetivo limpio'); un 'fail' legítimo (IP
+# reservada/privada) se devuelve tal cual. Solo se cachean lookups exitosos.
+_ipapi_cache: dict = {}
+_IPAPI_TTL = 3600
+_ipapi_lock = threading.Lock()
+_IPAPI_FIELDS = ('status,message,country,countryCode,regionName,city,'
+                 'isp,org,as,asname,lat,lon,mobile,proxy,hosting')
+
+def _ipapi_get(ip):
+    now = time.time()
+    with _ipapi_lock:
+        hit = _ipapi_cache.get(ip)
+        if hit and now - hit[0] < _IPAPI_TTL:
+            return hit[1]
+    r = SESSION.get(f'http://ip-api.com/json/{ip}?fields={_IPAPI_FIELDS}', timeout=8)
+    if r.status_code != 200:
+        raise RuntimeError(f'ip-api HTTP {r.status_code}')
+    d = r.json()
+    if d.get('status') == 'success':
+        with _ipapi_lock:
+            _ipapi_cache[ip] = (now, d)
+    return d
+
 def _which(cmd):
     return subprocess.run(['which',cmd], capture_output=True).returncode == 0
 
@@ -579,8 +607,7 @@ def _osint_domain(domain):
 def _osint_ip(ip):
     data = {'type':'ip','target':ip,'results':{}}
     try:
-        r = SESSION.get(f'http://ip-api.com/json/{ip}?fields=status,country,regionName,city,isp,org,as,lat,lon,mobile,proxy,hosting', timeout=8)
-        d = r.json()
+        d = _ipapi_get(ip)   # caché TTL compartida (trans #3)
         if d.get('status') == 'success': data['results']['geo'] = d
     except Exception as _e: log.debug("source unavailable: %s", _e)
     if _which('nmap'):
@@ -2446,28 +2473,23 @@ def _t_anubis_subdomains(entity, ctx):
 @transform(input='ip', outputs=('country', 'org', 'asn'), name='geo_ip',
            description='Geolocation and network info of the IP, incl. lat/lon for the map (ip-api.com)')
 def _t_geo_ip(entity, ctx):
-    try:
-        r = SESSION.get(f'http://ip-api.com/json/{entity.value}'
-                        '?fields=status,country,city,lat,lon,org,isp,as', timeout=8)
-        d = r.json()
-        if d.get('status') != 'success':
-            return
-        # store real coordinates on the IP itself so the map can plot it precisely
-        if isinstance(d.get('lat'), (int, float)) and isinstance(d.get('lon'), (int, float)):
-            entity.properties['lat'] = d['lat']
-            entity.properties['lon'] = d['lon']
-        if d.get('city'):
-            entity.properties['city'] = d['city']
-        if d.get('country'):
-            entity.properties['country'] = d['country']
-            ctx.emit('country', d['country'], label='location')
-        org = d.get('org') or d.get('isp')
-        if org:
-            ctx.emit('org', org, label='org')
-        if d.get('as'):
-            ctx.emit('asn', d['as'], label='asn')
-    except Exception as _e:
-        log.debug("geo_ip unavailable: %s", _e)
+    d = _ipapi_get(entity.value)   # caché TTL; un fallo de fuente se propaga (trans #3)
+    if d.get('status') != 'success':
+        return  # la fuente respondió pero el IP no tiene geo (reservado/privado): vacío real
+    # store real coordinates on the IP itself so the map can plot it precisely
+    if isinstance(d.get('lat'), (int, float)) and isinstance(d.get('lon'), (int, float)):
+        entity.properties['lat'] = d['lat']
+        entity.properties['lon'] = d['lon']
+    if d.get('city'):
+        entity.properties['city'] = d['city']
+    if d.get('country'):
+        entity.properties['country'] = d['country']
+        ctx.emit('country', d['country'], label='location')
+    org = d.get('org') or d.get('isp')
+    if org:
+        ctx.emit('org', org, label='org')
+    if d.get('as'):
+        ctx.emit('asn', d['as'], label='asn')
 
 @transform(input='user', outputs=('platform',), name='sherlock',
            description='User accounts across 400+ platforms (Sherlock)')
@@ -3353,21 +3375,17 @@ def _t_rdap(entity, ctx):
 @transform(input='ip', outputs=(), name='ip_reputation',
            description='IP reputation: proxy/VPN, hosting/datacenter, mobile (ip-api, keyless)')
 def _t_ip_reputation(entity, ctx):
-    try:
-        d = SESSION.get(f'http://ip-api.com/json/{entity.value}?fields=status,proxy,hosting,mobile',
-                        timeout=8).json()
-        if d.get('status') != 'success':
-            return
-        if d.get('proxy'):
-            entity.tag('proxy-vpn')
-        if d.get('hosting'):
-            entity.tag('hosting')
-        if d.get('mobile'):
-            entity.tag('mobile')
-        entity.properties['proxy'] = bool(d.get('proxy'))
-        entity.properties['hosting'] = bool(d.get('hosting'))
-    except Exception as _e:
-        log.debug("ip_reputation unavailable: %s", _e)
+    d = _ipapi_get(entity.value)   # comparte la misma llamada/caché que geo_ip (trans #3)
+    if d.get('status') != 'success':
+        return
+    if d.get('proxy'):
+        entity.tag('proxy-vpn')
+    if d.get('hosting'):
+        entity.tag('hosting')
+    if d.get('mobile'):
+        entity.tag('mobile')
+    entity.properties['proxy'] = bool(d.get('proxy'))
+    entity.properties['hosting'] = bool(d.get('hosting'))
 
 @transform(input='ip', outputs=(), name='abuseipdb',
            description='Abuse score of the IP (AbuseIPDB, free key in the vault)')

@@ -3,6 +3,7 @@ They don't touch the network: they patch run_tool (dig/nmap) and SESSION.get.
 
 Run:  OBSIDIAN_PASSWORD=x ../.venv/bin/python -m pytest test_transforms_integracion.py -q
 """
+import pytest
 import obsidian_web as ob
 from core.modelo import Store
 from core.transforms import run_by_name
@@ -79,6 +80,32 @@ def test_geo_ip_status_fail(monkeypatch):
     monkeypatch.setattr(ob.SESSION, 'get',
                         lambda *a, **k: FakeResp({'status': 'fail'}))
     assert _run_one('geo_ip', 'ip', '1.2.3.4') == []
+
+
+def test_ipapi_cache_colapsa_llamadas(monkeypatch):
+    """trans #3: el mismo IP se consulta a ip-api UNA sola vez, y geo_ip + ip_reputation
+    comparten esa única llamada (lo que antes disparaba el ban de 45 req/min)."""
+    calls = {'n': 0}
+
+    def fake_get(url, *a, **k):
+        calls['n'] += 1
+        return FakeResp({'status': 'success', 'country': 'US', 'as': 'AS15169 Google',
+                         'proxy': True, 'hosting': False})
+
+    monkeypatch.setattr(ob.SESSION, 'get', fake_get)
+    _run_one('geo_ip', 'ip', '9.9.9.9')
+    _run_one('ip_reputation', 'ip', '9.9.9.9')
+    _run_one('geo_ip', 'ip', '9.9.9.9')
+    assert calls['n'] == 1, 'geo_ip + ip_reputation + re-run comparten una sola llamada'
+
+
+def test_ipapi_falla_fuente_se_propaga(monkeypatch):
+    """Un fallo de FUENTE (HTTP != 200) se propaga como excepción (el runner lo marca
+    'error', no 'objetivo limpio') y NO se cachea."""
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: FakeResp({}, status_code=500))
+    with pytest.raises(Exception):
+        ob._ipapi_get('9.9.9.9')
+    assert '9.9.9.9' not in ob._ipapi_cache
 
 
 def test_shodan(monkeypatch):
