@@ -344,8 +344,17 @@ def load_plugins(directorio: str) -> list:
         base = os.path.splitext(os.path.basename(ruta))[0]
         if base.startswith('_'):
             continue
-        spec = importlib.util.spec_from_file_location(f"obsidian_plugin_{base}", ruta)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        try:
+            spec = importlib.util.spec_from_file_location(f"obsidian_plugin_{base}", ruta)
+            if spec is None or spec.loader is None:
+                log.warning("plugin %s: no cargable (spec/loader None)", base)
+                continue
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+        except Exception as e:
+            # A broken plugin is skipped LOUDLY, not fatal to the rest of the load.
+            # (No sandboxing: local plugins are trusted by design, like Maltego's.)
+            log.warning("plugin %s fallo al cargar: %s: %s", base, e.__class__.__name__, e)
+            continue
         cargados.append(base)
     return cargados

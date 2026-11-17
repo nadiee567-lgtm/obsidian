@@ -94,6 +94,16 @@ def test_merge_merges_sources_props():
     assert a.properties == {'country': 'US', 'port': 53}
     assert a.confidence == 0.9
 
+def test_min_created_not_lexicographic():
+    """core #11: oldest-wins must be by real time, not string order."""
+    from core.modelo import _min_created
+    a = '2020-01-01T10:00:00+00:00'   # 10:00 UTC
+    b = '2020-01-01T09:00:00-05:00'   # 14:00 UTC -> LATER in real time
+    assert _min_created(a, b) == a    # a is older
+    assert min(a, b) == b             # plain lexicographic min picks the wrong one
+    assert _min_created('zzz', 'aaa') == 'aaa'   # non-ISO -> string fallback
+
+
 def test_merge_different_id_fails():
     with pytest.raises(ValueError):
         Entity('ip', '8.8.8.8').merge(Entity('ip', '1.1.1.1'))

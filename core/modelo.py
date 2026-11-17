@@ -170,6 +170,16 @@ def _now() -> str:
     return datetime.datetime.now().isoformat(timespec='seconds')
 
 
+def _min_created(a: str, b: str) -> str:
+    """Oldest of two ISO timestamps. Parses to datetime so differing formats (tz vs
+    naive, varying precision) don't misorder lexicographically; falls back to string
+    min if a value isn't ISO or the two can't be compared (naive vs aware)."""
+    try:
+        return a if datetime.datetime.fromisoformat(a) <= datetime.datetime.fromisoformat(b) else b
+    except (ValueError, TypeError):
+        return min(a, b)
+
+
 @dataclass
 class Entity:
     """Atomic unit of data. The id derives from (type, normalized value), so two
@@ -236,7 +246,7 @@ class Entity:
             if v not in (None, '', [], {}):
                 self.properties[k] = v
         self.confidence = max(self.confidence, other.confidence)
-        self.created = min(self.created, other.created)
+        self.created = _min_created(self.created, other.created)
 
     def to_dict(self) -> dict:
         d = asdict(self)

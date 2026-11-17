@@ -8,6 +8,18 @@ from core.eventos import Bus, ENTITY_NEW
 import core.transforms as tr
 
 
+def test_load_plugins_skips_broken(tmp_path):
+    """core #11: a broken plugin is skipped, not fatal to the whole load."""
+    (tmp_path / 'good_plugin.py').write_text(
+        "from core.transforms import transform\n"
+        "@transform(input='ip', outputs=('domain',), name='plugin_ok_test')\n"
+        "def f(e, ctx):\n    pass\n")
+    (tmp_path / 'bad_plugin.py').write_text("raise RuntimeError('boom')\n")
+    loaded = tr.load_plugins(str(tmp_path))
+    assert 'good_plugin' in loaded and 'bad_plugin' not in loaded
+    assert 'plugin_ok_test' in tr.REGISTRO._by_name
+
+
 def test_emit_host_dedups_domain_and_subdomain():
     """trans #7: the same host emitted as 'domain' by one source and 'subdomain'
     by another collapses into ONE node (emit reclassifies by PSL structure)."""
