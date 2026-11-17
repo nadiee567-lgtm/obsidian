@@ -206,6 +206,24 @@ def test_rules_yaml():
         load_yaml_rules('')
 
 
+def test_correlate_yaml_rules_aislado():
+    """test-gap #4 / finding #4: correlate(store, yaml_rules=[]) ignora las reglas
+    globales (aislamiento por-caso del motor) y no muta el estado global."""
+    from core.correlacion import load_yaml_rules, correlate, _YAML_RULES
+    try:
+        load_yaml_rules("- name: g\n  severity: high\n  message: m\n"
+                        "  when: {type: port, value_contains: ':21'}\n")
+        store = Store()
+        store.create('port', '1.2.3.4:21')
+        assert any(x.rule == 'g' for x in correlate(store))              # None -> global (back-compat)
+        assert not any(x.rule == 'g' for x in correlate(store, yaml_rules=[]))  # [] -> aislado
+        before = list(_YAML_RULES)
+        correlate(store, yaml_rules=[])
+        assert _YAML_RULES == before, 'correlate no debe mutar el estado global'
+    finally:
+        load_yaml_rules('')
+
+
 def test_rules_yaml_severity_invalid_normalizes():
     from core.correlacion import load_yaml_rules, _YAML_RULES
     try:

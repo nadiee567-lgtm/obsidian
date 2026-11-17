@@ -78,6 +78,45 @@ def test_value_empty_fails():
     with pytest.raises(ValueError):
         Entity('domain', '   ')
 
+def test_store_concurrent_add_and_iterate():
+    """Thread-safety regression (#1 / test-gap #1 'no concurrency tests'): concurrent
+    add() while other threads iterate of_type()/entities must not raise 'Set changed
+    size during iteration' nor lose writes. Verified to catch a reintroduced
+    unsnapshotted iteration in of_type() (reproduces the original crash)."""
+    import threading
+    store = Store()
+    errors = []
+    stop = threading.Event()
+
+    def writer(n):
+        try:
+            for i in range(500):
+                store.create('ip', f'10.{n}.{i // 256}.{i % 256}')
+        except Exception as e:                       # noqa: BLE001
+            errors.append(repr(e))
+
+    def reader():
+        try:
+            while not stop.is_set():
+                _ = store.of_type('ip')
+                for e in store.entities:
+                    _ = e.value
+        except Exception as e:                        # noqa: BLE001
+            errors.append(repr(e))
+
+    readers = [threading.Thread(target=reader) for _ in range(3)]
+    writers = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+    for t in readers + writers:
+        t.start()
+    for t in writers:
+        t.join(timeout=20)
+    stop.set()
+    for t in readers:
+        t.join(timeout=5)
+    assert not errors, f'concurrent access raised: {errors[:3]}'
+    assert len(store.of_type('ip')) == 4 * 500, 'no writes may be lost under contention'
+
+
 def test_all_types_catalog_work():
     # 'prueba1' survives every normalizer: phone keeps the digit ('1'), the rest
     # stay non-empty. (A digit-less value is now correctly rejected as a phone.)
