@@ -4,7 +4,7 @@ PURE functions: they don't touch `case`, `SESSION` or Flask. Their only
 dependency is CASES_DIR (to contain case paths). They close command injection,
 argument injection, path traversal and SSRF. Tested in test_seguridad.py.
 """
-import os, re, socket, ipaddress
+import os, re, socket, ipaddress, threading
 from urllib.parse import urlparse
 
 from core.config import CASES_DIR
@@ -76,29 +76,90 @@ def _safe_case_path(name, sufijo='.json'):
     return path
 
 
-def _public_url(url):
-    """True only if `url` is http/https to a host that resolves to PUBLIC IP(s).
-    Blocks SSRF: localhost, LAN (10/172.16/192.168), link-local (169.254.x,
-    including cloud metadata), reserved and multicast."""
+# ── DNS-rebinding defense (seg #4): pin a validated IP for a single request ───
+# _public_ip() validates the host's resolution, then the caller connects INSIDE a
+# pin_host() block so DNS can't swap in a private IP between the check and the
+# socket connect (TOCTOU). We intercept socket.getaddrinfo so requests/urllib3
+# (which resolves through it) returns ONLY the pinned IP. The pin is thread-local,
+# so run_batch's parallel transforms never collide, and the URL/host is unchanged,
+# so TLS SNI and certificate verification still use the real hostname.
+_pin = threading.local()
+_orig_getaddrinfo = socket.getaddrinfo
+
+
+def _pinned_getaddrinfo(host, port, *args, **kwargs):
+    mapping = getattr(_pin, 'map', None)
+    if mapping:
+        ip = mapping.get((host, port))
+        if ip:
+            fam = socket.AF_INET6 if ':' in ip else socket.AF_INET
+            sockaddr = (ip, port, 0, 0) if fam == socket.AF_INET6 else (ip, port)
+            return [(fam, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', sockaddr)]
+    return _orig_getaddrinfo(host, port, *args, **kwargs)
+
+
+# Install once (modules are cached, but guard against a test reload patching twice).
+if socket.getaddrinfo is not _pinned_getaddrinfo:
+    socket.getaddrinfo = _pinned_getaddrinfo
+
+
+class pin_host:
+    """Context manager: inside it, resolving `host:port` returns ONLY `ip` (in this
+    thread). Use it around the actual fetch, after _public_ip() validated the IP."""
+
+    def __init__(self, host, port, ip):
+        self._key = (host, port)
+        self._ip = ip
+
+    def __enter__(self):
+        m = getattr(_pin, 'map', None)
+        if m is None:
+            m = _pin.map = {}
+        self._prev = m.get(self._key)
+        m[self._key] = self._ip
+        return self
+
+    def __exit__(self, *exc):
+        m = getattr(_pin, 'map', {})
+        if self._prev is None:
+            m.pop(self._key, None)
+        else:
+            m[self._key] = self._prev
+        return False
+
+
+def _public_ip(url):
+    """If `url` is http/https to a host whose EVERY resolved IP is public, return
+    the first such IP (str) to pin the connection to. Otherwise None. Blocks SSRF:
+    localhost, LAN (10/172.16/192.168), link-local (169.254.x incl. cloud metadata),
+    reserved and multicast. Resolution here is NOT pinned (no pin is active yet)."""
     try:
         p = urlparse(url)
     except Exception:
-        return False
+        return None
     if p.scheme not in ('http', 'https') or not p.hostname:
-        return False
+        return None
     try:
         port = p.port or (443 if p.scheme == 'https' else 80)
-        infos = socket.getaddrinfo(p.hostname, port, proto=socket.IPPROTO_TCP)
+        infos = _orig_getaddrinfo(p.hostname, port, proto=socket.IPPROTO_TCP)
     except Exception:
-        return False
+        return None
     if not infos:
-        return False
+        return None
+    first = None
     for info in infos:
         try:
             addr = ipaddress.ip_address(info[4][0])
         except ValueError:
-            return False
+            return None
         if (addr.is_private or addr.is_loopback or addr.is_link_local
                 or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
-            return False
-    return True
+            return None
+        if first is None:
+            first = info[4][0]
+    return first
+
+
+def _public_url(url):
+    """True only if `url` is http/https to a host that resolves to PUBLIC IP(s)."""
+    return _public_ip(url) is not None

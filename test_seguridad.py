@@ -64,6 +64,43 @@ def test_ssrf_urls_publicas_ok():
     assert ob._public_url('https://1.1.1.1/') is True
 
 
+def test_ssrf_public_ip_returns_ip_to_pin():
+    assert ob._public_ip('http://8.8.8.8/') == '8.8.8.8'
+    assert ob._public_ip('http://127.0.0.1/') is None
+    assert ob._public_ip('http://169.254.169.254/') is None
+
+
+def test_ssrf_dns_rebinding_pin_defeats_toctou(monkeypatch):
+    """seg #4: validation sees a public IP; a rebind would then return a private
+    IP, but inside pin_host() resolution yields ONLY the validated public IP."""
+    import socket
+    import core.validacion as val
+    PUBLIC, PRIVATE = '93.184.216.34', '169.254.169.254'
+    calls = {'n': 0}
+
+    def fake(host, port, *a, **k):
+        calls['n'] += 1                      # 1st = validation, later = the connect
+        ip = PUBLIC if calls['n'] == 1 else PRIVATE
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (ip, port))]
+
+    monkeypatch.setattr(val, '_orig_getaddrinfo', fake)
+    ip = ob._public_ip('https://rebind.example/')
+    assert ip == PUBLIC
+    # the rebind is armed: an UNpinned resolve now hands back the private IP
+    assert socket.getaddrinfo('rebind.example', 443)[0][4][0] == PRIVATE
+    # pinned, the connect resolves to the validated public IP, not the rebind
+    with ob.pin_host('rebind.example', 443, ip):
+        assert socket.getaddrinfo('rebind.example', 443)[0][4][0] == PUBLIC
+
+
+def test_pin_host_restores_after_exit():
+    import socket
+    import core.validacion as val
+    with ob.pin_host('example.test', 80, '203.0.113.7'):
+        assert socket.getaddrinfo('example.test', 80)[0][4][0] == '203.0.113.7'
+    assert not getattr(val._pin, 'map', {}), 'no stale pin may leak past the block'
+
+
 def test_path_traversal_bloqueado():
     for malo in ['../../etc/passwd', '../../../home/user/.bashrc', '..', '.', '/etc/shadow',
                  'a/b', 'x\\y', '....//....//x']:

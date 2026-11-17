@@ -7,7 +7,8 @@ from werkzeug.exceptions import HTTPException
 
 from core.config import HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
 from core.validacion import (_SHELL_DANGEROUS, _MODULE_TYPE, _is_ip, _validate,
-                             _safe_target, _case_slug, _safe_case_path, _public_url)
+                             _safe_target, _case_slug, _safe_case_path, _public_url,
+                             _public_ip, pin_host)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES
 from core.transforms import transform, REGISTRO, run_by_name, run_with_status, run_batch
@@ -363,14 +364,22 @@ def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
 def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3):
     """GET that closes SSRF: validates that EVERY hop points to a public IP. It
     follows redirects manually and revalidates each one (a public site can
-    redirect to 169.254.169.254). Raises ValueError if any destination is
-    internal. Note: does not cover DNS rebinding (TOCTOU); advanced vector, future work."""
+    redirect to 169.254.169.254). Raises ValueError if any destination is internal.
+
+    Also closes DNS rebinding (seg #4): each hop is resolved + validated ONCE and
+    the connection is PINNED to that public IP, so DNS can't swap in a private IP
+    between the check and the socket connect (TOCTOU). The URL is unchanged, so TLS
+    SNI and certificate verification still use the real hostname."""
     if '://' not in url:
         url = 'https://' + url
     for _ in range(max_redirs + 1):
-        if not _public_url(url):
+        ip = _public_ip(url)
+        if ip is None:
             raise ValueError('URL blocked (SSRF): internal/private network or disallowed scheme')
-        r = SESSION.get(url, timeout=timeout, stream=stream, allow_redirects=False)
+        p = urlparse(url)
+        port = p.port or (443 if p.scheme == 'https' else 80)
+        with pin_host(p.hostname, port, ip):
+            r = SESSION.get(url, timeout=timeout, stream=stream, allow_redirects=False)
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('Location'):
             url = urljoin(url, r.headers['Location'])
             continue
@@ -6036,7 +6045,8 @@ def api_v2_repeater():
     url = (d.get('url') or '').strip()
     if '://' not in url:
         url = 'https://' + url
-    if not _public_url(url):
+    _ssrf_ip = _public_ip(url)
+    if _ssrf_ip is None:
         return _error('URL blocked (SSRF): internal/private/loopback or disallowed scheme', 400)
     headers = {}
     raw_h = d.get('headers')
@@ -6053,9 +6063,12 @@ def api_v2_repeater():
     except ValueError as e:
         return jsonify({'error': str(e)}), 200
     t0 = time.time()
+    _p = urlparse(url)
+    _port = _p.port or (443 if _p.scheme == 'https' else 80)
     try:
-        r = SESSION.request(method, url, headers=headers or None,
-                            data=(d.get('body') or None), timeout=20, allow_redirects=False)
+        with pin_host(_p.hostname, _port, _ssrf_ip):  # pin vs DNS rebinding (seg #4)
+            r = SESSION.request(method, url, headers=headers or None,
+                                data=(d.get('body') or None), timeout=20, allow_redirects=False)
     except Exception as e:
         return jsonify({'error': str(e)}), 200
     try:
