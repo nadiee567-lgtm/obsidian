@@ -3142,6 +3142,20 @@ def _nvd_cves(keyword):
         _NVD_CACHE[keyword] = (now, vulns)
     return vulns
 
+def _cpe_matches(configurations, kw):
+    """True if `kw` is the vendor or product of any CPE in the config (trans #8).
+    Parses the CPE structure (cpe:2.3:part:vendor:product:version:...) and matches
+    those two fields exactly, instead of substring-searching a json.dumps blob --
+    which also matched version fields and JSON keys (false positives). Never raises."""
+    kw = (kw or '').lower()
+    for conf in configurations or []:
+        for node in (conf.get('nodes') or []):
+            for m in (node.get('cpeMatch') or []):
+                parts = (m.get('criteria') or '').lower().split(':')
+                if len(parts) > 4 and kw in (parts[3], parts[4]):
+                    return True
+    return False
+
 @transform(input='tech', outputs=('cve',), name='cve_lookup',
            description='High/Critical CVEs associated with the technology (NVD). NO version -> verify applicability')
 def _t_cve_lookup(entity, ctx):
@@ -3157,8 +3171,7 @@ def _t_cve_lookup(entity, ctx):
         sev = _cvss_severity(cve)
         if sev not in ('HIGH', 'CRITICAL'):
             continue
-        cpes = json.dumps(cve.get('configurations', [])).lower()
-        if f':{kw.lower()}:' in cpes:
+        if _cpe_matches(cve.get('configurations', []), kw):
             e = ctx.emit('cve', cid, label=f'{sev.lower()} CVE', severity=sev)
             if e:
                 e.tag('version-unverified')

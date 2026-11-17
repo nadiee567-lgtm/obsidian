@@ -89,6 +89,19 @@ def test_cve_lookup_tech(monkeypatch):
     assert cids == {'CVE-2021-1234', 'CVE-2021-5555'}   # HIGH ya no se pierde
 
 
+def test_cve_cpe_match_preciso(monkeypatch):
+    """trans #8: el match de CPE es por campo vendor/product exacto; una coincidencia
+    en el campo de version (substring del blob viejo) ya NO cuenta como aplicable."""
+    resp = {'vulnerabilities': [
+        _cve('CVE-A', 'cpe:2.3:a:apache:http_server:2.4', 'HIGH'),         # vendor=apache -> dentro
+        _cve('CVE-B', 'cpe:2.3:a:vendor:product:apache:*:*:*', 'HIGH'),    # apache solo en version -> fuera
+    ]}
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _R(data=resp))
+    store = Store()
+    prod = run_by_name('cve_lookup', store.create('tech', 'apache'), store)
+    assert {x.value for x in prod if x.type == 'cve'} == {'CVE-A'}
+
+
 def test_nvd_cache_colapsa_llamadas(monkeypatch):
     """trans #8: el mismo keyword no re-consulta NVD (cache TTL) -> no agota el
     limite keyless 5/30s entre varias techs o al re-correr."""
