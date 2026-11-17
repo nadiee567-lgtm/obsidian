@@ -99,6 +99,23 @@ def test_ipapi_cache_colapsa_llamadas(monkeypatch):
     assert calls['n'] == 1, 'geo_ip + ip_reputation + re-run comparten una sola llamada'
 
 
+def test_favicon_pivot_salta_favicon_comun(monkeypatch):
+    """trans #11: un favicon compartido por demasiados hosts (default framework) no
+    inunda el grafo; se marca 'common-favicon'. Uno con pocos hosts sí pivotea."""
+    from core.modelo import Entity
+    monkeypatch.setattr(ob, '_pivot_ips', lambda campos: {f'1.2.3.{i}' for i in range(60)})
+    store = Store()
+    h = store.add(Entity('hash', '123456', properties={'hash_type': 'favicon'}))
+    assert run_by_name('favicon_pivot', h, store) == []
+    assert 'common-favicon' in h.tags and 'pivot_skipped' in h.properties
+
+    monkeypatch.setattr(ob, '_pivot_ips', lambda campos: {'9.9.9.9', '9.9.9.10'})
+    store2 = Store()
+    h2 = store2.add(Entity('hash', '789abc', properties={'hash_type': 'favicon'}))
+    prod = run_by_name('favicon_pivot', h2, store2)
+    assert {e.value for e in prod} == {'9.9.9.9', '9.9.9.10'}
+
+
 def test_ipapi_falla_fuente_se_propaga(monkeypatch):
     """Un fallo de FUENTE (HTTP != 200) se propaga como excepción (el runner lo marca
     'error', no 'objetivo limpio') y NO se cachea."""

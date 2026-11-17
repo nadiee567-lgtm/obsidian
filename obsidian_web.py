@@ -2245,12 +2245,27 @@ def _pivot_ips(campos):
             log.debug("pivote shodan: %s", _e)
     return ips
 
+# A default framework favicon (nginx/Apache/WordPress welcome page) is served by
+# thousands of unrelated hosts, so pivoting on it floods the graph with noise (trans
+# #11). We don't ship a hash denylist (couldn't verify one offline without fabricating
+# it); instead we use the signal we CAN compute -- the breadth of the result: a pivot
+# that matches more than this many hosts is almost certainly a non-distinctive icon.
+_FAVICON_PIVOT_MAX = 50
+
 @transform(input='hash', outputs=('ip',), name='favicon_pivot', requires_key=True,
            description='Enumerates IPs serving this favicon (FOFA/Shodan) -- without touching the target (F8)')
 def _t_favicon_pivot(entity, ctx):
     if entity.properties.get('hash_type') != 'favicon':
         return
-    for ip in _pivot_ips({'favicon': entity.value}):
+    ips = _pivot_ips({'favicon': entity.value})
+    if len(ips) > _FAVICON_PIVOT_MAX:
+        # too common to be a reliable pivot: flag it instead of flooding the graph
+        entity.tag('common-favicon')
+        entity.properties['pivot_skipped'] = (
+            f'{len(ips)} hosts -- favicon too common (likely a default framework icon), '
+            'not a reliable pivot')
+        return
+    for ip in ips:
         ctx.emit('ip', ip, label='same-favicon')
 
 @transform(input='domain', outputs=('subdomain',), name='wayback',
