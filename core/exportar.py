@@ -21,9 +21,12 @@ _PELIGRO = ('=', '+', '-', '@')
 
 
 def _cell(v) -> str:
-    """Neutralizes formula injection in a CSV cell."""
+    """Neutralizes formula injection in a CSV cell. Excel/Sheets strip leading
+    whitespace before parsing, so ' =cmd' is still a formula -- we test the first
+    NON-whitespace char, not just s[0] (which let leading-space payloads through)."""
     s = '' if v is None else str(v)
-    if s and (s[0] in _PELIGRO or s[0] in ('\t', '\r')):
+    stripped = s.lstrip()
+    if stripped and stripped[0] in _PELIGRO:
         s = "'" + s
     return s
 

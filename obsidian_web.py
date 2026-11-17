@@ -3119,17 +3119,37 @@ def _cvss_severity(cve):
                 return sev.upper()
     return ''
 
+_NVD_CACHE: dict = {}      # keyword -> (ts, vulnerabilities list)
+_NVD_TTL = 3600
+_nvd_lock = threading.Lock()
+
+def _nvd_cves(keyword):
+    """NVD keyword search with a 1h TTL cache (trans #8): several `tech` entities (or
+    a re-run) reuse results instead of each hitting NVD's keyless 5-req/30s limit,
+    which was silently emptying results. A source failure (rate-limited / non-200)
+    raises -> the runner marks it 'error', not 'clean'. Only successes are cached."""
+    now = time.time()
+    with _nvd_lock:
+        hit = _NVD_CACHE.get(keyword)
+        if hit and now - hit[0] < _NVD_TTL:
+            return hit[1]
+    r = SESSION.get('https://services.nvd.nist.gov/rest/json/cves/2.0',
+                    params={'keywordSearch': keyword, 'resultsPerPage': 20}, timeout=15)
+    if r.status_code != 200:
+        raise RuntimeError(f'NVD HTTP {r.status_code}')
+    vulns = r.json().get('vulnerabilities', [])
+    with _nvd_lock:
+        _NVD_CACHE[keyword] = (now, vulns)
+    return vulns
+
 @transform(input='tech', outputs=('cve',), name='cve_lookup',
            description='High/Critical CVEs associated with the technology (NVD). NO version -> verify applicability')
 def _t_cve_lookup(entity, ctx):
     kw = entity.value
     # Una sola request SIN filtro de severidad y filtramos HIGH+CRITICAL del lado
-    # cliente: antes se pedia solo cvssV3Severity=CRITICAL y se perdian los HIGH.
-    # Una request por tech respeta mejor el limite keyless (5/30s) que dos.
-    d = SESSION.get('https://services.nvd.nist.gov/rest/json/cves/2.0',
-                    params={'keywordSearch': kw, 'resultsPerPage': 20},
-                    timeout=15).json()
-    for v in d.get('vulnerabilities', [])[:30]:
+    # cliente (antes solo CRITICAL -> se perdian los HIGH), con cache TTL para no
+    # agotar el limite keyless (5/30s) entre varias techs o al re-correr.
+    for v in _nvd_cves(kw)[:30]:
         cve = v.get('cve', {}) or {}
         cid = cve.get('id')
         if not cid:
@@ -3714,9 +3734,13 @@ def _t_buckets(entity, ctx):
                     f'https://{bucket}.blob.core.windows.net'):
             try:
                 r = SESSION.get(url, timeout=5)
+                # 200 = open/listable (public); 403 = exists but access denied
+                # (private). A non-existent name returns 404 -> NOT recorded, so the
+                # bucket graph isn't inflated with names that simply don't exist.
                 if r.status_code in (200, 403):
                     with lock:
-                        found[bucket] = {'url': url, 'public': r.status_code == 200}
+                        found[bucket] = {'url': url, 'public': r.status_code == 200,
+                                         'access': 'public' if r.status_code == 200 else 'private'}
                     return
             except Exception:
                 pass
@@ -3726,9 +3750,10 @@ def _t_buckets(entity, ctx):
     for t in ths:
         t.join(timeout=15)
     for bucket, info in found.items():
-        b = ctx.emit('bucket', bucket, label='bucket', url=info['url'], publico=info['public'])
-        if b and info['public']:
-            b.tag('public')
+        b = ctx.emit('bucket', bucket, label=f"bucket ({info['access']})",
+                     url=info['url'], publico=info['public'], access=info['access'])
+        if b:
+            b.tag('public' if info['public'] else 'private')
 
 _TAKEOVER_FP = {
     'github.io': "There isn't a GitHub Pages site here", 'herokuapp.com': 'No such app',

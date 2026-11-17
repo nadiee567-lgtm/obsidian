@@ -61,6 +61,16 @@ def test_csv_value_dangerous_at_start():
     assert rows[1][1] == "'=cmd"
 
 
+def test_csv_cell_leading_whitespace_formula():
+    """test-gap #8: a formula preceded by whitespace is still neutralized (the app
+    strips leading space before parsing, so ' =cmd' would otherwise run)."""
+    from core.exportar import _cell
+    assert _cell(' =cmd').startswith("'")
+    assert _cell('\t+evil').startswith("'")
+    assert _cell('normal') == 'normal'
+    assert _cell('  hola mundo') == '  hola mundo'   # leading space, no formula -> intact
+
+
 def test_csv_ninguna_celda_empieza_with_formula():
     """Invariant: NO data cell starts with a formula character."""
     store = Store()

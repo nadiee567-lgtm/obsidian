@@ -2,14 +2,16 @@
 
 Run:  OBSIDIAN_PASSWORD=x ../.venv/bin/python -m pytest test_easm.py -q
 """
+import pytest
 import obsidian_web as ob
 from core.modelo import Store
 from core.transforms import run_by_name
 
 
 class _R:
-    def __init__(self, data=None):
+    def __init__(self, data=None, status_code=200):
         self._data = data
+        self.status_code = status_code
     def json(self):
         return self._data
 
@@ -85,6 +87,29 @@ def test_cve_lookup_tech(monkeypatch):
     prod = run_by_name('cve_lookup', store.create('tech', 'nginx'), store)
     cids = {x.value for x in prod if x.type == 'cve'}
     assert cids == {'CVE-2021-1234', 'CVE-2021-5555'}   # HIGH ya no se pierde
+
+
+def test_nvd_cache_colapsa_llamadas(monkeypatch):
+    """trans #8: el mismo keyword no re-consulta NVD (cache TTL) -> no agota el
+    limite keyless 5/30s entre varias techs o al re-correr."""
+    calls = {'n': 0}
+
+    def fake(*a, **k):
+        calls['n'] += 1
+        return _R({'vulnerabilities': []})
+
+    monkeypatch.setattr(ob.SESSION, 'get', fake)
+    ob._nvd_cves('nginx')
+    ob._nvd_cves('nginx')
+    assert calls['n'] == 1
+
+
+def test_nvd_falla_fuente_se_propaga(monkeypatch):
+    """Un 429/non-200 de NVD (rate limit) se propaga como error, no vacio silencioso."""
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _R({}, status_code=429))
+    with pytest.raises(Exception):
+        ob._nvd_cves('nginx')
+    assert 'nginx' not in ob._NVD_CACHE
 
 
 def test_score_exposure():

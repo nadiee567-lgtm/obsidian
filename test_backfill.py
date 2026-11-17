@@ -32,7 +32,18 @@ def test_buckets(monkeypatch):
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
     prod, _, _ = _run_one('buckets', 'org', 'ACME Corp')
     assert prod and all(p.type == 'bucket' for p in prod)
-    assert any('public' in p.tags for p in prod)
+    assert all('public' in p.tags for p in prod)   # 200 -> open/public
+
+
+def test_buckets_403_es_privado(monkeypatch):
+    """trans #10: a 403 is 'exists but private', not an open bucket -- tagged
+    distinctly so the graph isn't inflated with buckets that look public."""
+    class R:
+        status_code = 403
+        text = ''
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
+    prod, _, _ = _run_one('buckets', 'org', 'ACME Corp')
+    assert prod and all('private' in p.tags and 'public' not in p.tags for p in prod)
 
 
 def test_takeover(monkeypatch):
