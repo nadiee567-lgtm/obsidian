@@ -319,6 +319,52 @@ def test_secret_scan(monkeypatch):
     assert all(p.type == 'credential' and 'exposed-secret' in p.tags for p in prod)
 
 
+def test_exposed_files_host_caido_es_error(monkeypatch):
+    """auditoria 2, H4: si NINGUNA ruta respondio (host caido) no es "sin archivos
+    expuestos" -> error. Un soft-404 (sigue siendo respuesta) sigue dando empty."""
+    from core.transforms import REGISTRO, run_with_status
+    def _boom(url, **k):
+        raise OSError('connection refused')
+    monkeypatch.setattr(ob, '_fetch_seguro', _boom)
+    store = Store()
+    e = store.create('domain', 'ejemplo.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('exposed_files'), e, store)
+    assert status == 'error' and 'caido' in err.lower()
+
+
+def test_secret_scan_pagina_no_baja_es_error(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    def _boom(url, **k):
+        raise OSError('timeout')
+    monkeypatch.setattr(ob, '_fetch_seguro', _boom)
+    store = Store()
+    e = store.create('url', 'https://ejemplo.com/')
+    prod, status, err = run_with_status(REGISTRO.by_name('secret_scan'), e, store)
+    assert status == 'error' and 'secretos' in err.lower()
+
+
+def test_takeover_crtsh_caido_es_error(monkeypatch):
+    """Si crt.sh no enumera subdominios, NO se puede decir "sin takeover" -> error."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=429))
+    store = Store()
+    e = store.create('domain', 'ejemplo.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('takeover'), e, store)
+    assert status == 'error' and '429' in err
+
+
+def test_buckets_nube_caida_es_error(monkeypatch):
+    """Si ningun proveedor de nube responde, no es "sin buckets publicos" -> error."""
+    from core.transforms import REGISTRO, run_with_status
+    def _boom(*a, **k):
+        raise OSError('dns failure')
+    monkeypatch.setattr(ob.SESSION, 'get', _boom)
+    store = Store()
+    e = store.create('org', 'acme')
+    prod, status, err = run_with_status(REGISTRO.by_name('buckets'), e, store)
+    assert status == 'error' and 'nube' in err.lower()
+
+
 def test_geo_ip_stores_coords(monkeypatch):
     monkeypatch.setattr(ob.SESSION, 'get',
                         lambda *a, **k: _Resp(data={'status': 'success', 'country': 'United States',

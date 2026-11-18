@@ -3046,8 +3046,10 @@ def _t_screenshot_sub(entity, ctx):
 def _nuclei(entity):
     """Vulnerability scan with nuclei templates (step 69). Public hosts only.
     Runs via run_tool (argv, no shell); medium+ severity so it does not drag on."""
-    if not _which('nuclei') or not _public_url('https://' + entity.value):
-        return
+    if not _public_url('https://' + entity.value):
+        return   # host interno: guard SSRF, no se escanea (vacio intencional)
+    if not _which('nuclei'):
+        raise RuntimeError('nuclei no instalado -- NO se escaneo, no es "sin vulnerabilidades"')
     out = run_tool(['nuclei', '-u', 'https://' + entity.value, '-jsonl', '-silent',
                     '-severity', 'medium,high,critical', '-timeout', '5'], timeout=150)
     found = []
@@ -3774,27 +3776,32 @@ def _t_buckets(entity, ctx):
     variants = [base, f'{base}-backup', f'{base}-dev', f'{base}-prod', f'{base}-staging',
                  f'{base}-assets', f'{base}-media', f'backup-{base}', f'dev-{base}', f'assets-{base}']
     found, lock = {}, threading.Lock()
+    probes = {'ok': 0}   # H4: cuantas sondas obtuvieron respuesta (no excepcion)
     def _chk(bucket):
         for url in (f'https://{bucket}.s3.amazonaws.com',
                     f'https://storage.googleapis.com/{bucket}',
                     f'https://{bucket}.blob.core.windows.net'):
             try:
                 r = SESSION.get(url, timeout=5)
-                # 200 = open/listable (public); 403 = exists but access denied
-                # (private). A non-existent name returns 404 -> NOT recorded, so the
-                # bucket graph isn't inflated with names that simply don't exist.
-                if r.status_code in (200, 403):
-                    with lock:
-                        found[bucket] = {'url': url, 'public': r.status_code == 200,
-                                         'access': 'public' if r.status_code == 200 else 'private'}
-                    return
             except Exception:
-                pass
+                continue
+            with lock:
+                probes['ok'] += 1
+            # 200 = open/listable (public); 403 = exists but access denied
+            # (private). A non-existent name returns 404 -> NOT recorded, so the
+            # bucket graph isn't inflated with names that simply don't exist.
+            if r.status_code in (200, 403):
+                with lock:
+                    found[bucket] = {'url': url, 'public': r.status_code == 200,
+                                     'access': 'public' if r.status_code == 200 else 'private'}
+                return
     ths = [threading.Thread(target=_chk, args=(b,)) for b in variants]
     for t in ths:
         t.start()
     for t in ths:
         t.join(timeout=15)
+    if probes['ok'] == 0:
+        raise RuntimeError('ningun proveedor de nube respondio -- no se pudo comprobar buckets')
     for bucket, info in found.items():
         b = ctx.emit('bucket', bucket, label=f"bucket ({info['access']})",
                      url=info['url'], publico=info['public'], access=info['access'])
@@ -3813,13 +3820,18 @@ _TAKEOVER_FP = {
            description='Orphaned subdomains vulnerable to takeover (CNAME to abandoned service) (F2 step 34)')
 def _t_takeover(entity, ctx):
     dom = entity.value
+    # H4: si crt.sh falla no podemos enumerar subdominios -> error, NUNCA "sin
+    # takeover" (crt.sh rate-limitea seguido). Un 200 con 0 subdominios SI es vacio.
+    r = SESSION.get(f'https://crt.sh/?q=%.{dom}&output=json', timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'crt.sh HTTP {r.status_code} -- no se enumeraron subdominios, no "sin takeover"')
     try:
-        r = SESSION.get(f'https://crt.sh/?q=%.{dom}&output=json', timeout=12)
-        subs = {s.strip().lstrip('*.') for cert in r.json()
-                for s in cert.get('name_value', '').split('\n')
-                if s.strip().lstrip('*.').endswith(dom) and s.strip().lstrip('*.') != dom}
+        certs = r.json()
     except Exception:
-        subs = set()
+        raise RuntimeError('crt.sh devolvio cuerpo no-JSON (posible rate-limit) -- no "sin takeover"')
+    subs = {s.strip().lstrip('*.') for cert in certs
+            for s in cert.get('name_value', '').split('\n')
+            if s.strip().lstrip('*.').endswith(dom) and s.strip().lstrip('*.') != dom}
     vulnerables, lock = {}, threading.Lock()
     def _chk(sub):
         cname = run_tool(['dig', sub, 'CNAME', '+short'], timeout=4).strip()
@@ -4063,11 +4075,14 @@ _EXPOSED_SIG = {
                        'you are authorized to test')
 def _t_exposed_files(entity, ctx):
     base = f'https://{entity.value}'
+    ok = 0   # H4: si NINGUNA ruta obtuvo respuesta, el host esta caido -> error,
+             # no "sin archivos expuestos". Una ruta suelta que falla solo se salta.
     for path in _EXPOSED_PATHS:
         try:
             r = _fetch_seguro(base + path, timeout=8)
         except Exception:
             continue
+        ok += 1
         if r.status_code != 200:
             continue
         body = (r.text or '')[:4000]
@@ -4080,6 +4095,8 @@ def _t_exposed_files(entity, ctx):
         u = ctx.emit('url', base + path, label='EXPOSED file')
         if u:
             u.tag('exposed-file')
+    if ok == 0:
+        raise RuntimeError(f'{entity.value} no respondio en ninguna ruta -- host caido, no "sin archivos expuestos"')
 
 _SECRET_RE = [
     ('AWS access key',  re.compile(r'AKIA[0-9A-Z]{16}')),
@@ -4095,10 +4112,12 @@ _SECRET_RE = [
            description='Fetches a page and its JavaScript and flags hardcoded secrets (API keys, tokens, '
                        'private keys). Public files only — no auth, no exploitation. Values are redacted in the graph')
 def _t_secret_scan(entity, ctx):
+    # H4: si la pagina principal no baja -> error, no "sin secretos" (no se escaneo).
+    # Los .js sueltos que fallen se saltan (best-effort, ya tenemos el HTML).
     try:
         corpus = (_fetch_seguro(entity.value, timeout=10).text or '')[:500000]
-    except Exception:
-        return
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo bajar {entity.value} -- no se escaneo, no "sin secretos": {_e}')
     for src in re.findall(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', corpus)[:8]:
         try:
             corpus += '\n' + (_fetch_seguro(urljoin(entity.value, src), timeout=8).text or '')[:300000]
@@ -4122,8 +4141,10 @@ def _t_secret_scan(entity, ctx):
            description='Scans a folder with yara-rules (local only)')
 def _t_yara_bulk(entity, ctx):
     folder = entity.value
-    if not os.path.isdir(folder) or not _which('yara-rules'):
-        return
+    if not os.path.isdir(folder):
+        return   # no es una carpeta escaneable (vacio legitimo)
+    if not _which('yara-rules'):
+        raise RuntimeError('yara-rules no instalado -- NO se escaneo, no es "sin malware"')
     archivos = []
     for root, _dirs, files in os.walk(folder):
         for f in files:
