@@ -88,8 +88,10 @@ def test_channel_leaks_without_creds(monkeypatch):
 
 
 class _RjD:
-    def __init__(self, data):
+    def __init__(self, data, status_code=200):
         self._d = data
+        self.status_code = status_code   # los transforms ahora distinguen fuente-ok de fallo (H4)
+        self.headers = {}
     def json(self):
         return self._d
 

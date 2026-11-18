@@ -137,6 +137,88 @@ def test_github_sec_cuenta_inexistente_es_vacio(monkeypatch):
     assert status == 'empty' and prod == []
 
 
+def test_email_breaches_rate_limit_es_error(monkeypatch):
+    """auditoria 2, H4 (clase deteccion): HIBP rate-limited no se pinta como "sin
+    filtraciones". 404 = email limpio (empty); 429/401/5xx = error; sin key = error."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_rotating_key', lambda *a, **k: 'FAKEKEY')
+    store = Store()
+    e = store.create('email', 'a@b.com')
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=429, data=[]))
+    prod, status, err = run_with_status(REGISTRO.by_name('email_breaches'), e, store)
+    assert status == 'error' and '429' in err
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=404))
+    prod, status, err = run_with_status(REGISTRO.by_name('email_breaches'), e, store)
+    assert status == 'empty'   # 404 HIBP = no comprometido, limpio legitimo
+
+
+def test_email_breaches_sin_key_es_error(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_rotating_key', lambda *a, **k: '')
+    monkeypatch.delenv('HIBP_API_KEY', raising=False)
+    store = Store()
+    e = store.create('email', 'a@b.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('email_breaches'), e, store)
+    assert status == 'error' and 'key' in err.lower()   # no se comprobo -> no "limpio"
+
+
+def test_breaches_xon_http_malo_es_error(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=503))
+    store = Store()
+    e = store.create('email', 'a@b.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('breaches_xon'), e, store)
+    assert status == 'error' and '503' in err
+
+
+def test_stealer_http_malo_es_error(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=502))
+    store = Store()
+    e = store.create('email', 'a@b.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('stealer_hudsonrock'), e, store)
+    assert status == 'error' and '502' in err
+
+
+def test_breaches_agregador_todas_fallan_es_error(monkeypatch):
+    """El agregador tolera que UNA fuente caiga, pero si TODAS fallan no puede
+    afirmar "sin filtraciones" -> error."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_rotating_key', lambda *a, **k: '')   # sin HIBP
+    monkeypatch.delenv('HIBP_API_KEY', raising=False)
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=500))
+    store = Store()
+    e = store.create('email', 'a@b.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('breaches'), e, store)
+    assert status == 'error' and 'ninguna fuente' in err.lower()
+
+
+def test_breaches_agregador_fuente_responde_vacio_es_empty(monkeypatch):
+    """Si al menos una fuente responde (aunque sea "no encontrado"), SI comprobamos:
+    0 resultados es 'empty' legitimo, no 'error'."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_rotating_key', lambda *a, **k: '')
+    monkeypatch.delenv('HIBP_API_KEY', raising=False)
+    def _fake(url, *a, **k):
+        if 'xposedornot' in url:
+            return _Resp(status_code=404)                       # XON: no encontrado
+        return _Resp(status_code=200, data={'success': False})  # LeakCheck: sin fuentes
+    monkeypatch.setattr(ob.SESSION, 'get', _fake)
+    store = Store()
+    e = store.create('email', 'a@b.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('breaches'), e, store)
+    assert status == 'empty' and prod == []
+
+
+def test_stealer_domain_http_malo_es_error(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=500))
+    store = Store()
+    e = store.create('domain', 'ejemplo.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('stealer_domain'), e, store)
+    assert status == 'error' and '500' in err
+
+
 def test_otx_passivedns(monkeypatch):
     data = {'passive_dns': [{'address': '1.2.3.4'}, {'address': '5.6.7.8'}, {'address': 'bad'}]}
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(data=data))
