@@ -175,6 +175,20 @@ def test_store_of_type_and_find():
     assert store.find('email', 'A@B.com') is not None
 
 
+def test_find_usa_mismo_algoritmo_de_id_que_entity(monkeypatch):
+    """Regresion (auditoria 2, eng H6): Store.find() computaba el id a mano, una
+    copia del algoritmo de Entity. Si el esquema de id cambia, find() debe seguir
+    encontrando la entidad -- ambos pasan por core.modelo.entity_id(). Cambiamos el
+    esquema y comprobamos que no se desincronizan."""
+    import core.modelo as m
+    monkeypatch.setattr(m, 'entity_id',
+                        lambda type, value: 'ESQUEMA-NUEVO:' + type + ':' + value)
+    store = Store()
+    e = store.create('domain', 'Example.com')
+    assert e.id == 'ESQUEMA-NUEVO:domain:example.com'   # Entity uso el esquema nuevo
+    assert store.find('domain', 'www.example.com.') is e  # find() tambien -> los halla
+
+
 def test_relations_dedup():
     store = Store()
     d = store.create('domain', 'example.com')

@@ -180,6 +180,15 @@ def _min_created(a: str, b: str) -> str:
         return min(a, b)
 
 
+def entity_id(type: str, value: str) -> str:
+    """Canonical entity id: SHA1 of 'type:value' (value ALREADY normalized),
+    truncated to 16 hex. THE single place the entity id is computed -- Entity and
+    Store.find() both route through it, so changing the scheme can never desync
+    them (before: find() re-implemented this inline and would silently stop
+    finding entities after an id-scheme change)."""
+    return hashlib.sha1(f"{type}:{value}".encode('utf-8')).hexdigest()[:16]
+
+
 @dataclass
 class Entity:
     """Atomic unit of data. The id derives from (type, normalized value), so two
@@ -221,8 +230,7 @@ class Entity:
             self.provenance.append(input)
 
     def _compute_id(self) -> str:
-        base = f"{self.type}:{self.value}".encode('utf-8')
-        return hashlib.sha1(base).hexdigest()[:16]
+        return entity_id(self.type, self.value)   # value normalized in __post_init__
 
     def well_formed(self) -> bool:
         """True if the value is well-formed for its type, using the SAME security
@@ -339,9 +347,9 @@ class Store:
         return self._entities.get(id_)
 
     def find(self, type, value) -> Entity | None:
-        """Looks up by (type, value) without adding -- respects normalization."""
-        eid = hashlib.sha1(f"{type}:{normalize(type, value)}".encode()).hexdigest()[:16]
-        return self._entities.get(eid)
+        """Looks up by (type, value) without adding -- respects normalization.
+        Routes through entity_id() so it stays in sync with Entity's own id."""
+        return self._entities.get(entity_id(type, normalize(type, value)))
 
     def of_type(self, type) -> list:
         with self._lock:
