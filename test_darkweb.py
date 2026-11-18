@@ -148,6 +148,34 @@ def test_intelx_without_key(monkeypatch):
     assert prod == []
 
 
+def _status(name, type, value):
+    from core.transforms import REGISTRO, run_with_status
+    store = Store()
+    e = store.create(type, value)
+    return run_with_status(REGISTRO.by_name(name), e, store)
+
+
+def test_intelx_sin_key_es_error(monkeypatch):
+    """auditoria 2, H4: un detector de fugas sin key no corrio -> 'error', no 'empty'."""
+    monkeypatch.setattr(ob._boveda, 'get', lambda s: None)
+    monkeypatch.setenv('INTELX_KEY', '')
+    _, status, err = _status('intelx', 'email', 'a@b.com')
+    assert status == 'error' and 'requiere' in err.lower()
+
+
+def test_intelx_http_malo_es_error(monkeypatch):
+    monkeypatch.setattr(ob._boveda, 'get', lambda s: 'fakekey')
+    monkeypatch.setattr(ob.SESSION, 'post', lambda *a, **k: _RjD({}, status_code=429))
+    _, status, err = _status('intelx', 'email', 'a@b.com')
+    assert status == 'error' and '429' in err
+
+
+def test_comb_http_malo_es_error(monkeypatch):
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _RjD({}, status_code=503))
+    _, status, err = _status('comb', 'email', 'a@b.com')
+    assert status == 'error' and '503' in err
+
+
 def test_breaches_agrega_dedup(monkeypatch):
     monkeypatch.setattr(ob._boveda, 'get', lambda s: None)
     monkeypatch.setenv('HIBP_API_KEY', '')

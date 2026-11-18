@@ -2941,24 +2941,25 @@ def _t_breaches(entity, ctx):
 def _t_intelx(entity, ctx):
     key = _rotating_key('intelx') or os.environ.get('INTELX_KEY', '')
     if not key:
-        return
-    try:
-        sid = (SESSION.post('https://2.intelx.io/intelligent/search',
-                            headers={'x-key': key, 'Content-Type': 'application/json'},
-                            json={'term': entity.value, 'maxresults': 20, 'media': 0,
-                                  'sort': 2, 'terminate': []}, timeout=12).json() or {}).get('id')
-        if not sid:
-            return
-        recs = (SESSION.get('https://2.intelx.io/intelligent/search/result',
-                            headers={'x-key': key}, params={'id': sid}, timeout=12).json()
-                or {}).get('records', [])
-        for rec in recs[:20]:
-            sysid = rec.get('systemid')
-            if sysid:
-                ctx.emit('url', f'https://intelx.io/?did={sysid}', label='intelx',
-                           name=(rec.get('name') or '')[:120], bucket=rec.get('bucket', ''))
-    except Exception as _e:
-        log.debug("intelx unavailable: %s", _e)
+        raise RuntimeError('Intelligence X requiere INTELX_KEY -- el selector NO se comprobo')
+    rs = SESSION.post('https://2.intelx.io/intelligent/search',
+                      headers={'x-key': key, 'Content-Type': 'application/json'},
+                      json={'term': entity.value, 'maxresults': 20, 'media': 0,
+                            'sort': 2, 'terminate': []}, timeout=12)
+    if rs.status_code != 200:
+        raise RuntimeError(f'Intelligence X HTTP {rs.status_code} (search) -- no pudimos comprobar')
+    sid = (rs.json() or {}).get('id')
+    if not sid:
+        return   # sin id de busqueda -> nada que recuperar (empty legitimo)
+    rr = SESSION.get('https://2.intelx.io/intelligent/search/result',
+                     headers={'x-key': key}, params={'id': sid}, timeout=12)
+    if rr.status_code != 200:
+        raise RuntimeError(f'Intelligence X HTTP {rr.status_code} (result) -- no pudimos comprobar')
+    for rec in ((rr.json() or {}).get('records', []))[:20]:
+        sysid = rec.get('systemid')
+        if sysid:
+            ctx.emit('url', f'https://intelx.io/?did={sysid}', label='intelx',
+                       name=(rec.get('name') or '')[:120], bucket=rec.get('bucket', ''))
 
 @transform(input='email', outputs=('url',), name='pastes',
            description='Paste monitoring: psbdmp + dorks to Pastebin/Ghostbin/etc (keyless) (F10 step 133)')
@@ -3297,12 +3298,12 @@ def _t_eol(entity, ctx):
 def _t_comb(entity, ctx):
     """Does the email appear in the COMB (Compilation of Many Breaches)? Stores only
     the COUNT and tags 'leaked' -- deliberately NOT the plaintext passwords."""
-    try:
-        d = SESSION.get('https://api.proxynova.com/comb',
-                        params={'query': entity.value, 'limit': 25}, timeout=10).json() or {}
-    except Exception as _e:
-        log.debug("comb unavailable: %s", _e)
-        return
+    # H4: breach detector -> un no-200 no puede quedar como "no filtrado" en falso.
+    r = SESSION.get('https://api.proxynova.com/comb',
+                    params={'query': entity.value, 'limit': 25}, timeout=10)
+    if r.status_code != 200:
+        raise RuntimeError(f'COMB/ProxyNova HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
     lines = d.get('lines') or []
     hits = [l for l in lines if str(l).lower().startswith(entity.value.lower() + ':')]
     if hits:
@@ -4276,11 +4277,10 @@ def _t_onion_fetch(entity, ctx):
     if not _tor_disponible():
         entity.properties['tor'] = 'Tor unavailable (start the tor service)'
         return
-    try:
+    try:   # Tor esta activo: un fallo aqui es "no se pudo abrir el onion", no "vacio"
         r = _fetch_tor(url)
     except Exception as _e:
-        log.debug("onion_fetch: %s", _e)
-        return
+        raise RuntimeError(f'no se pudo abrir el onion via Tor: {_e}')
     m = re.search(r'<title[^>]*>(.*?)</title>', r.text[:8000], re.I | re.S)
     if m:
         entity.properties['onion_title'] = re.sub(r'\s+', ' ', m.group(1)).strip()[:120]
@@ -4383,11 +4383,10 @@ def _t_haystak(entity, ctx):
         entity.properties['haystak'] = 'requires Tor (start the tor service)'
         return
     from urllib.parse import quote as _q
-    try:
+    try:   # Tor activo: un fallo es "no se pudo buscar", no "sin resultados"
         r = _fetch_tor(f'{_HAYSTAK_ONION}/?q={_q(entity.value)}', timeout=30)
     except Exception as _e:
-        log.debug("haystak: %s", _e)
-        return
+        raise RuntimeError(f'no se pudo buscar en Haystak via Tor: {_e}')
     for on in list(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
         ctx.emit('url', 'http://' + on, label='haystak')
 
