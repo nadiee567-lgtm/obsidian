@@ -3872,49 +3872,68 @@ def _secreto_creible(nombre_pat, valor, contexto, filename):
         return True
     return _shannon_entropy(valor) >= 3.0
 
+def _gh_raise_si_falla(r, contexto=''):
+    """Un fallo de FUENTE de la GitHub API (rate-limit, token invalido, 5xx) debe
+    PROPAGARSE para que el runner marque el transform 'error', nunca 'objetivo
+    limpio' (auditoria 2, H4): en una herramienta de seguridad, "0 secretos" por
+    rate-limit es un falso negativo peligroso. 200 y 404 no son fallo -- 404 = la
+    cuenta no existe, el llamador decide si es 'vacio' legitimo."""
+    if r.status_code in (200, 404):
+        return
+    if r.status_code in (403, 429) and r.headers.get('X-RateLimit-Remaining') == '0':
+        req = getattr(r, 'request', None)
+        con_token = bool(req and 'Authorization' in (getattr(req, 'headers', {}) or {}))
+        raise RuntimeError(f'GitHub rate limit agotado{contexto} -- resultado incompleto, NO "limpio"'
+                           + ('' if con_token else ' (sin token: solo 60 req/h, exporta GITHUB_TOKEN)'))
+    raise RuntimeError(f'GitHub HTTP {r.status_code}{contexto}')
+
 @transform(input='user', outputs=('credential', 'repo'), name='github_sec',
            description='Hardcoded secrets in commits of the user public repos (F4 step 60)')
 def _t_github_sec(entity, ctx):
+    # NB: sin try/except que trague -- un fallo de fuente sube al runner como 'error'
+    # (regla: nunca exito silencioso). Lo ya emitido antes del fallo se conserva.
     user = entity.value
     tok = _rotating_key('github') or os.environ.get('GITHUB_TOKEN', '')
     hdr = {'Authorization': f'token {tok}'} if tok else {}
-    try:
-        rr = SESSION.get(f'https://api.github.com/users/{user}/repos?per_page=20', headers=hdr, timeout=8)
-        if rr.status_code != 200:
-            rr = SESSION.get(f'https://api.github.com/orgs/{user}/repos?per_page=20', headers=hdr, timeout=8)
-        repos = rr.json()
-        if not isinstance(repos, list):
-            return
-        for repo in repos[:10]:
-            full = repo.get('full_name', '')
-            if full:
-                ctx.emit('repo', full, label='repo')
-            cr = SESSION.get(f'https://api.github.com/repos/{full}/commits?per_page=5', headers=hdr, timeout=8)
-            if cr.status_code != 200:
+    rr = SESSION.get(f'https://api.github.com/users/{user}/repos?per_page=20', headers=hdr, timeout=8)
+    if rr.status_code == 404:   # no es usuario; prueba org antes de rendirse
+        rr = SESSION.get(f'https://api.github.com/orgs/{user}/repos?per_page=20', headers=hdr, timeout=8)
+    _gh_raise_si_falla(rr, f' (repos de {user})')
+    if rr.status_code == 404:
+        return   # ni usuario ni org en GitHub: nada que escanear -> vacio legitimo
+    repos = rr.json()
+    if not isinstance(repos, list):
+        return
+    for repo in repos[:10]:
+        full = repo.get('full_name', '')
+        if full:
+            ctx.emit('repo', full, label='repo')
+        cr = SESSION.get(f'https://api.github.com/repos/{full}/commits?per_page=5', headers=hdr, timeout=8)
+        _gh_raise_si_falla(cr, f' (commits de {full})')
+        if cr.status_code != 200:
+            continue
+        for commit in (cr.json() or [])[:3]:
+            sha = commit.get('sha', '')
+            dr = SESSION.get(f'https://api.github.com/repos/{full}/commits/{sha}', headers=hdr, timeout=8)
+            _gh_raise_si_falla(dr, f' (commit {sha[:8]})')
+            if dr.status_code != 200:
                 continue
-            for commit in (cr.json() or [])[:3]:
-                sha = commit.get('sha', '')
-                dr = SESSION.get(f'https://api.github.com/repos/{full}/commits/{sha}', headers=hdr, timeout=8)
-                if dr.status_code != 200:
-                    continue
-                for f in (dr.json().get('files', []) or [])[:5]:
-                    patch = f.get('patch', '') or ''
-                    filename = f.get('filename', '?')
-                    for linea in patch.split('\n'):
-                        if not linea.startswith('+'):   # solo lineas AGREGADAS en el commit
-                            continue
-                        for nombre_pat, patron in _SECRET_PATTERNS:
-                            for m in re.findall(patron, linea, re.IGNORECASE):
-                                val = (m if isinstance(m, str) else ':'.join(x for x in m if x)) or nombre_pat
-                                if not _secreto_creible(nombre_pat, val, linea, filename):
-                                    continue   # ejemplo/test/baja entropia -> no es fuga
-                                c = ctx.emit('credential', val[:60], label='secret',
-                                               secret_type=nombre_pat, repo=full,
-                                               commit=sha[:8], archivo=filename)
-                                if c:
-                                    c.tag('github-secret')
-    except Exception as _e:
-        log.debug("github_sec unavailable: %s", _e)
+            for f in (dr.json().get('files', []) or [])[:5]:
+                patch = f.get('patch', '') or ''
+                filename = f.get('filename', '?')
+                for linea in patch.split('\n'):
+                    if not linea.startswith('+'):   # solo lineas AGREGADAS en el commit
+                        continue
+                    for nombre_pat, patron in _SECRET_PATTERNS:
+                        for m in re.findall(patron, linea, re.IGNORECASE):
+                            val = (m if isinstance(m, str) else ':'.join(x for x in m if x)) or nombre_pat
+                            if not _secreto_creible(nombre_pat, val, linea, filename):
+                                continue   # ejemplo/test/baja entropia -> no es fuga
+                            c = ctx.emit('credential', val[:60], label='secret',
+                                           secret_type=nombre_pat, repo=full,
+                                           commit=sha[:8], archivo=filename)
+                            if c:
+                                c.tag('github-secret')
 
 @transform(input='person', outputs=(), name='person',
            description='OSINT on a person: summary (DuckDuckGo) + dorks (LinkedIn/X/GitHub...) (keyless)')

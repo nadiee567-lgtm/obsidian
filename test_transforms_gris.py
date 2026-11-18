@@ -108,6 +108,35 @@ def test_rapiddns_http_malo_es_error(monkeypatch):
     assert status == 'error' and '502' in err
 
 
+def test_github_sec_rate_limit_es_error_no_limpio(monkeypatch):
+    """auditoria 2, H4 (el caso nombrado): github_sec tragaba el rate-limit de la
+    GitHub API y reportaba 0 secretos = 'objetivo limpio'. En una herramienta de
+    seguridad ese falso negativo es peligroso. Un 403 con X-RateLimit-Remaining:0
+    debe dar status 'error', NUNCA 'empty'."""
+    from core.transforms import REGISTRO, run_with_status
+    def _rl(*a, **k):
+        r = _Resp(status_code=403, data={'message': 'API rate limit exceeded'})
+        r.headers = {'X-RateLimit-Remaining': '0'}
+        return r
+    monkeypatch.setattr(ob.SESSION, 'get', _rl)
+    store = Store()
+    e = store.create('user', 'octocat')
+    prod, status, err = run_with_status(REGISTRO.by_name('github_sec'), e, store)
+    assert status == 'error' and 'rate limit' in err.lower()   # no 'empty'
+
+
+def test_github_sec_cuenta_inexistente_es_vacio(monkeypatch):
+    """Un 404 en usuario Y org = la cuenta no existe en GitHub: eso SI es 'empty'
+    legitimo (nada que escanear), no un fallo de fuente."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get',
+                        lambda *a, **k: _Resp(status_code=404, data={'message': 'Not Found'}))
+    store = Store()
+    e = store.create('user', 'noexiste_zzz_999')
+    prod, status, err = run_with_status(REGISTRO.by_name('github_sec'), e, store)
+    assert status == 'empty' and prod == []
+
+
 def test_otx_passivedns(monkeypatch):
     data = {'passive_dns': [{'address': '1.2.3.4'}, {'address': '5.6.7.8'}, {'address': 'bad'}]}
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(data=data))
