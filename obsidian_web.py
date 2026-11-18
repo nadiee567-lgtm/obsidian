@@ -3216,17 +3216,18 @@ _KEV_CACHE = {'ts': 0.0, 'set': None}
 _KEV_TTL = 86400
 
 def _cisa_kev_set():
-    """CISA Known-Exploited-Vulnerabilities catalog (CVE ids), cached for a day."""
+    """CISA Known-Exploited-Vulnerabilities catalog (CVE ids), cached for a day.
+    H4: si el feed no carga NO se devuelve set vacio (el llamador diria 'no explotado
+    activamente' = falso) -- lanza y NO cachea el fallo. Solo se cachea el exito."""
     now = time.time()
     if _KEV_CACHE['set'] is not None and (now - _KEV_CACHE['ts'] < _KEV_TTL):
         return _KEV_CACHE['set']
-    s = set()
-    try:
-        data = SESSION.get('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
-                           timeout=20).json()
-        s = {v.get('cveID') for v in (data.get('vulnerabilities') or []) if v.get('cveID')}
-    except Exception as _e:
-        log.debug("cisa kev unavailable: %s", _e)
+    r = SESSION.get('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
+                    timeout=20)
+    if r.status_code != 200:
+        raise RuntimeError(f'CISA KEV HTTP {r.status_code} -- no pudimos comprobar explotacion activa')
+    data = r.json()
+    s = {v.get('cveID') for v in (data.get('vulnerabilities') or []) if v.get('cveID')}
     _KEV_CACHE.update({'ts': now, 'set': s})
     return s
 
@@ -3235,6 +3236,9 @@ def _cisa_kev_set():
                        '(is it actively exploited in the wild?). Keyless')
 def _t_cve_intel(entity, ctx):
     cid = entity.value.upper()
+    # EPSS (probabilidad) es secundario -> best-effort. CISA KEV (explotado activamente)
+    # es la senal critica: _cisa_kev_set() lanza si el feed cae (H4), no marcamos
+    # "no explotado" en falso.
     try:
         rows = (SESSION.get('https://api.first.org/data/v1/epss', params={'cve': cid}, timeout=12)
                 .json().get('data') or [])
@@ -3261,14 +3265,14 @@ def _t_eol(entity, ctx):
     slug = re.sub(r'[^a-z0-9.+-]', '', (entity.value or '').lower().split(' ')[0])
     if not slug:
         return
-    try:
-        r = SESSION.get(f'https://endoflife.date/api/{slug}.json', timeout=10)
-        if r.status_code != 200:
-            return
-        cycles = r.json()
-    except Exception as _e:
-        log.debug("endoflife unavailable: %s", _e)
+    # H4: 404 = software no rastreado por endoflife.date (empty legitimo); otro
+    # no-200 = fallo de fuente -> error, no "no esta EOL" en falso.
+    r = SESSION.get(f'https://endoflife.date/api/{slug}.json', timeout=10)
+    if r.status_code == 404:
         return
+    if r.status_code != 200:
+        raise RuntimeError(f'endoflife.date HTTP {r.status_code} -- no pudimos comprobar EOL')
+    cycles = r.json()
     if not isinstance(cycles, list) or not cycles:
         return
     entity.properties['eol_tracked'] = True

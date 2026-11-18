@@ -279,6 +279,38 @@ def test_cve_intel(monkeypatch):
     ob._KEV_CACHE['set'] = None
 
 
+def test_cve_intel_kev_feed_caido_es_error(monkeypatch):
+    """auditoria 2, H4: si el feed CISA KEV no carga, NO se puede decir "no explotado
+    activamente" -> error (senal critica). EPSS es secundario (best-effort)."""
+    from core.transforms import REGISTRO, run_with_status
+    ob._KEV_CACHE['set'] = None
+    ob._KEV_CACHE['ts'] = 0.0
+    def fake_get(url, *a, **k):
+        if 'first.org' in url:
+            return _Resp(data={'data': []})            # EPSS vacio, tolerable
+        return _Resp(status_code=503)                   # CISA KEV caido
+    monkeypatch.setattr(ob.SESSION, 'get', fake_get)
+    store = Store()
+    e = store.create('cve', 'CVE-2021-44228')
+    _, status, err = run_with_status(REGISTRO.by_name('cve_intel'), e, store)
+    assert status == 'error' and 'kev' in err.lower()
+    ob._KEV_CACHE['set'] = None
+
+
+def test_eol_404_es_vacio_pero_5xx_es_error(monkeypatch):
+    """404 = software no rastreado por endoflife.date (empty); 5xx = fallo -> error."""
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=404))
+    store = Store()
+    e = store.create('tech', 'nginx')
+    _, status, _ = run_with_status(REGISTRO.by_name('eol'), e, store)
+    assert status == 'empty'
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=502))
+    e2 = store.create('tech', 'apache')
+    _, status, err = run_with_status(REGISTRO.by_name('eol'), e2, store)
+    assert status == 'error' and '502' in err
+
+
 def test_exposed_files(monkeypatch):
     def ff(url, **k):
         if url.endswith('/.env'):
