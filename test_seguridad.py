@@ -224,14 +224,6 @@ def test_api_run_rechaza_control_chars():
         assert 'control' in r.get_json().get('error', '').lower()
 
 
-def test_app_html_escapa_caso_target():
-    """Regresion: el innerHTML del caso/target en la UI clasica debe pasar por
-    escHtml (clase XSS del CVE-2026-75626 de SpiderFoot)."""
-    html = open('web/app.html', encoding='utf-8').read()
-    assert 'function escHtml' in html
-    assert '${escHtml(d.caso)}' in html and '${escHtml(d.target)}' in html
-
-
 # ── seg #6: _login_attempts se poda (no crece sin limite) ──
 
 def test_login_attempts_prune(monkeypatch):

@@ -228,7 +228,7 @@ def _require_auth():
     session['next'] = request.path
     return redirect('/login')
 
-# CSP permite inline a proposito: la UI (v2.html/app.html) usa <script> inline,
+# CSP permite inline a proposito: la UI (v2.html) usa <script> inline,
 # style="" y onclick= por todas partes; quitarlos seria un refactor grande, no un
 # arreglo contenido. Aun asi este CSP bloquea lo que de verdad convierte un XSS en
 # algo grave: cargar scripts EXTERNOS, enmarcar la pagina (clickjacking), <object>/
@@ -1975,13 +1975,8 @@ self.addEventListener('fetch', e => e.respondWith(
 
 @app.route('/')
 def index():
-    # Default entry point is the interactive graph (v2). The classic UI lives at /classic.
+    # Default (and only) entry point is the interactive graph (v2).
     return redirect('/v2')
-
-@app.route('/classic')
-def classic():
-    ip = _get_local_ip()
-    return WEB_HTML.replace('{{LOCAL_IP}}', ip).replace('{{PORT}}', str(PORT))
 
 @app.route('/api/status')
 def api_status():
@@ -2080,7 +2075,7 @@ def api_run():
     # Los modulos tipados (user/domain/ip/email/ssl/...) que van a subprocess ya se
     # validan arriba con _validate. Los freeform (person/phone/darkweb/password/...)
     # NO pasan por shell -- usan requests+quote y su salida se guarda y se renderiza
-    # (ese sink XSS ya se escapa en v2.html y en app.html). Lo unico que nunca es
+    # (ese sink XSS ya se escapa en v2.html). Lo unico que nunca es
     # legitimo en NINGUN arg y puede corromper el JSON del caso / los logs son los
     # caracteres de control: los rechazamos para todos.
     if arg and any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in arg):
@@ -6798,9 +6793,6 @@ def api_graph():
 def api_data():
     with case_lock:
         return jsonify({'data': case['data'], 'history': case['history'][-20:]})
-
-
-WEB_HTML = _load_web('app.html')
 
 
 from core.transforms import set_limite as _set_limite
