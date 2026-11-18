@@ -257,3 +257,33 @@ def test_login_attempts_prune(monkeypatch):
     assert '2.2.2.2' in ob._login_attempts
     assert '3.3.3.3' not in ob._login_attempts
     ob._login_attempts.clear()
+
+
+# ── auditoria 2 · MEDIO-1: XSS indirecto (resumen IA, workspace, URLs externas) ──
+
+def _v2_html():
+    import pathlib
+    return (pathlib.Path(__file__).parent / 'web' / 'v2.html').read_text(encoding='utf-8')
+
+
+def test_v2_resumen_ia_no_va_crudo_a_innerhtml():
+    h = _v2_html()
+    # el resumen del LLM y la revision del 2o escudo NO se concatenan a innerHTML
+    assert "'+(d.resumen||d.error||'')+'" not in h
+    assert "+r.hallazgo+" not in h
+    assert "x.textContent=d.resumen||d.error||''" in h
+
+
+def test_v2_datos_externos_escapados():
+    h = _v2_html()
+    assert "esc(d.workspace||'no workspace')" in h      # nombre de workspace (lo pone el usuario/import)
+    assert "esc(d.note||'no cameras')" in h            # nota que viene de la API de Windy
+    assert "+t+' ('+n+')'" not in h                    # tipo de entidad en chips de filtro
+    assert 'src="\'+c.embed+\'"' not in h               # embed de webcam ya no se concatena a HTML
+
+
+def test_v2_urls_externas_pasan_por_safeurl():
+    h = _v2_html()
+    assert 'function safeUrl(' in h
+    assert 'link.href=a.url;' not in h                 # noticias GDELT: bloquea javascript:
+    assert h.count('link.href=safeUrl(a.url)') == 2

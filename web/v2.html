@@ -527,6 +527,8 @@ network.on('oncontext',p=>{
 
 function setStatus(msg,cls){ const s=$('#status'); s.textContent=msg; s.className=cls||''; }
 // escapa data crudos del target antes de meterlos en innerHTML (anti-XSS almacenado)
+// solo deja pasar URLs http(s): bloquea javascript:/data: en href/src de datos externos
+function safeUrl(u){ try{ const x=new URL(String(u),location.href); return (x.protocol==='https:'||x.protocol==='http:')?x.href:''; }catch(_){ return ''; } }
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function pintarGrafo(){
@@ -555,7 +557,7 @@ function reconstruirFiltros(g){
   tipos.forEach(t=>{
     const n=g.entities.filter(e=>e.type===t).length;
     const chip=el('span','chip'+(tiposOcultos.has(t)?' off':''));
-    chip.innerHTML='<i style="background:'+(COLOR[t]||'#8b8b98')+'"></i>'+t+' ('+n+')';
+    chip.innerHTML='<i style="background:'+(COLOR[t]||'#8b8b98')+'"></i>'+esc(t)+' ('+n+')';
     chip.onclick=()=>{ tiposOcultos.has(t)?tiposOcultos.delete(t):tiposOcultos.add(t); aplicarFiltro(); reconstruirFiltros(g); };
     cont.appendChild(chip);
   });
@@ -658,7 +660,7 @@ async function menuTransforms(ids,ev){
   if(!d.transforms.length){ const b=el('button'); b.textContent='(no transforms)'; b.disabled=true; ctx.appendChild(b); }
   d.transforms.forEach(t=>{
     const b=el('button');
-    b.innerHTML=t.name+(t.requires_key?' <span class="key"></span>':'');
+    b.innerHTML=esc(t.name)+(t.requires_key?' <span class="key"></span>':'');
     b.title=t.description||'';
     b.onclick=()=>{ ocultarCtx(); correrEn(mismos,t.name); };
     ctx.appendChild(b);
@@ -726,7 +728,7 @@ async function analizarIA(){
   const btn=$('#btnIA'),out=$('#iaResumen'); btn.disabled=true; btn.textContent='…';
   out.innerHTML='<div class="iaresumen">Ollama analyzing…</div>';
   try{ const d=await(await fetch('/api/v2/findings/ia',{method:'POST'})).json();
-    out.innerHTML='<div class="iaresumen">'+(d.resumen||d.error||'')+'</div>'; }
+    out.textContent=''; const x=el('div','iaresumen'); x.textContent=d.resumen||d.error||''; out.appendChild(x); }
   catch(e){ out.textContent='Error: '+e.message; }
   btn.disabled=false; btn.textContent='AI';
 }
@@ -735,7 +737,8 @@ async function segundoEscudo(){
   out.innerHTML='<div class="iaresumen">2nd shield reviewing…</div>';
   try{ const d=await(await fetch('/api/v2/findings/verify',{method:'POST'})).json();
     out.textContent=''; (d.revisiones||[]).forEach(r=>{
-      const x=el('div','iaresumen'); x.innerHTML='<b style="color:var(--cyan)">'+r.hallazgo+'</b>\n'+r.reason; out.appendChild(x); }); }
+      const x=el('div','iaresumen'); const hb=el('b'); hb.style.color='var(--cyan)'; hb.textContent=r.hallazgo||'';
+      x.appendChild(hb); x.appendChild(document.createTextNode('\n'+(r.reason||''))); out.appendChild(x); }); }
   catch(e){ out.textContent='Error: '+e.message; }
   btn.disabled=false; btn.textContent='';
 }
@@ -858,7 +861,7 @@ async function loadNewsFeed(){
     const arts=(d.news||{})[code]||[]; if(!arts.length) return; any=true;
     const h=el('div','nsec'); h.textContent=(nameByCode[code]||code)+' · '+arts.length; feed.appendChild(h);
     arts.forEach(a=>{ const row=el('div','nart');
-      const link=el('a'); link.href=a.url; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent=a.title||a.url;
+      const link=el('a'); link.href=safeUrl(a.url)||'#'; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent=a.title||a.url;
       const m=el('div','meta'); m.textContent=[a.domain,a.language,(a.seendate||'').replace('T',' ').replace('Z','')].filter(Boolean).join(' · ');
       row.appendChild(link); row.appendChild(m); feed.appendChild(row); });
   });
@@ -874,7 +877,7 @@ async function panelStats(){
   const scoreCls=h.risk_score>=70?'crit':h.risk_score>=35?'warn':'ok';
   const card=(n,l,cls)=>'<div class="statcard '+(cls||'')+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>';
   let html='<div class="statbig"><span class="score '+scoreCls+'" style="color:var(--'+(scoreCls==="crit"?"red":scoreCls==="warn"?"amber":"green")+')">'+(h.risk_score||0)+'</span>'
-    +'<span class="sl">/100 risk score · '+(h.entities||0)+' entities · '+(d.workspace||'no workspace')+'</span></div>';
+    +'<span class="sl">/100 risk score · '+(Number(h.entities)||0)+' entities · '+esc(d.workspace||'no workspace')+'</span></div>';
   html+='<div class="statgrid">';
   html+=card(sev.critical||0,'critical', (sev.critical? 'crit':''));
   html+=card(sev.high||0,'high',(sev.high?'warn':''));
@@ -1246,14 +1249,15 @@ async function wmBuildCams(){
   if(!cams.length){
     tabs.innerHTML='';
     $('#wmCamBox').innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.68rem;line-height:1.5">'
-      +(d.note||'no cameras')+'<br><a href="https://api.windy.com/keys" target="_blank" style="color:var(--cyan)">get a free Windy key</a>'
+      +esc(d.note||'no cameras')+'<br><a href="https://api.windy.com/keys" target="_blank" style="color:var(--cyan)">get a free Windy key</a>'
       +' → paste it in 🔑 keys (windy). Real public cameras then appear here and on the map.</div>';
     return;
   }
   cams.slice(0,12).forEach((c,i)=>{ const b=el('span','wmtv'); b.textContent=(c.city||c.label||('cam '+(i+1))).slice(0,14);
     b.title=[c.label,c.city,c.country].filter(x=>x&&x!=='null').join(' · ');
     b.onclick=()=>{ document.querySelectorAll('#wmCamTabs .wmtv').forEach(x=>x.classList.remove('on')); b.classList.add('on');
-      $('#wmCamBox').innerHTML='<iframe allow="autoplay; fullscreen" src="'+c.embed+'"></iframe>'; };
+      const box=$('#wmCamBox'); box.textContent=''; const u=safeUrl(c.embed); if(!u) return;
+      const f=el('iframe'); f.setAttribute('allow','autoplay; fullscreen'); f.src=u; box.appendChild(f); };
     tabs.appendChild(b); });
 }
 function wmBuildNewsChips(){
@@ -1271,7 +1275,7 @@ async function wmLoadNews(){
   if(!arts.length){ list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">no headlines yet (GDELT rate-limits; wait a moment)</div>'; return; }
   list.innerHTML='';
   arts.forEach(a=>{ const r=el('div','wmnart');
-    const link=el('a'); link.href=a.url; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent=a.title||a.url;
+    const link=el('a'); link.href=safeUrl(a.url)||'#'; link.target='_blank'; link.rel='noopener noreferrer'; link.textContent=a.title||a.url;
     const m=el('div','m'); m.textContent=[a.country,a.domain,(a.seendate||'').replace('T',' ').replace('Z','')].filter(Boolean).join(' · ');
     r.appendChild(link); r.appendChild(m); list.appendChild(r); });
 }
@@ -1353,7 +1357,7 @@ async function panelOpsec(){
   info.innerHTML='Tor available: '+(d.tor_available?'<b style="color:var(--green)">yes</b>':'<b style="color:var(--red)">no</b>')
     +'<br>Exit IP: <b>'+esc(d.exit_ip||'—')+'</b>'+(d.exit_country?' ('+esc(d.exit_country)+')':'')
     +'<br>IP leak: '+yn(d.leak)
-    +'<br>Proxies: '+(d.proxies||0)+' · UA hygiene: '+(d.hygiene?'on':'off')
+    +'<br>Proxies: '+(Number(d.proxies)||0)+' · UA hygiene: '+(d.hygiene?'on':'off')
     +' · Jitter: '+(d.jitter&&d.jitter.max>0?d.jitter.min+'–'+d.jitter.max+'s':'off')
     +'<br>Footprint exposed: '+(d.footprint_exposed||0)+'/'+(d.footprint_total||0);
   ov.appendChild(info);
