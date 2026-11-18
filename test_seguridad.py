@@ -5,6 +5,7 @@ NOT come back without a test screaming. Roadmap F0 · step 12.
 
 Run:  ../.venv/bin/python -m pytest test_seguridad.py -q
 """
+import pytest
 import obsidian_web as ob
 
 
@@ -68,6 +69,25 @@ def test_ssrf_public_ip_returns_ip_to_pin():
     assert ob._public_ip('http://8.8.8.8/') == '8.8.8.8'
     assert ob._public_ip('http://127.0.0.1/') is None
     assert ob._public_ip('http://169.254.169.254/') is None
+
+
+def test_ssrf_fetch_seguro_verify_false_sigue_bloqueando():
+    """Regresion (auditoria 2, seg ALTO-1): el parametro verify=False que usan las
+    rutas legacy de recon (toleran certs malos) NO abre un bypass -- una URL interna
+    sigue levantando ValueError, pasa por el mismo guard SSRF."""
+    with pytest.raises(ValueError):
+        ob._fetch_seguro('http://169.254.169.254/', verify=False)
+    with pytest.raises(ValueError):
+        ob._fetch_seguro('https://10.0.0.1/favicon.ico', verify=False)
+
+
+def test_ssrf_render_js_bloquea_antes_de_navegar(monkeypatch):
+    """Regresion (auditoria 2, seg ALTO-1): render_js valida _public_url ANTES de
+    que chromium navegue -- chromium resuelve por su cuenta y el pin de socket no lo
+    cubre, asi que un objetivo interno nunca llega al page.goto()."""
+    monkeypatch.setattr(ob, '_save_datum', lambda *a, **k: None)
+    d = ob._recon_render_js('http://169.254.169.254/latest/meta-data/')
+    assert 'SSRF' in d['results'].get('error', '')
 
 
 def test_ssrf_dns_rebinding_pin_defeats_toctou(monkeypatch):

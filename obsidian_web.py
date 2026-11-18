@@ -361,7 +361,7 @@ def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
     except Exception as e:
         return f'[Error: {e}]'
 
-def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3):
+def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True):
     """GET that closes SSRF: validates that EVERY hop points to a public IP. It
     follows redirects manually and revalidates each one (a public site can
     redirect to 169.254.169.254). Raises ValueError if any destination is internal.
@@ -379,7 +379,7 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3):
         p = urlparse(url)
         port = p.port or (443 if p.scheme == 'https' else 80)
         with pin_host(p.hostname, port, ip):
-            r = SESSION.get(url, timeout=timeout, stream=stream, allow_redirects=False)
+            r = SESSION.get(url, timeout=timeout, stream=stream, allow_redirects=False, verify=verify)
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('Location'):
             url = urljoin(url, r.headers['Location'])
             continue
@@ -582,7 +582,7 @@ def _osint_domain(domain):
     except Exception as _e: log.debug("source unavailable: %s", _e)
     try:
         import urllib3; urllib3.disable_warnings()
-        r = SESSION.get(f'https://{domain}', timeout=8, verify=False)
+        r = _fetch_seguro(f'https://{domain}', timeout=8, verify=False)
         h = r.headers
         tech = {k:h[k] for k in ['Server','X-Powered-By','X-Generator','X-Framework'] if k in h}
         missing_sec = [k for k in ['Strict-Transport-Security','Content-Security-Policy',
@@ -746,7 +746,7 @@ def _recon_ssl(domain):
             data['results'][f'cipher_{cipher}'] = f'VULNERABLE -- {vuln}'
     try:
         import urllib3; urllib3.disable_warnings()
-        r = SESSION.get(f'https://{domain}', timeout=8, verify=False)
+        r = _fetch_seguro(f'https://{domain}', timeout=8, verify=False)
         data['results']['hsts'] = r.headers.get('Strict-Transport-Security','NOT CONFIGURED')
         data['results']['ocsp'] = 'Verify manually'
     except Exception as _e: log.debug("source unavailable: %s", _e)
@@ -766,7 +766,7 @@ def _recon_favicon(domain):
     favicon_bytes = None
     for esquema in ('https', 'http'):
         try:
-            r = SESSION.get(f'{esquema}://{domain}/favicon.ico', timeout=8, verify=False)
+            r = _fetch_seguro(f'{esquema}://{domain}/favicon.ico', timeout=8, verify=False)
             if r.status_code == 200 and r.content:
                 favicon_bytes = r.content
                 break
@@ -887,7 +887,7 @@ def _recon_subdomain_takeover(domain):
         for service, fp in FINGERPRINTS.items():
             if service in cname:
                 try:
-                    r = SESSION.get(f'http://{sub}', timeout=5)
+                    r = _fetch_seguro(f'http://{sub}', timeout=5)
                     if fp.lower() in r.text.lower():
                         vulnerables.append({'subdomain':sub,'cname':cname,'service':service,'status':'VULNERABLE'})
                 except Exception:
@@ -968,6 +968,10 @@ def _recon_render_js(url):
     data = {'type':'render_js','target':url,'results':{}}
     if not url.startswith(('http://','https://')):
         url = 'https://' + url
+    if not _public_url(url):  # SSRF: chromium resolveria por su cuenta, validar IP publica antes
+        data['results']['error'] = 'URL blocked (SSRF): internal/private network or disallowed scheme'
+        _save_datum(f'render_{url[:50]}', data)
+        return data
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -3791,7 +3795,7 @@ def _t_takeover(entity, ctx):
             if service in cname:
                 estado = 'POSSIBLE'
                 try:
-                    if fp.lower() in SESSION.get(f'http://{sub}', timeout=5).text.lower():
+                    if fp.lower() in _fetch_seguro(f'http://{sub}', timeout=5).text.lower():
                         estado = 'VULNERABLE'
                 except Exception:
                     pass
