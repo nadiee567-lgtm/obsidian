@@ -12,8 +12,10 @@ from core.transforms import run_by_name
 
 
 class FakeResp:
-    def __init__(self, data):
+    def __init__(self, data, status_code=200):
         self._data = data
+        self.status_code = status_code   # los motores ahora miran el status (H4)
+        self.headers = {}
     def json(self):
         return self._data
 
@@ -205,3 +207,52 @@ def test_all_engines_registrados():
     nombres = {t.name for t in REGISTRO.applicable('ip')}
     faltan = set(MOTORES) - nombres
     assert not faltan, f'engines without a transform: {faltan}'
+
+
+# ── auditoria 2, H4: los motores de exposicion no reportan "sin servicios
+# expuestos" por un fallo de fuente ni por falta de key. Regresiones. ──
+
+def _status(name, type, value):
+    from core.transforms import REGISTRO, run_with_status
+    store = Store()
+    e = store.create(type, value)
+    return run_with_status(REGISTRO.by_name(name), e, store)
+
+
+def test_motores_sin_key_es_error(monkeypatch):
+    """Un motor con key ausente no corrio -> 'error', no 'empty' (silencioso)."""
+    monkeypatch.setattr(ob._boveda, 'get', lambda s: None)
+    for env in ('SHODAN_API_KEY', 'CENSYS_API', 'ZOOMEYE_KEY', 'FOFA_KEY',
+                'QUAKE_KEY', 'HUNTER_KEY', 'NETLAS_KEY', 'CRIMINALIP_KEY', 'BINARYEDGE_KEY'):
+        monkeypatch.delenv(env, raising=False)
+    for name in ('shodan', 'censys', 'zoomeye', 'fofa', 'quake',
+                 'hunter', 'netlas', 'criminalip', 'binaryedge'):
+        _, status, err = _status(name, 'ip', '1.2.3.4')
+        assert status == 'error' and 'requiere' in err.lower(), name
+
+
+def test_motores_rate_limit_es_error(monkeypatch):
+    """Con key pero un 429/5xx del motor -> 'error', no 'sin servicios'."""
+    monkeypatch.setattr(ob._boveda, 'get', lambda s: 'id:secret')
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: FakeResp({}, status_code=429))
+    monkeypatch.setattr(ob.SESSION, 'post', lambda *a, **k: FakeResp({}, status_code=429))
+    for name in ('shodan', 'censys', 'zoomeye', 'quake', 'netlas', 'criminalip', 'binaryedge'):
+        _, status, err = _status(name, 'ip', '1.2.3.4')
+        assert status == 'error' and '429' in err, name
+
+
+def test_shodan_404_es_vacio(monkeypatch):
+    """Shodan 404 = sin datos de esa IP -> empty legitimo, no error."""
+    monkeypatch.setattr(ob._boveda, 'get', lambda s: 'fakekey')
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: FakeResp({}, status_code=404))
+    _, status, _ = _status('shodan', 'ip', '1.2.3.4')
+    assert status == 'empty'
+
+
+def test_internetdb_404_es_vacio_pero_429_es_error(monkeypatch):
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: FakeResp({}, status_code=404))
+    _, status, _ = _status('internetdb', 'ip', '1.2.3.4')
+    assert status == 'empty'
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: FakeResp({}, status_code=429))
+    _, status, err = _status('internetdb', 'ip', '1.2.3.4')
+    assert status == 'error' and '429' in err

@@ -2575,11 +2575,13 @@ def _t_deep_scan(entity, ctx):
            description='Passive exposure from Shodan InternetDB: open ports, CVEs and hostnames -- no packets sent, keyless (mass-scan data for free)')
 def _t_internetdb(entity, ctx):
     ip = entity.value
-    try:
-        d = SESSION.get(f'https://internetdb.shodan.io/{ip}', timeout=10).json() or {}
-    except Exception as _e:
-        log.debug("internetdb: %s", _e)
+    # H4: 404 = sin datos para la IP (empty legitimo); 429/5xx = fallo -> error.
+    r = SESSION.get(f'https://internetdb.shodan.io/{ip}', timeout=10)
+    if r.status_code == 404:
         return
+    if r.status_code != 200:
+        raise RuntimeError(f'InternetDB HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
     if not isinstance(d, dict) or d.get('detail'):
         return
     for p in d.get('ports') or []:
@@ -3495,25 +3497,26 @@ def _t_abuseipdb(entity, ctx):
 def _t_shodan(entity, ctx):
     key = _rotating_key('shodan') or os.environ.get('SHODAN_API_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.get(f'https://api.shodan.io/shodan/host/{entity.value}',
-                        params={'key': key}, timeout=12)
-        d = r.json() or {}
-        if d.get('org'):
-            ctx.emit('org', d['org'], label='org')
-        vistos_prod = set()
-        for serv in d.get('data', []):
-            port = serv.get('port')
-            if port:
-                ctx.emit('port', f'{entity.value}:{port}', label='shodan',
-                           service=serv.get('_shodan', {}).get('module') or serv.get('product', ''))
-            prod = serv.get('product')
-            if prod and prod not in vistos_prod:
-                vistos_prod.add(prod)
-                ctx.emit('tech', prod, label='shodan')
-    except Exception as _e:
-        log.debug("shodan unavailable: %s", _e)
+        raise RuntimeError('Shodan requiere SHODAN_API_KEY -- la IP NO se comprobo')
+    r = SESSION.get(f'https://api.shodan.io/shodan/host/{entity.value}',
+                    params={'key': key}, timeout=12)
+    if r.status_code == 404:
+        return   # Shodan no tiene datos de esa IP -> empty legitimo
+    if r.status_code != 200:
+        raise RuntimeError(f'Shodan HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
+    if d.get('org'):
+        ctx.emit('org', d['org'], label='org')
+    vistos_prod = set()
+    for serv in d.get('data', []):
+        port = serv.get('port')
+        if port:
+            ctx.emit('port', f'{entity.value}:{port}', label='shodan',
+                       service=serv.get('_shodan', {}).get('module') or serv.get('product', ''))
+        prod = serv.get('product')
+        if prod and prod not in vistos_prod:
+            vistos_prod.add(prod)
+            ctx.emit('tech', prod, label='shodan')
 
 @transform(input='ip', outputs=('port', 'org', 'tech', 'asn'), name='censys',
            requires_key=True,
@@ -3521,29 +3524,30 @@ def _t_shodan(entity, ctx):
 def _t_censys(entity, ctx):
     cred = _rotating_key('censys') or os.environ.get('CENSYS_API', '')
     if not cred or ':' not in cred:
-        return
+        raise RuntimeError('Censys requiere CENSYS_API ("id:secret") -- la IP NO se comprobo')
     cid, secret = cred.split(':', 1)
-    try:
-        r = SESSION.get(f'https://search.censys.io/api/v2/hosts/{entity.value}',
-                        auth=(cid, secret), timeout=12)
-        res = (r.json() or {}).get('result', {}) or {}
-        aut = res.get('autonomous_system', {}) or {}
-        if aut.get('name'):
-            ctx.emit('org', aut['name'], label='censys')
-        if aut.get('asn'):
-            ctx.emit('asn', f"AS{aut['asn']}", label='censys')
-        seen = set()
-        for s in res.get('services', []):
-            p = s.get('port')
-            if p:
-                ctx.emit('port', f"{entity.value}:{p}", label='censys',
-                           service=s.get('service_name', ''))
-            prod = s.get('service_name')
-            if prod and prod not in seen:
-                seen.add(prod)
-                ctx.emit('tech', prod, label='censys')
-    except Exception as _e:
-        log.debug("censys unavailable: %s", _e)
+    r = SESSION.get(f'https://search.censys.io/api/v2/hosts/{entity.value}',
+                    auth=(cid, secret), timeout=12)
+    if r.status_code == 404:
+        return   # Censys no tiene datos de esa IP -> empty legitimo
+    if r.status_code != 200:
+        raise RuntimeError(f'Censys HTTP {r.status_code} -- no pudimos comprobar')
+    res = (r.json() or {}).get('result', {}) or {}
+    aut = res.get('autonomous_system', {}) or {}
+    if aut.get('name'):
+        ctx.emit('org', aut['name'], label='censys')
+    if aut.get('asn'):
+        ctx.emit('asn', f"AS{aut['asn']}", label='censys')
+    seen = set()
+    for s in res.get('services', []):
+        p = s.get('port')
+        if p:
+            ctx.emit('port', f"{entity.value}:{p}", label='censys',
+                       service=s.get('service_name', ''))
+        prod = s.get('service_name')
+        if prod and prod not in seen:
+            seen.add(prod)
+            ctx.emit('tech', prod, label='censys')
 
 @transform(input='ip', outputs=('port', 'tech'), name='zoomeye',
            requires_key=True,
@@ -3551,22 +3555,21 @@ def _t_censys(entity, ctx):
 def _t_zoomeye(entity, ctx):
     key = _rotating_key('zoomeye') or os.environ.get('ZOOMEYE_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.get('https://api.zoomeye.org/host/search',
-                        params={'query': _motor_query('zoomeye', {'ip': entity.value})},
-                        headers={'API-KEY': key}, timeout=12)
-        for m in (r.json() or {}).get('matches', []):
-            pi = m.get('portinfo', {}) or {}
-            p = pi.get('port') or m.get('port')
-            if p:
-                ctx.emit('port', f"{entity.value}:{p}", label='zoomeye',
-                           service=pi.get('service', ''))
-            app = pi.get('app')
-            if app:
-                ctx.emit('tech', app, label='zoomeye')
-    except Exception as _e:
-        log.debug("zoomeye unavailable: %s", _e)
+        raise RuntimeError('ZoomEye requiere ZOOMEYE_KEY -- la IP NO se comprobo')
+    r = SESSION.get('https://api.zoomeye.org/host/search',
+                    params={'query': _motor_query('zoomeye', {'ip': entity.value})},
+                    headers={'API-KEY': key}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'ZoomEye HTTP {r.status_code} -- no pudimos comprobar')
+    for m in (r.json() or {}).get('matches', []):
+        pi = m.get('portinfo', {}) or {}
+        p = pi.get('port') or m.get('port')
+        if p:
+            ctx.emit('port', f"{entity.value}:{p}", label='zoomeye',
+                       service=pi.get('service', ''))
+        app = pi.get('app')
+        if app:
+            ctx.emit('tech', app, label='zoomeye')
 
 @transform(input='ip', outputs=('port', 'domain'), name='fofa',
            requires_key=True,
@@ -3574,26 +3577,25 @@ def _t_zoomeye(entity, ctx):
 def _t_fofa(entity, ctx):
     cred = _rotating_key('fofa') or os.environ.get('FOFA_KEY', '')
     if not cred or ':' not in cred:
-        return
+        raise RuntimeError('FOFA requiere FOFA_KEY ("email:key") -- la IP NO se comprobo')
     email, key = cred.split(':', 1)
     q = _motor_query('fofa', {'ip': entity.value})
     qb = base64.b64encode(q.encode()).decode()
-    try:
-        r = SESSION.get('https://fofa.info/api/v1/search/all',
-                        params={'email': email, 'key': key, 'qbase64': qb,
-                                'fields': 'ip,port,domain', 'size': 100}, timeout=12)
-        d = r.json() or {}
-        if d.get('error'):
-            return
-        for row in d.get('results', []):
-            port = row[1] if len(row) > 1 else None
-            dom = row[2] if len(row) > 2 else None
-            if port:
-                ctx.emit('port', f"{entity.value}:{port}", label='fofa')
-            if dom:
-                ctx.emit('domain', dom, label='fofa')
-    except Exception as _e:
-        log.debug("fofa unavailable: %s", _e)
+    r = SESSION.get('https://fofa.info/api/v1/search/all',
+                    params={'email': email, 'key': key, 'qbase64': qb,
+                            'fields': 'ip,port,domain', 'size': 100}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'FOFA HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
+    if d.get('error'):
+        raise RuntimeError(f"FOFA error: {d.get('errmsg') or 'desconocido'} -- no pudimos comprobar")
+    for row in d.get('results', []):
+        port = row[1] if len(row) > 1 else None
+        dom = row[2] if len(row) > 2 else None
+        if port:
+            ctx.emit('port', f"{entity.value}:{port}", label='fofa')
+        if dom:
+            ctx.emit('domain', dom, label='fofa')
 
 @transform(input='ip', outputs=('port', 'tech'), name='quake',
            requires_key=True,
@@ -3601,21 +3603,20 @@ def _t_fofa(entity, ctx):
 def _t_quake(entity, ctx):
     key = _rotating_key('quake') or os.environ.get('QUAKE_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.post('https://quake.360.net/api/v3/search/quake_service',
-                         headers={'X-QuakeToken': key, 'Content-Type': 'application/json'},
-                         json={'query': _motor_query('quake', {'ip': entity.value}), 'size': 50},
-                         timeout=12)
-        for m in (r.json() or {}).get('data', []):
-            p = m.get('port')
-            name = (m.get('service', {}) or {}).get('name')
-            if p:
-                ctx.emit('port', f"{entity.value}:{p}", label='quake', service=name or '')
-            if name:
-                ctx.emit('tech', name, label='quake')
-    except Exception as _e:
-        log.debug("quake unavailable: %s", _e)
+        raise RuntimeError('Quake requiere QUAKE_KEY -- la IP NO se comprobo')
+    r = SESSION.post('https://quake.360.net/api/v3/search/quake_service',
+                     headers={'X-QuakeToken': key, 'Content-Type': 'application/json'},
+                     json={'query': _motor_query('quake', {'ip': entity.value}), 'size': 50},
+                     timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'Quake HTTP {r.status_code} -- no pudimos comprobar')
+    for m in (r.json() or {}).get('data', []):
+        p = m.get('port')
+        name = (m.get('service', {}) or {}).get('name')
+        if p:
+            ctx.emit('port', f"{entity.value}:{p}", label='quake', service=name or '')
+        if name:
+            ctx.emit('tech', name, label='quake')
 
 @transform(input='ip', outputs=('port', 'domain'), name='hunter',
            requires_key=True,
@@ -3623,19 +3624,18 @@ def _t_quake(entity, ctx):
 def _t_hunter(entity, ctx):
     key = _rotating_key('hunter') or os.environ.get('HUNTER_KEY', '')
     if not key:
-        return
+        raise RuntimeError('Hunter.how requiere HUNTER_KEY -- la IP NO se comprobo')
     q = base64.urlsafe_b64encode(_motor_query('hunter', {'ip': entity.value}).encode()).decode()
-    try:
-        r = SESSION.get('https://api.hunter.how/search',
-                        params={'api-key': key, 'query': q, 'page': 1, 'page_size': 20}, timeout=12)
-        for m in ((r.json() or {}).get('data', {}) or {}).get('list', []):
-            p, dom = m.get('port'), m.get('domain')
-            if p:
-                ctx.emit('port', f"{entity.value}:{p}", label='hunter')
-            if dom:
-                ctx.emit('domain', dom, label='hunter')
-    except Exception as _e:
-        log.debug("hunter unavailable: %s", _e)
+    r = SESSION.get('https://api.hunter.how/search',
+                    params={'api-key': key, 'query': q, 'page': 1, 'page_size': 20}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'Hunter.how HTTP {r.status_code} -- no pudimos comprobar')
+    for m in ((r.json() or {}).get('data', {}) or {}).get('list', []):
+        p, dom = m.get('port'), m.get('domain')
+        if p:
+            ctx.emit('port', f"{entity.value}:{p}", label='hunter')
+        if dom:
+            ctx.emit('domain', dom, label='hunter')
 
 @transform(input='ip', outputs=('port',), name='netlas',
            requires_key=True,
@@ -3643,17 +3643,16 @@ def _t_hunter(entity, ctx):
 def _t_netlas(entity, ctx):
     key = _rotating_key('netlas') or os.environ.get('NETLAS_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.get('https://app.netlas.io/api/responses/',
-                        params={'q': _motor_query('netlas', {'ip': entity.value})},
-                        headers={'X-API-Key': key}, timeout=12)
-        for it in (r.json() or {}).get('items', []):
-            p = (it.get('data', {}) or {}).get('port')
-            if p:
-                ctx.emit('port', f"{entity.value}:{p}", label='netlas')
-    except Exception as _e:
-        log.debug("netlas unavailable: %s", _e)
+        raise RuntimeError('Netlas requiere NETLAS_KEY -- la IP NO se comprobo')
+    r = SESSION.get('https://app.netlas.io/api/responses/',
+                    params={'q': _motor_query('netlas', {'ip': entity.value})},
+                    headers={'X-API-Key': key}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'Netlas HTTP {r.status_code} -- no pudimos comprobar')
+    for it in (r.json() or {}).get('items', []):
+        p = (it.get('data', {}) or {}).get('port')
+        if p:
+            ctx.emit('port', f"{entity.value}:{p}", label='netlas')
 
 @transform(input='ip', outputs=('port',), name='criminalip',
            requires_key=True,
@@ -3661,17 +3660,16 @@ def _t_netlas(entity, ctx):
 def _t_criminalip(entity, ctx):
     key = _rotating_key('criminalip') or os.environ.get('CRIMINALIP_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.get('https://api.criminalip.io/v1/asset/ip/report',
-                        params={'ip': entity.value}, headers={'x-api-key': key}, timeout=12)
-        for p in ((r.json() or {}).get('port', {}) or {}).get('data', []) or []:
-            num = p.get('open_port_no') or p.get('port')
-            if num:
-                ctx.emit('port', f"{entity.value}:{num}", label='criminalip',
-                           service=p.get('app_name', ''))
-    except Exception as _e:
-        log.debug("criminalip unavailable: %s", _e)
+        raise RuntimeError('Criminal IP requiere CRIMINALIP_KEY -- la IP NO se comprobo')
+    r = SESSION.get('https://api.criminalip.io/v1/asset/ip/report',
+                    params={'ip': entity.value}, headers={'x-api-key': key}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'Criminal IP HTTP {r.status_code} -- no pudimos comprobar')
+    for p in ((r.json() or {}).get('port', {}) or {}).get('data', []) or []:
+        num = p.get('open_port_no') or p.get('port')
+        if num:
+            ctx.emit('port', f"{entity.value}:{num}", label='criminalip',
+                       service=p.get('app_name', ''))
 
 @transform(input='ip', outputs=('port',), name='binaryedge',
            requires_key=True,
@@ -3679,16 +3677,15 @@ def _t_criminalip(entity, ctx):
 def _t_binaryedge(entity, ctx):
     key = _rotating_key('binaryedge') or os.environ.get('BINARYEDGE_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.get(f'https://api.binaryedge.io/v2/query/ip/{entity.value}',
-                        headers={'X-Key': key}, timeout=12)
-        for ev in (r.json() or {}).get('events', []):
-            p = ev.get('port')
-            if p:
-                ctx.emit('port', f"{entity.value}:{p}", label='binaryedge')
-    except Exception as _e:
-        log.debug("binaryedge unavailable: %s", _e)
+        raise RuntimeError('BinaryEdge requiere BINARYEDGE_KEY -- la IP NO se comprobo')
+    r = SESSION.get(f'https://api.binaryedge.io/v2/query/ip/{entity.value}',
+                    headers={'X-Key': key}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'BinaryEdge HTTP {r.status_code} -- no pudimos comprobar')
+    for ev in (r.json() or {}).get('events', []):
+        p = ev.get('port')
+        if p:
+            ctx.emit('port', f"{entity.value}:{p}", label='binaryedge')
 
 @transform(input='url', outputs=('url',), name='reverse_image',
            description='Reverse image search in Yandex/Google/TinEye/Bing (F9, keyless)')
