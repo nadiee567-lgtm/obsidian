@@ -2679,18 +2679,22 @@ def _t_theharvester(entity, ctx):
 @transform(input='hash', outputs=(), name='malwarebazaar', requires_key=True,
            description='Malware sample intel for a hash: family, type, tags (MalwareBazaar/abuse.ch, free key)')
 def _t_malwarebazaar(entity, ctx):
+    # H4: sin key o fallo de fuente -> error. query_status 'hash_not_found'/'no_results'
+    # = el hash no esta catalogado (empty legitimo); otro estado != 'ok' = fallo.
     key = _rotating_key('abusech') or os.environ.get('ABUSECH_KEY', '')
     if not key:
-        return
-    try:
-        d = SESSION.post('https://mb-api.abuse.ch/api/v1/',
-                         data={'query': 'get_info', 'hash': entity.value},
-                         headers={'Auth-Key': key}, timeout=12).json() or {}
-    except Exception as _e:
-        log.debug("malwarebazaar: %s", _e)
-        return
-    if d.get('query_status') != 'ok':
-        return
+        raise RuntimeError('MalwareBazaar requiere ABUSECH_KEY (free) -- el hash NO se comprobo')
+    r = SESSION.post('https://mb-api.abuse.ch/api/v1/',
+                     data={'query': 'get_info', 'hash': entity.value},
+                     headers={'Auth-Key': key}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'MalwareBazaar HTTP {r.status_code}')
+    d = r.json() or {}
+    qs = d.get('query_status')
+    if qs in ('hash_not_found', 'no_results', 'no_result'):
+        return   # no catalogado -> empty legitimo
+    if qs != 'ok':
+        raise RuntimeError(f'MalwareBazaar query_status={qs}')
     info = (d.get('data') or [{}])[0]
     if info.get('signature'):
         entity.properties['malware'] = info['signature']
@@ -2704,18 +2708,22 @@ def _t_malwarebazaar(entity, ctx):
 @transform(input='ip', outputs=(), name='threatfox', requires_key=True,
            description='Malware IOC intel for an IP: linked malware/threats (ThreatFox/abuse.ch, free key)')
 def _t_threatfox(entity, ctx):
+    # H4: sin key o fallo de fuente -> error. query_status 'no_result' = IOC no
+    # encontrado (empty legitimo); otro estado != 'ok' = fallo.
     key = _rotating_key('abusech') or os.environ.get('ABUSECH_KEY', '')
     if not key:
-        return
-    try:
-        d = SESSION.post('https://threatfox-api.abuse.ch/api/v1/',
-                         json={'query': 'search_ioc', 'search_term': entity.value},
-                         headers={'Auth-Key': key}, timeout=12).json() or {}
-    except Exception as _e:
-        log.debug("threatfox: %s", _e)
-        return
-    if d.get('query_status') != 'ok':
-        return
+        raise RuntimeError('ThreatFox requiere ABUSECH_KEY (free) -- la IP NO se comprobo')
+    r = SESSION.post('https://threatfox-api.abuse.ch/api/v1/',
+                     json={'query': 'search_ioc', 'search_term': entity.value},
+                     headers={'Auth-Key': key}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'ThreatFox HTTP {r.status_code}')
+    d = r.json() or {}
+    qs = d.get('query_status')
+    if qs != 'ok':
+        if 'no_result' in (qs or ''):
+            return   # IOC no encontrado -> empty legitimo
+        raise RuntimeError(f'ThreatFox query_status={qs}')
     threats = []
     for ioc in d.get('data') or []:
         mw = ioc.get('malware_printable') or ioc.get('malware')
@@ -2729,17 +2737,17 @@ def _t_threatfox(entity, ctx):
 @transform(input='email', outputs=(), name='emailrep', requires_key=True,
            description='Email reputation and risk signals: breaches, malicious activity (EmailRep.io, free key)')
 def _t_emailrep(entity, ctx):
+    # H4: sin key o no-200 (401/429) -> error, no "reputacion desconocida" silenciosa.
     key = _rotating_key('emailrep') or os.environ.get('EMAILREP_KEY', '')
     if not key:
-        return
-    try:
-        d = SESSION.get(f'https://emailrep.io/{entity.value}',
-                        headers={'Key': key, 'User-Agent': 'obsidian'}, timeout=12).json() or {}
-    except Exception as _e:
-        log.debug("emailrep: %s", _e)
-        return
+        raise RuntimeError('EmailRep requiere EMAILREP_KEY (free) -- el email NO se comprobo')
+    r = SESSION.get(f'https://emailrep.io/{entity.value}',
+                    headers={'Key': key, 'User-Agent': 'obsidian'}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'EmailRep HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
     if 'reputation' not in d:
-        return
+        raise RuntimeError('EmailRep: respuesta 200 sin campo reputation')
     entity.properties['reputation'] = d.get('reputation')
     if d.get('suspicious'):
         entity.tags.add('suspicious')
@@ -2753,12 +2761,13 @@ def _t_emailrep(entity, ctx):
 @transform(input='domain', outputs=('ip', 'url'), name='urlscan',
            description='Public scans of the domain: resolved IPs + scanned URLs (urlscan.io, keyless)')
 def _t_urlscan(entity, ctx):
-    try:
-        d = SESSION.get('https://urlscan.io/api/v1/search/',
-                        params={'q': f'domain:{entity.value}', 'size': 20}, timeout=12).json() or {}
-    except Exception as _e:
-        log.debug("urlscan: %s", _e)
-        return
+    # H4: no-200 (429 rate-limit) -> error, no "sin escaneos" silencioso. Un 200 con
+    # results vacio SI es vacio legitimo (dominio sin escaneos publicos).
+    r = SESSION.get('https://urlscan.io/api/v1/search/',
+                    params={'q': f'domain:{entity.value}', 'size': 20}, timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'urlscan HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
     for res in d.get('results') or []:
         page = res.get('page') or {}
         if page.get('ip'):
@@ -3461,21 +3470,22 @@ def _t_ip_reputation(entity, ctx):
 @transform(input='ip', outputs=(), name='abuseipdb',
            description='Abuse score of the IP (AbuseIPDB, free key in the vault)')
 def _t_abuseipdb(entity, ctx):
+    # H4: sin key o no-200 (401 key mala / 429 rate-limit) -> error, nunca
+    # "IP sin reportes de abuso" silencioso.
     key = _rotating_key('abuseipdb') or os.environ.get('ABUSEIPDB_KEY', '')
     if not key:
-        return
-    try:
-        r = SESSION.get('https://api.abuseipdb.com/api/v2/check',
-                        params={'ipAddress': entity.value, 'maxAgeInDays': 90},
-                        headers={'Key': key, 'Accept': 'application/json'}, timeout=8)
-        d = (r.json() or {}).get('data', {}) or {}
-        score = d.get('abuseConfidenceScore')
-        if score is not None:
-            entity.properties['abuse_score'] = score
-            if score >= 50:
-                entity.tag('abusive')
-    except Exception as _e:
-        log.debug("abuseipdb unavailable: %s", _e)
+        raise RuntimeError('AbuseIPDB requiere ABUSEIPDB_KEY (free) -- la IP NO se comprobo')
+    r = SESSION.get('https://api.abuseipdb.com/api/v2/check',
+                    params={'ipAddress': entity.value, 'maxAgeInDays': 90},
+                    headers={'Key': key, 'Accept': 'application/json'}, timeout=8)
+    if r.status_code != 200:
+        raise RuntimeError(f'AbuseIPDB HTTP {r.status_code} -- no pudimos comprobar')
+    d = (r.json() or {}).get('data', {}) or {}
+    score = d.get('abuseConfidenceScore')
+    if score is not None:
+        entity.properties['abuse_score'] = score
+        if score >= 50:
+            entity.tag('abusive')
 
 @transform(input='ip', outputs=('port', 'org', 'tech'), name='shodan',
            requires_key=True,
@@ -4575,9 +4585,13 @@ def _load_blocklist():
     if _BLOCKLIST['nets'] is not None and time.time() - _BLOCKLIST['ts'] < 21600:
         return _BLOCKLIST['nets']
     nets = []
+    ok = 0
     for source, url in _THREAT_FEEDS:
         try:
-            for linea in SESSION.get(url, timeout=15).text.splitlines():
+            r = SESSION.get(url, timeout=15)
+            if r.status_code != 200:
+                raise RuntimeError(f'HTTP {r.status_code}')
+            for linea in r.text.splitlines():
                 linea = linea.strip()
                 if not linea or linea.startswith('#'):
                     continue
@@ -4585,8 +4599,13 @@ def _load_blocklist():
                     nets.append((ipaddress.ip_network(linea, strict=False), source))
                 except ValueError:
                     pass
+            ok += 1
         except Exception as _e:
             log.debug("feed %s unavailable: %s", url, _e)
+    # H4: si NINGUN feed cargo, no se puede afirmar "IP no listada". No cachear el
+    # fallo (si lo cacheaba, toda IP salia "limpia" 6h) y propagar como error.
+    if ok == 0:
+        raise RuntimeError('no se pudo cargar ningun feed de amenazas -- la IP NO quedo "limpia"')
     _BLOCKLIST['nets'] = nets
     _BLOCKLIST['ts'] = time.time()
     return nets
@@ -4607,24 +4626,25 @@ def _t_ip_blocklist(entity, ctx):
 @transform(input='ip', outputs=('org',), name='greynoise',
            description='Threat intel of the IP (GreyNoise Community, keyless but 25/day; 404=not observed)')
 def _t_greynoise(entity, ctx):
-    try:
-        r = SESSION.get(f'https://api.greynoise.io/v3/community/{entity.value}', timeout=8)
-        if r.status_code != 200:
-            return
-        d = r.json()
-        if d.get('noise'):
-            entity.tag('internet-scanning')
-        if d.get('riot'):
-            entity.tag('known-service')
-            if d.get('name'):
-                ctx.emit('org', d['name'], label='greynoise')
-        clasif = d.get('classification')
-        if clasif:
-            entity.properties['greynoise'] = clasif
-            if clasif == 'malicious':
-                entity.tag('malicious')
-    except Exception as _e:
-        log.debug("greynoise unavailable: %s", _e)
+    # H4: 404 = IP no observada (limpio legitimo, lo dice el docstring); 429 (cap
+    # 25/dia) u otro no-200 = fallo de fuente -> error, no "sin amenazas".
+    r = SESSION.get(f'https://api.greynoise.io/v3/community/{entity.value}', timeout=8)
+    if r.status_code == 404:
+        return
+    if r.status_code != 200:
+        raise RuntimeError(f'GreyNoise HTTP {r.status_code} (posible cap 25/dia)')
+    d = r.json()
+    if d.get('noise'):
+        entity.tag('internet-scanning')
+    if d.get('riot'):
+        entity.tag('known-service')
+        if d.get('name'):
+            ctx.emit('org', d['name'], label='greynoise')
+    clasif = d.get('classification')
+    if clasif:
+        entity.properties['greynoise'] = clasif
+        if clasif == 'malicious':
+            entity.tag('malicious')
 
 @transform(input='domain', outputs=(), name='dns_txt',
            description='TXT records of the domain (SPF, verifications, etc.)')

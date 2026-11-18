@@ -1,7 +1,7 @@
 """Tests for the exposure scanners: internetdb (passive, keyless) and range_scan (active nmap)."""
 import obsidian_web as ob
 from core.modelo import Store
-from core.transforms import run_by_name
+from core.transforms import run_by_name, run_with_status, REGISTRO
 
 
 def _run(name, type, value):
@@ -10,8 +10,17 @@ def _run(name, type, value):
     return run_by_name(name, e, store), e, store
 
 
+def _status(name, type, value):
+    store = Store()
+    e = store.create(type, value)
+    return run_with_status(REGISTRO.by_name(name), e, store)
+
+
 class _Rj:
-    def __init__(self, d): self._d = d
+    def __init__(self, d, status_code=200):
+        self._d = d
+        self.status_code = status_code   # los transforms ahora miran el status (H4)
+        self.headers = {}
     def json(self): return self._d
 
 
@@ -148,6 +157,63 @@ def test_urlscan_keyless(monkeypatch):
     urls = {p.value for p in prod if p.type == 'url'}
     assert ips == {'9.9.9.9'}
     assert urls == {'https://acme.com/login', 'https://acme.com/admin'}
+
+
+# ── auditoria 2, H4: clase reputacion/amenazas -- un fallo de fuente o una key
+# ausente NUNCA se pinta como "IP/email limpio". Regresiones. ──
+
+def test_reputacion_sin_key_es_error(monkeypatch):
+    """Un detector con key ausente no corrio -> 'error' accionable, no 'empty'."""
+    monkeypatch.setattr(ob, '_rotating_key', lambda s: '')
+    for env in ('ABUSEIPDB_KEY', 'ABUSECH_KEY', 'EMAILREP_KEY'):
+        monkeypatch.delenv(env, raising=False)
+    casos = [('abuseipdb', 'ip', '1.2.3.4'), ('malwarebazaar', 'hash', 'a' * 64),
+             ('threatfox', 'ip', '1.2.3.4'), ('emailrep', 'email', 'a@b.com')]
+    for name, t, v in casos:
+        _, status, err = _status(name, t, v)
+        assert status == 'error' and 'key' in err.lower(), name
+
+
+def test_abuseipdb_rate_limit_es_error(monkeypatch):
+    monkeypatch.setattr(ob, '_rotating_key', lambda s: 'fakekey')
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Rj({}, status_code=429))
+    _, status, err = _status('abuseipdb', 'ip', '1.2.3.4')
+    assert status == 'error' and '429' in err
+
+
+def test_greynoise_404_es_vacio_pero_429_es_error(monkeypatch):
+    """404 = IP no observada (empty legitimo); 429 = cap diario agotado (error)."""
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Rj({}, status_code=404))
+    _, status, _ = _status('greynoise', 'ip', '1.2.3.4')
+    assert status == 'empty'
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Rj({}, status_code=429))
+    _, status, err = _status('greynoise', 'ip', '1.2.3.4')
+    assert status == 'error' and '429' in err
+
+
+def test_malwarebazaar_hash_no_catalogado_es_vacio(monkeypatch):
+    monkeypatch.setattr(ob, '_rotating_key', lambda s: 'fakekey')
+    monkeypatch.setattr(ob.SESSION, 'post',
+                        lambda *a, **k: _Rj({'query_status': 'hash_not_found'}))
+    _, status, _ = _status('malwarebazaar', 'hash', 'a' * 64)
+    assert status == 'empty'
+
+
+def test_urlscan_rate_limit_es_error(monkeypatch):
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Rj({}, status_code=429))
+    _, status, err = _status('urlscan', 'domain', 'acme.com')
+    assert status == 'error' and '429' in err
+
+
+def test_ip_blocklist_feeds_caidos_es_error(monkeypatch):
+    """Si NINGUN feed de amenazas carga, la IP NO queda 'limpia' -> error, y el
+    fallo no se cachea (antes cacheaba vacio 6h = toda IP salia limpia)."""
+    ob._BLOCKLIST['nets'] = None   # invalida cache
+    ob._BLOCKLIST['ts'] = 0
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Rj('', status_code=503))
+    _, status, err = _status('ip_blocklist', 'ip', '1.2.3.4')
+    assert status == 'error' and 'feed' in err.lower()
+    assert ob._BLOCKLIST['nets'] is None   # no se cacheo el fallo
 
 
 def test_keyed_no_key(monkeypatch):
