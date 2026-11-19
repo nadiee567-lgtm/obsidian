@@ -277,3 +277,15 @@ def test_bus_aisla_fallos_suscriptor():
     errores = bus.publish(ENTITY_NEW, Entity('ip', '8.8.8.8'))
     assert len(ok) == 1, "the second subscriber runs even if the first fails"
     assert len(errores) == 1
+
+
+def test_normalize_url_rfc3986():
+    from core.modelo import normalize as n
+    assert n('url', 'HTTP://Example.COM/') == 'http://example.com'
+    assert n('url', 'https://Example.com:443/Path/A?q=X') == 'https://example.com/Path/A?q=X'
+    assert n('url', 'http://x.com:8080') == 'http://x.com:8080'           # puerto NO default se queda
+    assert n('url', 'http://[2001:DB8::1]:80/a') == 'http://[2001:db8::1]/a'
+    assert n('url', 'https://münchen.de/') == 'https://xn--mnchen-3ya.de'
+    assert n('url', 'ex.com/Foo/') == 'ex.com/Foo'                         # sin esquema: como antes
+    # decision documentada: http y https son nodos distintos
+    assert n('url', 'http://example.com') != n('url', 'https://example.com')

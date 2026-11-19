@@ -144,7 +144,8 @@ def test_normalize_migration_remaps_relations(tmp_path):
     r = store.relations[0]
     assert r.source in ids and r.target in ids, "relation endpoint dangles after migration"
     assert r.label == 'knows'
-    assert _user_version(db) == 2, "migration must stamp user_version so it runs once"
+    from core.persistencia import _SCHEMA_USER_VERSION
+    assert _user_version(db) == _SCHEMA_USER_VERSION, "migration must stamp user_version so it runs once"
 
 
 def test_normalize_migration_merges_and_is_idempotent(tmp_path):
@@ -163,3 +164,27 @@ def test_normalize_migration_merges_and_is_idempotent(tmp_path):
     assert bobs[0].created == '2019'  # oldest wins
     again = load_store(db)  # user_version==2 now -> skipped, data stable
     assert len([e for e in again.entities if e.value == 'bob']) == 1
+
+
+def test_url_normalize_migration_v2_a_v3(tmp_path):
+    """normalize('url') ahora pliega esquema/host y puerto por defecto (v3). Un caso
+    ya sellado en v2 con 'HTTP://Example.COM:80/' y 'http://example.com' debe
+    fusionarlos en UN nodo y no dejar la arista colgando."""
+    db = str(tmp_path / 'v2.db')
+    u1, u2 = _old_id('url', 'HTTP://Example.COM:80'), _old_id('url', 'http://example.com')
+    dom = _old_id('domain', 'example.com')
+    _create_modern_db(
+        db,
+        rows=[(u1, 'url', 'HTTP://Example.COM:80/', '["crawl"]', '2020'),
+              (u2, 'url', 'http://example.com', '["wayback"]', '2021'),
+              (dom, 'domain', 'example.com', '[]', '2019')],
+        rels=[('R', dom, u1, 'serves')],
+    )
+    con = sqlite3.connect(db); con.execute("PRAGMA user_version = 2"); con.commit(); con.close()
+    store = load_store(db)
+    urls = [e for e in store.entities if e.type == 'url']
+    assert len(urls) == 1 and urls[0].value == 'http://example.com'
+    assert set(urls[0].sources) == {'crawl', 'wayback'}
+    ids = {e.id for e in store.entities}
+    assert len(store.relations) == 1
+    assert store.relations[0].target in ids and store.relations[0].source in ids

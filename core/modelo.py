@@ -103,8 +103,39 @@ def normalize(type: str, value: str) -> str:
     elif type == 'hash':
         v = v.casefold()
     elif type == 'url':
-        v = v.rstrip('/')
+        v = _norm_url(v)
     return v
+
+
+_DEFAULT_PORT = {'http': '80', 'https': '443', 'ftp': '21', 'ws': '80', 'wss': '443'}
+
+
+def _norm_url(v: str) -> str:
+    """URL canonica (RFC 3986 §6.2.2-6.2.3): esquema y host son case-insensitive
+    -> minusculas (host via _norm_host: IDN/punto final); el puerto por defecto
+    del esquema se quita; se quita la '/' final. El PATH/query/fragmento NO se
+    tocan: ahi mayusculas si cambian el recurso. DECISION: http:// y https:// son
+    nodos DISTINTOS a proposito -- en OSINT/EASM que un host sirva por http plano
+    es un hallazgo en si, no ruido a deduplicar. Input sin esquema o raro: solo
+    se quita la '/' final (el comportamiento de siempre, nunca lanza)."""
+    m = re.match(r'^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)(.*)$', v, re.S)
+    if not m:
+        return v.rstrip('/')
+    scheme, auth, rest = m.group(1).lower(), m.group(2), m.group(3)
+    userinfo, at, hostport = auth.rpartition('@')
+    host, port = hostport, ''
+    if hostport.startswith('['):                       # IPv6 literal [::1]:8080
+        close = hostport.find(']')
+        if close != -1:
+            host, port = hostport[:close + 1].lower(), hostport[close + 1:].lstrip(':')
+    elif ':' in hostport:
+        host, _, port = hostport.rpartition(':')
+    if not host.startswith('['):
+        host = _norm_host(host)
+    if port and port == _DEFAULT_PORT.get(scheme):
+        port = ''
+    auth = (userinfo + at if at else '') + host + (':' + port if port else '')
+    return (scheme + '://' + auth + rest).rstrip('/')
 
 
 # A curated subset of the Public Suffix List (publicsuffix.org): the common

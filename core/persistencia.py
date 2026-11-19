@@ -155,7 +155,8 @@ def _migrate_type_values(con) -> None:
 # Bump when normalize() starts producing different entity ids, so existing case
 # DBs get their ids recomputed and their relation endpoints remapped exactly once.
 #   2 -> normalize() extended (user/phone/email-host/IDN/repeated-www), 2026-11.
-_SCHEMA_USER_VERSION = 2
+#   3 -> normalize('url'): scheme/host lower-cased + default port dropped, 2026-11.
+_SCHEMA_USER_VERSION = 3
 
 
 def _migrate_normalize_ids(con) -> None:
