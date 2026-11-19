@@ -116,3 +116,17 @@ def test_graphml_quita_control_chars():
     xml = export_graphml(store)
     assert '\x00' not in xml and '\x07' not in xml
     assert 'badname' in xml   # el resto del valor se conserva
+
+
+def test_stix_note_misma_regla_entidades_distintas_no_colisionan():
+    """auditoria 2 · H9: dos findings con misma regla+mensaje sobre entidades
+    distintas daban el MISMO note--uuid (un TIP sobrescribia el primero)."""
+    store = Store()
+    a = store.create('ip', '1.1.1.1'); b = store.create('ip', '8.8.8.8')
+    h = [Finding('ip-listed', 'high', 'ip en lista negra', [a.id]),
+         Finding('ip-listed', 'high', 'ip en lista negra', [b.id])]
+    notes = [o for o in json.loads(export_stix(store, h))['objects'] if o['type'] == 'note']
+    assert len({n['id'] for n in notes}) == 2
+    # y sigue siendo determinista: re-exportar da los mismos ids
+    notes2 = [o for o in json.loads(export_stix(store, h))['objects'] if o['type'] == 'note']
+    assert [n['id'] for n in notes] == [n['id'] for n in notes2]

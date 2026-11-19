@@ -6072,7 +6072,7 @@ def _build_briefing():
     news = []
     for code in ('US', 'UK', 'MX'):
         news += _fetch_news(code)[:4]
-    lines = [f"WORLD BRIEFING — {datetime.datetime.utcnow():%Y-%m-%d %H:%M UTC}", ""]
+    lines = [f"WORLD BRIEFING — {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M UTC}", ""]
     lines.append(f"Earthquakes (24h): {len(quakes)} total.")
     for q in top_q:
         lines.append(f"  • M{q['mag']} {q.get('label','')}")

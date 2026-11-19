@@ -212,13 +212,18 @@ def export_stix(store, findings=None, meta=None) -> str:
     # los SCOs de sus entidades para que la correlacion no quede flotando.
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
     for h in (findings or []):
+        ents = getattr(h, 'entities', None) or []
+        # id determinista (re-exportar = mismo note) pero que INCLUYE las entidades:
+        # misma regla+mensaje sobre entidades distintas ya no colisionan al mismo
+        # note--uuid (un TIP sobrescribiria el primero con el segundo).
+        seed = f"{h.rule}:{h.message}:{','.join(sorted(map(str, ents)))}"
         note = {
             'type': 'note', 'spec_version': '2.1',
-            'id': f'note--{_uuid.uuid5(_uuid.NAMESPACE_URL, f"{h.rule}:{h.message}")}',
+            'id': f'note--{_uuid.uuid5(_uuid.NAMESPACE_URL, seed)}',
             'created': now_iso, 'modified': now_iso,
             'abstract': f'[{h.severity}] {h.rule}', 'content': h.message,
         }
-        refs = [oid_por_entidad[eid] for eid in (getattr(h, 'entities', None) or [])
+        refs = [oid_por_entidad[eid] for eid in ents
                 if eid in oid_por_entidad]   # Finding.entities son ids de entidad
         if refs:   # object_refs, si existe, no puede ir vacio
             note['object_refs'] = refs

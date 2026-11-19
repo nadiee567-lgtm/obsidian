@@ -60,7 +60,8 @@ def phash(ruta: str):
         img = Image.open(ruta).convert('L').resize((9, 8))
     except Exception:
         return None
-    px = list(img.getdata())
+    # getdata() esta deprecado desde Pillow 12 (se quita en 14); fallback para Pillow viejo
+    px = list(img.get_flattened_data() if hasattr(img, 'get_flattened_data') else img.getdata())
     bits = 0
     for row in range(8):
         for col in range(8):
