@@ -360,3 +360,34 @@ def test_tool_arg_ok_nombre_suelto_se_busca_en_samples(tmp_path):
     (base / 'mal.exe').write_text('MZ')
     ok, _, final = _tool_arg_ok('mal.exe', base=str(base))
     assert ok and final == str(base / 'mal.exe')
+
+
+# ── auditoria 2 · MEDIO-3: WebSocket PTY exige Origin propio (anti-CSWSH) ──
+
+def test_ws_origin_ok_exige_origin_propio():
+    casos = [
+        ({'Origin': 'http://127.0.0.1:8767'}, True),
+        ({'Origin': 'http://evil.example'}, False),
+        ({'Origin': 'http://127.0.0.1:9999'}, False),   # otro puerto = otro origen
+        ({}, False),                                    # handshake sin Origin: rechazado
+        ({'Origin': 'null'}, False),                    # iframe sandbox / file://
+    ]
+    for headers, esperado in casos:
+        with ob.app.test_request_context('/ws/terminal', base_url='http://127.0.0.1:8767',
+                                         headers=headers):
+            assert ob._ws_origin_ok() is esperado, headers
+
+
+def test_ws_terminal_handler_chequea_origin():
+    import inspect
+    src = inspect.getsource(ob)
+    i = src.index("@sock.route('/ws/terminal')")
+    assert '_ws_origin_ok()' in src[i:i + 800]
+
+
+def test_ws_terminal_cross_origin_403_antes_del_upgrade():
+    c = _auth()
+    r = c.get('/ws/terminal', headers={'Origin': 'http://evil.example'})
+    assert r.status_code == 403
+    r = c.get('/ws/terminal')                       # sin Origin tambien
+    assert r.status_code == 403

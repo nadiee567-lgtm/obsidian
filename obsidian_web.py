@@ -208,14 +208,26 @@ def _csrf_origin_guard():
     debe coincidir con el Host de la peticion. Una pagina maliciosa en otro origen que
     intente postear al terminal/distro/caso trae un Origin ajeno -> 403. Clientes
     same-origin, curl, el CLI y el webhook no-navegador no mandan Origin -> pasan."""
+    if request.path == '/ws/terminal' and not _ws_origin_ok():
+        return jsonify({'error': 'cross-origin websocket rejected'}), 403   # antes del upgrade
     if request.method in _SAFE_METHODS:
         return
     origin = request.headers.get('Origin')
     if not origin:
         return
-    from urllib.parse import urlparse
-    if urlparse(origin).netloc != request.host:
+    if not _same_origin(origin):
         return jsonify({'error': 'cross-origin request rejected (CSRF guard)'}), 403
+
+def _same_origin(origin):
+    """True si la cabecera Origin apunta a este mismo host:puerto."""
+    from urllib.parse import urlparse
+    return bool(origin) and urlparse(origin).netloc == request.host
+
+def _ws_origin_ok():
+    """Handshake WebSocket (es un GET, el guard CSRF no lo ve). Todo navegador manda
+    Origin en el upgrade, asi que aqui es OBLIGATORIO y debe ser el propio: cierra
+    Cross-Site WebSocket Hijacking hacia la PTY aunque SameSite fallara."""
+    return _same_origin(request.headers.get('Origin'))
 
 @app.before_request
 def _require_auth():
@@ -5577,7 +5589,7 @@ if sock is not None:
         """A real pseudo-terminal streamed over WebSocket (xterm.js frontend). Same
         loopback gate + session auth as the command terminal. Input is raw keystrokes;
         a JSON {"resize":[rows,cols]} message resizes the PTY."""
-        if not session.get('auth') or not _terminal_allowed():
+        if not session.get('auth') or not _terminal_allowed() or not _ws_origin_ok():
             try: ws.close()
             except Exception: pass
             return
