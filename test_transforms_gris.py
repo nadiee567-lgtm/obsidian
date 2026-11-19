@@ -1,5 +1,6 @@
 """Tests for the new passive-recon transforms: rapiddns, wayback_urls, asn_netblocks.
 APIs mocked -- no network."""
+import pytest
 import obsidian_web as ob
 from core.modelo import Store
 from core.transforms import run_by_name
@@ -514,3 +515,66 @@ def test_github_sec_paralelo_fallo_de_fuente_sigue_siendo_error(monkeypatch):
     e = store.create('user', 'u')
     prod, status, err = run_with_status(REGISTRO.by_name('github_sec'), e, store)
     assert status == 'error' and 'rate limit' in err.lower()
+
+
+def _fake_dig(tabla):
+    def _rt(argv, *a, **k):
+        if argv[0] != 'dig':
+            return '(no output)'
+        v = tabla.get(argv[1], '(no output)')
+        return v
+    return _rt
+
+
+def _spoof(monkeypatch, tabla, email='a@x.com'):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, 'run_tool', _fake_dig(tabla))
+    st = Store(); e = st.create('email', email)
+    prod, status, err = run_with_status(REGISTRO.by_name('email_spoofable'), e, st)
+    return e, status, err
+
+
+def test_email_spoofable_dmarc_reject_no_es_spoofable(monkeypatch):
+    e, status, _ = _spoof(monkeypatch, {'x.com': '"v=spf1 -all"',
+                                        '_dmarc.x.com': '"v=DMARC1; p=reject"'})
+    assert 'spoofable' not in e.tags and e.properties['dmarc_policy'] == 'reject'
+
+
+def test_email_spoofable_sin_dmarc_o_p_none_es_spoofable(monkeypatch):
+    e, _, _ = _spoof(monkeypatch, {'x.com': '"v=spf1 include:_spf.google.com ~all"'})
+    assert 'spoofable' in e.tags and 'DMARC missing' in e.properties['spoofable_reasons']
+    e, _, _ = _spoof(monkeypatch, {'x.com': '"v=spf1 -all"', '_dmarc.x.com': '"v=DMARC1; p=none"'})
+    assert 'spoofable' in e.tags
+
+
+def test_email_spoofable_spf_mas_all_es_debil(monkeypatch):
+    e, _, _ = _spoof(monkeypatch, {'x.com': '"v=spf1 +all"', '_dmarc.x.com': '"v=DMARC1; p=reject"'})
+    assert 'spoofable' in e.tags and any('weak SPF' in r for r in e.properties['spoofable_reasons'])
+
+
+def test_email_spoofable_dig_falla_es_error_no_spoofable(monkeypatch):
+    """auditoria 2 (pendiente menor): si dig falla NO se comprobo nada -> error,
+    no 'spoofable' (antes SOBRE-reportaba riesgo)."""
+    for salida in ('[Error: dig not found]', '[Timeout 10s]',
+                   ';; connection timed out; no servers could be reached'):
+        e, status, err = _spoof(monkeypatch, {'x.com': salida})
+        assert status == 'error' and 'spoofable' not in e.tags, salida
+
+
+def test_dns_txt_no_guarda_texto_de_error_como_registro(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, 'run_tool', _fake_dig({'x.com': '[Error: dig not found]'}))
+    st = Store(); d = st.create('domain', 'x.com')
+    prod, status, err = run_with_status(REGISTRO.by_name('dns_txt'), d, st)
+    assert status == 'error' and 'txt' not in d.properties
+    monkeypatch.setattr(ob, 'run_tool', _fake_dig({'x.com': '"v=spf1 " "-all"\n"google-site=abc"'}))
+    prod, status, err = run_with_status(REGISTRO.by_name('dns_txt'), d, st)
+    assert d.properties['txt'] == ['v=spf1 -all', 'google-site=abc']   # trozos unidos
+
+
+def test_dig_txt_acepta_nombres_de_servicio_y_rechaza_inyeccion(monkeypatch):
+    monkeypatch.setattr(ob, 'run_tool', _fake_dig({'default._domainkey.x.com': '"v=DKIM1; k=rsa"'}))
+    assert ob._dig_txt('default._domainkey.x.com') == ['v=DKIM1; k=rsa']
+    for mal in ('-x.com', 'x.com;id', 'a b.com', '$(id).com'):
+        with pytest.raises(ValueError):
+            ob._dig_txt(mal)

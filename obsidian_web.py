@@ -660,16 +660,18 @@ def _osint_email(email):
     else:
         data['results']['hibp_breaches'] = 'needs HIBP_API_KEY'
     if domain:
-        spf   = run_tool(['dig', domain, 'TXT', '+short'], discard_stderr=True)
-        dmarc = run_tool(['dig', f'_dmarc.{domain}', 'TXT', '+short'], discard_stderr=True)
-        dkim  = run_tool(['dig', f'default._domainkey.{domain}', 'TXT', '+short'], discard_stderr=True)
-        spoofable = not any('v=spf1' in spf.lower() for _ in [1])
-        data['results']['email_sec'] = {
-            'spf': spf.strip()[:200] or 'NOT CONFIGURED',
-            'dmarc': dmarc.strip()[:200] or 'NOT CONFIGURED',
-            'dkim': dkim.strip()[:200] or 'NOT CONFIGURED',
-            'spoofable': spoofable
-        }
+        try:
+            r = _spoof_eval(domain)
+            try:
+                dkim = ' '.join(_dig_txt(f'default._domainkey.{domain}'))[:200] or 'NOT CONFIGURED'
+            except Exception:
+                dkim = 'lookup failed'
+            data['results']['email_sec'] = {
+                'spf': r['spf'], 'dmarc': r['dmarc'], 'dkim': dkim,
+                'spoofable': bool(r['reasons']), 'spoofable_reasons': r['reasons'],
+            }
+        except Exception as _e:   # dig fallo: NO se comprobo -> decirlo, no inventar
+            data['results']['email_sec'] = {'error': f'DNS lookup failed, not checked: {_e}'}
     _save_datum(f'email_{email}', data)
     return data
 
@@ -3017,17 +3019,64 @@ def _t_stealer_domain(entity, ctx):
         entity.properties['stealer_users'] = usr
         entity.tag('stealer-exposed')
 
+def _dig_txt(name):
+    """Registros TXT de `name` via dig. [] = NO hay registros (respuesta valida).
+    Si dig no esta, hace timeout o no llega a ningun DNS (';; connection timed out')
+    LANZA: "no pude preguntar" no es lo mismo que "no hay registro" -- confundirlos
+    pintaba 'spoofable' o guardaba el texto de error como si fuera un TXT."""
+    # '_' es legal en nombres DNS de servicio (_dmarc, default._domainkey): se valida
+    # la forma con '_'->'x' (sigue rechazando '-' inicial / metacaracteres / espacios)
+    if not _validate(name.replace('_', 'x'), 'domain'):
+        raise ValueError(f'invalid domain: {name!r}')
+    out = run_tool(['dig', name, 'TXT', '+short'], timeout=10)
+    if out.startswith('[Timeout') or out.startswith('[Error:'):
+        raise RuntimeError(f'dig TXT {name}: {out.strip("[]")}')
+    if out == '(no output)':
+        return []
+    lineas = [l.strip() for l in out.splitlines() if l.strip()]
+    if any(l.startswith(';;') for l in lineas):
+        raise RuntimeError(f'dig TXT {name}: DNS no respondio')
+    # cada TXT puede venir partido en varios "trozos" entre comillas -> unir
+    return [''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', l)) or l.strip('"') for l in lineas]
+
+
 @transform(input='email', outputs=(), name='email_spoofable',
-           description='Checks the SPF of the email domain (spoofing risk)')
+           description='Spoofing risk of the email domain: SPF policy + DMARC enforcement')
 def _t_email_spoofable(entity, ctx):
+    """Spoofable = un tercero puede mandar correo con From: @dominio y llegar.
+    SPF solo valida el remitente de sobre; lo que protege el From: visible es DMARC
+    con p=quarantine|reject. Asi que: SPF ausente/debil (+all, ?all) O DMARC
+    ausente/p=none -> 'spoofable'. Si dig falla -> el runner marca error (no se
+    comprobo; antes eso SOBRE-reportaba 'spoofable')."""
     domain = entity.value.split('@')[-1]
     if not domain:
         return
-    txt = run_tool(['dig', domain, 'TXT', '+short'], timeout=10)
-    tiene_spf = 'v=spf1' in txt.lower()
-    entity.properties['spf'] = 'configured' if tiene_spf else 'NOT CONFIGURED'
-    if not tiene_spf:
+    r = _spoof_eval(domain)
+    entity.properties['spf'] = r['spf']
+    entity.properties['dmarc'] = r['dmarc']
+    entity.properties['dmarc_policy'] = r['dmarc_policy']
+    if r['reasons']:
+        entity.properties['spoofable_reasons'] = r['reasons']
         entity.tag('spoofable')
+
+
+def _spoof_eval(domain):
+    """Evaluacion unica de spoofing (la usan el transform y la ruta legacy). Lanza
+    si dig falla: el llamador decide (transform -> 'error'; legacy -> lo anota)."""
+    spf = next((t for t in _dig_txt(domain) if t.lower().startswith('v=spf1')), '')
+    dmarc = next((t for t in _dig_txt(f'_dmarc.{domain}') if t.lower().startswith('v=dmarc1')), '')
+    m = re.search(r'(?:^|;)\s*p\s*=\s*(\w+)', dmarc, re.I)
+    politica = (m.group(1).lower() if m else '')
+    spf_debil = bool(re.search(r'[+?]all\b', spf)) or not re.search(r'[-~]all\b|redirect=', spf)
+    motivos = []
+    if not spf:
+        motivos.append('no SPF')
+    elif spf_debil:
+        motivos.append('weak SPF (+all/?all or no -all/~all)')
+    if politica not in ('quarantine', 'reject'):
+        motivos.append('DMARC missing' if not dmarc else f'DMARC p={politica or "none"} (not enforced)')
+    return {'spf': spf[:200] or 'NOT CONFIGURED', 'dmarc': dmarc[:200] or 'NOT CONFIGURED',
+            'dmarc_policy': politica or 'none', 'reasons': motivos}
 
 def _screenshot(entity):
     """Web capture with a headless browser (step 68). Does not capture internal
@@ -4707,8 +4756,7 @@ def _t_greynoise(entity, ctx):
 @transform(input='domain', outputs=(), name='dns_txt',
            description='TXT records of the domain (SPF, verifications, etc.)')
 def _t_dns_txt(entity, ctx):
-    out = run_tool(['dig', entity.value, 'TXT', '+short'], timeout=10)
-    txt = [l.strip().strip('"') for l in out.splitlines() if l.strip()]
+    txt = _dig_txt(entity.value)   # fallo de dig -> error, ya no se guarda "[Error...]" como TXT
     if txt:
         entity.properties['txt'] = txt[:10]
 
