@@ -391,3 +391,18 @@ def test_ws_terminal_cross_origin_403_antes_del_upgrade():
     assert r.status_code == 403
     r = c.get('/ws/terminal')                       # sin Origin tambien
     assert r.status_code == 403
+
+
+def test_csp_permite_lo_que_usa_la_ui_y_nada_mas():
+    """Con connect-src 'self' a secas el mapa salia negro en Chromium real (worker
+    blob: y tiles bloqueados) y Live TV/webcams no se embebian. Allowlist CERRADA:
+    sin comodin https: en connect/frame."""
+    csp = _auth().get('/api/status').headers.get('Content-Security-Policy', '')
+    d = {p.split()[0]: p.split()[1:] for p in csp.split('; ') if p}
+    assert 'blob:' in d['worker-src']                               # worker de MapLibre
+    assert 'https://server.arcgisonline.com' in d['connect-src']     # mapa base
+    assert 'https://tilecache.rainviewer.com' in d['connect-src']    # radar de lluvia
+    assert 'https://www.youtube.com' in d['frame-src']               # Live TV
+    assert 'https://webcams.windy.com' in d['frame-src']             # webcams
+    for k in ('connect-src', 'frame-src', 'script-src'):
+        assert 'https:' not in d[k] and '*' not in d[k], k

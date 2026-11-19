@@ -245,11 +245,18 @@ def _require_auth():
 # arreglo contenido. Aun asi este CSP bloquea lo que de verdad convierte un XSS en
 # algo grave: cargar scripts EXTERNOS, enmarcar la pagina (clickjacking), <object>/
 # <embed> y secuestro de <base>. Defensa en profundidad junto al escape de v2.html.
+# Allowlist CERRADA de lo que la UI carga de fuera (verificado en Chromium real: con
+# connect-src 'self' a secas el mapa salia negro -- tiles y worker bloqueados -- y
+# Live TV / webcams no podian embeberse). Nada de comodin https: en connect/frame.
+_CSP_TILES  = "https://server.arcgisonline.com https://tilecache.rainviewer.com"
+_CSP_FRAMES = "https://www.youtube.com https://www.youtube-nocookie.com https://webcams.windy.com"
 _CSP = ("default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
+        "worker-src 'self' blob:; "                 # MapLibre arranca su worker desde un blob:
         "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https:; "
-        "connect-src 'self'; "
+        "img-src 'self' data: blob: https:; "
+        f"connect-src 'self' {_CSP_TILES}; "          # 'self' cubre tambien ws:// del PTY
+        f"frame-src {_CSP_FRAMES}; "
         "object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
 
 @app.after_request

@@ -1284,8 +1284,14 @@ function wmBuildTv(){
   const tabs=$('#wmTvTabs'); if(tabs.dataset.on) return; tabs.dataset.on='1';
   WM_TV.forEach(([name,ch],i)=>{ const b=el('span','wmtv'); b.textContent=name;
     b.onclick=()=>{ document.querySelectorAll('.wmtv').forEach(x=>x.classList.remove('on')); b.classList.add('on');
-      $('#wmTvBox').innerHTML='<iframe allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen '
-        +'src="https://www.youtube.com/embed/live_stream?channel='+ch+'&autoplay=1&mute=1"></iframe>'; };
+      // YouTube exige Referer (sin el: 'Error 153'). La politica global es same-origin
+      // (OPSEC), asi que SOLO este iframe manda el origen pelado (127.0.0.1:puerto),
+      // nunca la ruta ni el objetivo.
+      const box=$('#wmTvBox'); box.textContent='';
+      const f=el('iframe'); f.setAttribute('allow','autoplay; encrypted-media; picture-in-picture');
+      f.allowFullscreen=true; f.referrerPolicy='strict-origin-when-cross-origin';
+      f.src='https://www.youtube.com/embed/live_stream?channel='+encodeURIComponent(ch)+'&autoplay=1&mute=1';
+      box.appendChild(f); };
     tabs.appendChild(b); });
 }
 // LIVE WEBCAMS — real geolocated public cameras via the Windy webcam network (needs a free
@@ -1305,7 +1311,7 @@ async function wmBuildCams(){
     b.title=[c.label,c.city,c.country].filter(x=>x&&x!=='null').join(' · ');
     b.onclick=()=>{ document.querySelectorAll('#wmCamTabs .wmtv').forEach(x=>x.classList.remove('on')); b.classList.add('on');
       const box=$('#wmCamBox'); box.textContent=''; const u=safeUrl(c.embed); if(!u) return;
-      const f=el('iframe'); f.setAttribute('allow','autoplay; fullscreen'); f.src=u; box.appendChild(f); };
+      const f=el('iframe'); f.setAttribute('allow','autoplay; fullscreen'); f.referrerPolicy='strict-origin-when-cross-origin'; f.src=u; box.appendChild(f); };
     tabs.appendChild(b); });
 }
 function wmBuildNewsChips(){
