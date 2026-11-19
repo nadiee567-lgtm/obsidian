@@ -144,9 +144,9 @@ def test_host_tool_run_bloquea_ruta_absoluta(monkeypatch):
     ejecutado = []
     monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: ejecutado.append(a) or 'NUNCA')
     fake = {'cat': [{'id': 'strings_cmd', 'name': 'strings', 'cmd': 'strings {arg} | head -100'}]}
-    # la ruta de la llave del vault pega en el guard nuevo (absolute)
+    # la ruta de la llave del vault pega en el guard de rutas (fuera de SAMPLES_DIR)
     r = ob._host_tool_run(fake, 'strings_cmd', '/home/x/.obsidian/vault.key')
-    assert 'error' in r and 'absolute' in r['error'].lower()
+    assert 'error' in r and 'samples folder' in r['error'].lower()
     # ~ y traversal tambien quedan bloqueados (por un guard u otro); lo clave: 'error'
     for mal in ('~/.ssh/id_rsa', '../../etc/passwd'):
         assert 'error' in ob._host_tool_run(fake, 'strings_cmd', mal), mal
@@ -287,3 +287,76 @@ def test_v2_urls_externas_pasan_por_safeurl():
     assert 'function safeUrl(' in h
     assert 'link.href=a.url;' not in h                 # noticias GDELT: bloquea javascript:
     assert h.count('link.href=safeUrl(a.url)') == 2
+
+
+# ── auditoria 2 · MEDIO-2: lectura de archivos del host via distrobox ──
+
+from core.validacion import _tool_arg_ok
+
+
+def test_tool_arg_ok_targets_de_recon_pasan(tmp_path):
+    for t in ('example.com', '8.8.8.8', '10.0.0.0/24', 'https://example.com/a/b',
+              'd41d8cd98f00b204e9800998ecf8427e', 'octocat'):
+        ok, _, final = _tool_arg_ok(t, base=str(tmp_path))
+        assert ok and final == t, t
+
+
+def test_tool_arg_ok_rutas_fuera_de_samples_bloqueadas(tmp_path):
+    base = tmp_path / 'samples'; base.mkdir()
+    for mal in ('/home/x/.obsidian/vault.key', '/etc/passwd', '../../etc/passwd',
+                'sub/../../fuera'):
+        ok, motivo, _ = _tool_arg_ok(mal, base=str(base))
+        assert not ok and 'samples folder' in motivo, mal
+    # relativa = relativa a SAMPLES_DIR: la tool recibe samples/.obsidian/vault.key,
+    # NUNCA ~/.obsidian/vault.key (el hueco del guard viejo, que la pasaba tal cual al cwd)
+    ok, _, final = _tool_arg_ok('.obsidian/vault.key', base=str(base))
+    assert ok and final == str(base / '.obsidian' / 'vault.key')
+    # una 'URL' con '..' se trata como ruta y tambien queda confinada a samples
+    ok, _, final = _tool_arg_ok('https://x/../../etc', base=str(base))
+    assert not ok or final.startswith(str(base) + '/')
+
+
+def test_tool_arg_ok_symlink_que_escapa_bloqueado(tmp_path):
+    base = tmp_path / 'samples'; base.mkdir()
+    secreto = tmp_path / 'vault.key'; secreto.write_text('x')
+    (base / 'trampa').symlink_to(secreto)
+    ok, _, _ = _tool_arg_ok(str(base / 'trampa'), base=str(base))
+    assert not ok
+
+
+def test_tool_arg_ok_muestra_dentro_de_samples_pasa_absoluta(tmp_path):
+    base = tmp_path / 'samples'; base.mkdir()
+    (base / 'mal.exe').write_text('MZ')
+    ok, _, final = _tool_arg_ok('./mal.exe', base=str(base))
+    assert ok and final == str(base / 'mal.exe')   # la tool recibe la ruta ya resuelta
+    ok, _, final = _tool_arg_ok(str(base / 'mal.exe'), base=str(base))
+    assert ok and final == str(base / 'mal.exe')
+
+
+def test_distrobox_y_kali_no_leen_llave_del_vault(monkeypatch):
+    monkeypatch.setattr(ob, '_distro_exists', lambda d: True)
+    ejecutado = []
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: ejecutado.append(a) or 'NUNCA')
+    fake = {'cat': [{'id': 'strings_r', 'name': 'strings', 'cmd': 'strings {arg} | head'}]}
+    llave = ob.HOME + '/.obsidian/vault.key'
+    r = ob._distrobox_run('remnux', fake, 'strings_r', llave)
+    assert 'error' in r and 'samples folder' in r['error']
+    kali_id = next(t['id'] for cat in ob.KALI_TOOLS.values() for t in cat if '{arg}' in t['cmd'])
+    r = ob._kali_run(kali_id, llave)
+    assert 'error' in r and 'samples folder' in r['error']
+    assert ejecutado == []
+
+
+def test_distrobox_target_normal_sigue_pasando(monkeypatch):
+    monkeypatch.setattr(ob, '_distro_exists', lambda d: True)
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'OK')
+    fake = {'cat': [{'id': 'nm', 'name': 'nmap', 'cmd': 'nmap {arg}'}]}
+    r = ob._distrobox_run('parrot', fake, 'nm', 'example.com')
+    assert r.get('output') == 'OK' and r['cmd'] == 'nmap example.com'
+
+
+def test_tool_arg_ok_nombre_suelto_se_busca_en_samples(tmp_path):
+    base = tmp_path / 'samples'; base.mkdir()
+    (base / 'mal.exe').write_text('MZ')
+    ok, _, final = _tool_arg_ok('mal.exe', base=str(base))
+    assert ok and final == str(base / 'mal.exe')

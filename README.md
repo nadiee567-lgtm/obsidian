@@ -260,6 +260,10 @@ The server binds to localhost only. If you don't set `OBSIDIAN_PASSWORD`, it pri
 generated one on first run. Slide the graph left (or use the handle on the right edge)
 to reach the Tools view.
 
+File-analysis tools (strings, exiftool, peframe, pdfid…) only read files inside
+`~/obsidian-samples/` (override with `OBSIDIAN_SAMPLES_DIR`). Copy a sample there and
+type just its name, e.g. `mal.exe`. Paths outside that folder are rejected.
+
 ### Docker
 
 If you'd rather not install anything system-wide:

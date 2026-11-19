@@ -8,6 +8,7 @@ import os, re, socket, ipaddress, threading
 from urllib.parse import urlparse
 
 from core.config import CASES_DIR
+from core import config as _cfg
 
 _SHELL_DANGEROUS = set(' \t\n\r;&|`$<>(){}[]!*?~"\'\\')
 
@@ -49,6 +50,40 @@ def _safe_target(arg):
     if not arg or arg.startswith('-'):
         return False
     return not any(c in _SHELL_DANGEROUS for c in arg)
+
+
+_RE_URL  = re.compile(r'^[A-Za-z][A-Za-z0-9+.-]*://[^/]+(/.*)?$')
+_RE_CIDR = re.compile(r'^[0-9A-Fa-f:.]+/[0-9]{1,3}$')
+
+
+def _tool_arg_ok(arg, base=None):
+    """Guard de rutas para los runners de tools (host y distrobox). Devuelve
+    (ok, motivo). Un target de recon (dominio/IP/URL/CIDR/hash) pasa tal cual.
+    Si el arg PARECE una ruta (tiene '/', empieza por '.', o existe como archivo
+    relativo al cwd/HOME) solo se acepta si, resuelta con realpath (sigue
+    symlinks y '..'), cae DENTRO de SAMPLES_DIR. Asi `strings` no puede leer
+    /home/<user>/.obsidian/vault.key ni `.obsidian/vault.key` relativo, y
+    distrobox (que monta $HOME) tampoco.
+    Devuelve (ok, motivo, arg_final): para rutas, arg_final es la ruta ABSOLUTA
+    ya resuelta (lo que se valido es exactamente lo que la tool leera)."""
+    a = (arg or '').strip()
+    if not a:
+        return False, 'empty argument', ''
+    if _RE_URL.match(a) and '..' not in a:
+        return True, '', a
+    if _RE_CIDR.match(a):
+        return True, '', a
+    base = os.path.realpath(base or _cfg.SAMPLES_DIR)
+    parece_ruta = ('/' in a or a.startswith('.') or os.path.exists(a) or
+                   os.path.exists(os.path.join(_cfg.HOME, a)) or
+                   os.path.exists(os.path.join(base, a)))   # 'mal.exe' -> samples/mal.exe
+    if not parece_ruta:
+        return True, '', a
+    real = os.path.realpath(a if os.path.isabs(a) else os.path.join(base, a))
+    if real.startswith(base + os.sep) and _safe_target(real):
+        return True, '', real
+    return False, ('file paths are only allowed inside the samples folder '
+                   f'({base}); copy the file there first'), ''
 
 
 def _case_slug(name):

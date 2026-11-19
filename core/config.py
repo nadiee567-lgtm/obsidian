@@ -7,6 +7,9 @@ import os
 HOME       = os.path.expanduser('~')
 HOME_INIT  = HOME
 CASES_DIR  = os.path.join(HOME, 'obsidian-cases')
+# Carpeta de muestras: unico sitio del host que las tools de archivo (strings,
+# exiftool, peframe, pdfid...) pueden leer desde la web UI. Ver _tool_arg_ok().
+SAMPLES_DIR = os.environ.get('OBSIDIAN_SAMPLES_DIR') or os.path.join(HOME, 'obsidian-samples')
 STATIC_DIR = os.path.join(HOME, 'obsidian-static')
 CASES_DB   = os.path.join(CASES_DIR, 'casos.db')
 

@@ -7,7 +7,7 @@ from werkzeug.exceptions import HTTPException
 
 from core.config import HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
 from core.validacion import (_SHELL_DANGEROUS, _MODULE_TYPE, _is_ip, _validate,
-                             _safe_target, _case_slug, _safe_case_path, _public_url,
+                             _safe_target, _tool_arg_ok, _case_slug, _safe_case_path, _public_url,
                              _public_ip, pin_host)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES
@@ -1122,11 +1122,11 @@ KALI_TOOLS = {
         {'id':'cewl',         'name':'cewl',         'desc':'Wordlist from website',                 'cmd':'cewl {arg} -d 2 -m 5',                     'placeholder':'http://target.com'},
     ],
     'forensics': [
-        {'id':'binwalk',      'name':'binwalk',      'desc':'Analyze firmware/binaries',             'cmd':'binwalk {arg}',                            'placeholder':'/path/to/file'},
-        {'id':'exiftool_k',   'name':'exiftool',     'desc':'File metadata extractor',               'cmd':'exiftool {arg}',                           'placeholder':'/path/to/image.jpg'},
-        {'id':'strings_cmd',  'name':'strings',      'desc':'Extract strings from binaries',         'cmd':'strings {arg} | head -100',                'placeholder':'/path/to/binary'},
-        {'id':'file_cmd',     'name':'file',         'desc':'Identify file type',                    'cmd':'file {arg}',                               'placeholder':'/path/to/file'},
-        {'id':'steghide_ext', 'name':'steghide',     'desc':'Extract hidden data from image',        'cmd':'steghide extract -sf {arg} -p ""',         'placeholder':'/path/to/image.jpg'},
+        {'id':'binwalk',      'name':'binwalk',      'desc':'Analyze firmware/binaries',             'cmd':'binwalk {arg}',                            'placeholder':'file (in ~/obsidian-samples)'},
+        {'id':'exiftool_k',   'name':'exiftool',     'desc':'File metadata extractor',               'cmd':'exiftool {arg}',                           'placeholder':'image.jpg (in ~/obsidian-samples)'},
+        {'id':'strings_cmd',  'name':'strings',      'desc':'Extract strings from binaries',         'cmd':'strings {arg} | head -100',                'placeholder':'binary (in ~/obsidian-samples)'},
+        {'id':'file_cmd',     'name':'file',         'desc':'Identify file type',                    'cmd':'file {arg}',                               'placeholder':'file (in ~/obsidian-samples)'},
+        {'id':'steghide_ext', 'name':'steghide',     'desc':'Extract hidden data from image',        'cmd':'steghide extract -sf {arg} -p ""',         'placeholder':'image.jpg (in ~/obsidian-samples)'},
     ],
     'exploits': [
         {'id':'searchsploit', 'name':'searchsploit', 'desc':'Search exploits in ExploitDB',          'cmd':'searchsploit {arg}',                       'placeholder':'apache 2.4 or wordpress 5.0'},
@@ -1167,32 +1167,32 @@ PARROT_TOOLS = {
 
 REMNUX_TOOLS = {
     'malware': [
-        {'id':'capa',           'name':'capa',           'desc':'Detect malware capabilities',      'cmd':'capa {arg}',                               'placeholder':'/path/to/malware.exe'},
-        {'id':'manalyze',       'name':'manalyze',       'desc':'Analyze PE binary for malware',    'cmd':'manalyze {arg}',                           'placeholder':'/path/to/malware.exe'},
-        {'id':'peframe',        'name':'peframe',        'desc':'PE file internal structure',       'cmd':'peframe {arg}',                            'placeholder':'/path/to/malware.exe'},
-        {'id':'speakeasy',      'name':'speakeasy',      'desc':'Emulate malware without running',  'cmd':'speakeasy -t {arg} -o /tmp/speakeasy_out.json && cat /tmp/speakeasy_out.json', 'placeholder':'/path/to/malware.exe'},
-        {'id':'flarestrings',   'name':'flarestrings',   'desc':'Smart string extraction from malware','cmd':'flarestrings {arg}',                    'placeholder':'/path/to/malware.exe'},
+        {'id':'capa',           'name':'capa',           'desc':'Detect malware capabilities',      'cmd':'capa {arg}',                               'placeholder':'malware.exe (in ~/obsidian-samples)'},
+        {'id':'manalyze',       'name':'manalyze',       'desc':'Analyze PE binary for malware',    'cmd':'manalyze {arg}',                           'placeholder':'malware.exe (in ~/obsidian-samples)'},
+        {'id':'peframe',        'name':'peframe',        'desc':'PE file internal structure',       'cmd':'peframe {arg}',                            'placeholder':'malware.exe (in ~/obsidian-samples)'},
+        {'id':'speakeasy',      'name':'speakeasy',      'desc':'Emulate malware without running',  'cmd':'speakeasy -t {arg} -o /tmp/speakeasy_out.json && cat /tmp/speakeasy_out.json', 'placeholder':'malware.exe (in ~/obsidian-samples)'},
+        {'id':'flarestrings',   'name':'flarestrings',   'desc':'Smart string extraction from malware','cmd':'flarestrings {arg}',                    'placeholder':'malware.exe (in ~/obsidian-samples)'},
     ],
     'documents': [
-        {'id':'olevba',         'name':'olevba',         'desc':'Extract VBA macros from Office docs','cmd':'olevba {arg}',                           'placeholder':'/path/to/document.doc'},
-        {'id':'oledump',        'name':'oledump',        'desc':'Analyze internal OLE structure',   'cmd':'oledump.py {arg}',                         'placeholder':'/path/to/document.doc'},
-        {'id':'mraptor',        'name':'mraptor',        'desc':'Detect malicious macros',          'cmd':'mraptor {arg}',                            'placeholder':'/path/to/document.doc'},
-        {'id':'vmonkey',        'name':'vmonkey',        'desc':'Emulate VBA macros safely',        'cmd':'vmonkey {arg}',                            'placeholder':'/path/to/document.doc'},
-        {'id':'pdfid',          'name':'pdfid',          'desc':'Detect dangerous elements in PDF', 'cmd':'pdfid.py {arg}',                           'placeholder':'/path/to/document.pdf'},
-        {'id':'pdfparser',      'name':'pdf-parser',     'desc':'Full PDF structure analysis',      'cmd':'pdf-parser.py {arg}',                      'placeholder':'/path/to/document.pdf'},
-        {'id':'peepdf',         'name':'peepdf',         'desc':'Deep analysis of malicious PDFs',  'cmd':'peepdf -f {arg}',                          'placeholder':'/path/to/document.pdf'},
+        {'id':'olevba',         'name':'olevba',         'desc':'Extract VBA macros from Office docs','cmd':'olevba {arg}',                           'placeholder':'document.doc (in ~/obsidian-samples)'},
+        {'id':'oledump',        'name':'oledump',        'desc':'Analyze internal OLE structure',   'cmd':'oledump.py {arg}',                         'placeholder':'document.doc (in ~/obsidian-samples)'},
+        {'id':'mraptor',        'name':'mraptor',        'desc':'Detect malicious macros',          'cmd':'mraptor {arg}',                            'placeholder':'document.doc (in ~/obsidian-samples)'},
+        {'id':'vmonkey',        'name':'vmonkey',        'desc':'Emulate VBA macros safely',        'cmd':'vmonkey {arg}',                            'placeholder':'document.doc (in ~/obsidian-samples)'},
+        {'id':'pdfid',          'name':'pdfid',          'desc':'Detect dangerous elements in PDF', 'cmd':'pdfid.py {arg}',                           'placeholder':'document.pdf (in ~/obsidian-samples)'},
+        {'id':'pdfparser',      'name':'pdf-parser',     'desc':'Full PDF structure analysis',      'cmd':'pdf-parser.py {arg}',                      'placeholder':'document.pdf (in ~/obsidian-samples)'},
+        {'id':'peepdf',         'name':'peepdf',         'desc':'Deep analysis of malicious PDFs',  'cmd':'peepdf -f {arg}',                          'placeholder':'document.pdf (in ~/obsidian-samples)'},
     ],
     'analysis': [
-        {'id':'vol3',           'name':'volatility3',    'desc':'RAM memory dump analysis',         'cmd':'vol3 -f {arg} windows.pslist 2>&1 | head -50', 'placeholder':'/path/to/memory.raw'},
-        {'id':'binwalk_r',      'name':'binwalk',        'desc':'Analyze and extract firmware',     'cmd':'binwalk {arg}',                            'placeholder':'/path/to/file.bin'},
-        {'id':'yara',           'name':'yara-rules',     'desc':'Detect malware families with YARA','cmd':'yara-rules /etc/yara/ {arg} 2>&1 | head -30', 'placeholder':'/path/to/malware.exe'},
-        {'id':'strings_r',      'name':'strings',        'desc':'Extract text from any binary',     'cmd':'strings {arg} | grep -E "http|cmd|pass|key|token" | head -50', 'placeholder':'/path/to/file'},
-        {'id':'exiftool_r',     'name':'exiftool',       'desc':'Full metadata from any file',      'cmd':'exiftool {arg}',                           'placeholder':'/path/to/file'},
+        {'id':'vol3',           'name':'volatility3',    'desc':'RAM memory dump analysis',         'cmd':'vol3 -f {arg} windows.pslist 2>&1 | head -50', 'placeholder':'memory.raw (in ~/obsidian-samples)'},
+        {'id':'binwalk_r',      'name':'binwalk',        'desc':'Analyze and extract firmware',     'cmd':'binwalk {arg}',                            'placeholder':'file.bin (in ~/obsidian-samples)'},
+        {'id':'yara',           'name':'yara-rules',     'desc':'Detect malware families with YARA','cmd':'yara-rules /etc/yara/ {arg} 2>&1 | head -30', 'placeholder':'malware.exe (in ~/obsidian-samples)'},
+        {'id':'strings_r',      'name':'strings',        'desc':'Extract text from any binary',     'cmd':'strings {arg} | grep -E "http|cmd|pass|key|token" | head -50', 'placeholder':'file (in ~/obsidian-samples)'},
+        {'id':'exiftool_r',     'name':'exiftool',       'desc':'Full metadata from any file',      'cmd':'exiftool {arg}',                           'placeholder':'file (in ~/obsidian-samples)'},
     ],
     'crypto': [
-        {'id':'xortool',        'name':'xortool',        'desc':'Analyze and decrypt XOR data',     'cmd':'xortool {arg}',                            'placeholder':'/path/to/file.bin'},
+        {'id':'xortool',        'name':'xortool',        'desc':'Analyze and decrypt XOR data',     'cmd':'xortool {arg}',                            'placeholder':'file.bin (in ~/obsidian-samples)'},
         {'id':'chepy',          'name':'chepy',          'desc':'Crypto ops: base64, hex, etc.',    'cmd':'chepy {arg} b64_decode str_to_hex',        'placeholder':'text or file'},
-        {'id':'trid',           'name':'trid',           'desc':'Identify real file type',          'cmd':'trid {arg}',                               'placeholder':'/path/to/file'},
+        {'id':'trid',           'name':'trid',           'desc':'Identify real file type',          'cmd':'trid {arg}',                               'placeholder':'file (in ~/obsidian-samples)'},
     ],
 }
 
@@ -1231,9 +1231,9 @@ BLACKARCH_TOOLS = {
         {'id':'aircrack',    'name':'aircrack-ng', 'desc':'Crack WPA/WEP captured handshakes',          'cmd':'aircrack-ng -w /opt/wordlists/rockyou.txt {arg}', 'placeholder':'capture.cap'},
     ],
     'forensics': [
-        {'id':'volatility',  'name':'volatility3', 'desc':'RAM memory forensics analysis',              'cmd':'vol -f {arg} windows.pslist',                     'placeholder':'/path/to/memory.dmp'},
-        {'id':'vol_netscan', 'name':'vol netscan', 'desc':'Network connections from memory dump',       'cmd':'vol -f {arg} windows.netscan',                    'placeholder':'/path/to/memory.dmp'},
-        {'id':'vol_cmdline', 'name':'vol cmdline', 'desc':'Command lines executed from memory',         'cmd':'vol -f {arg} windows.cmdline',                    'placeholder':'/path/to/memory.dmp'},
+        {'id':'volatility',  'name':'volatility3', 'desc':'RAM memory forensics analysis',              'cmd':'vol -f {arg} windows.pslist',                     'placeholder':'memory.dmp (in ~/obsidian-samples)'},
+        {'id':'vol_netscan', 'name':'vol netscan', 'desc':'Network connections from memory dump',       'cmd':'vol -f {arg} windows.netscan',                    'placeholder':'memory.dmp (in ~/obsidian-samples)'},
+        {'id':'vol_cmdline', 'name':'vol cmdline', 'desc':'Command lines executed from memory',         'cmd':'vol -f {arg} windows.cmdline',                    'placeholder':'memory.dmp (in ~/obsidian-samples)'},
     ],
 }
 
@@ -1273,7 +1273,10 @@ def _distrobox_run(distro, tool_dict, tool_id, arg):
         return {'error': f'Unknown tool: {tool_id}'}
     if not _safe_target(arg):
         return {'error': 'Invalid argument: contains disallowed characters'}
-    cmd = tool['cmd'].replace('{arg}', arg.strip())
+    ok, motivo, arg = _tool_arg_ok(arg)   # distrobox monta $HOME: misma regla de rutas que el host
+    if not ok:
+        return {'error': f'Invalid argument: {motivo}'}
+    cmd = tool['cmd'].replace('{arg}', arg)
     # The tool template is a shell pipeline, so bash -c is needed INSIDE the
     # container -- but distro/cmd go as separate argv, no host shell (arg was
     # already checked by _safe_target above).
@@ -1298,7 +1301,10 @@ def _kali_run(tool_id, arg):
     cmd_template = tool['cmd']
     if not _safe_target(arg):
         return {'error': 'Invalid argument: contains disallowed characters'}
-    cmd = cmd_template.replace('{arg}', arg.strip())
+    ok, motivo, arg = _tool_arg_ok(arg)
+    if not ok:
+        return {'error': f'Invalid argument: {motivo}'}
+    cmd = cmd_template.replace('{arg}', arg)
 
     # bash -c runs the tool pipeline inside the container; argv keeps the host shell out.
     result = run_tool(['distrobox', 'enter', 'kali', '--', 'bash', '-c', cmd], timeout=60)
@@ -4823,9 +4829,11 @@ def _host_tool_run(tool_dict, tool_id, arg):
     # del vault. Rechazamos rutas absolutas y traversal: un target de recon es un
     # dominio/IP/URL, no una ruta del host (para analizar un archivo local esta la
     # terminal, que SI esta gateada).
-    a = arg.strip()
-    if a.startswith('/') or a.startswith('~') or '..' in a:
-        return {'error': 'invalid argument: absolute paths / traversal not allowed'}
+    # Ahora: solo rutas dentro de SAMPLES_DIR (realpath), tambien relativas
+    # (antes '.obsidian/vault.key' relativo al cwd se colaba).
+    ok, motivo, a = _tool_arg_ok(arg)
+    if not ok:
+        return {'error': f'invalid argument: {motivo}'}
     cmd = tool['cmd'].replace('{arg}', a)
     # These host tool templates are shell pipelines (echo | tool, tool | head, && ),
     # so bash -c is required -- but it is the ONLY shell in the app, localized here
