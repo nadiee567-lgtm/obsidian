@@ -214,7 +214,8 @@
     /* movil: sin hover -> la etiqueta va VISIBLE bajo el icono (auditoria 2 · A3) */
     .dockbtn{width:auto;min-width:44px;height:auto;min-height:44px;padding:4px 3px;grid-template-rows:auto auto;gap:1px}
     .dockbtn .lbl{display:block;font-family:var(--mono);font-size:.55rem;line-height:1;color:var(--muted);max-width:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .docksep{display:none}}
+    .docksep{display:none}
+    body{padding-bottom:140px}   /* que el dock fijo no tape el final de la pagina */}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{transition:none !important;animation:none !important;scroll-behavior:auto !important}}
   #mapwrap{position:fixed;inset:0;z-index:98;background:#0a0e12;overflow:hidden;transform:translateX(-100%);transition:transform .28s ease;font-family:var(--mono)}
   #mapwrap.open{transform:translateX(0)}
