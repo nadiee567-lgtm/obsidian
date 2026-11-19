@@ -15,7 +15,7 @@
   :root{
     /* dry, matte palette -- sober, low-saturation, no glow */
     --bg:#15171b; --panel:#1a1d22; --panel2:#22262d; --line:#2c313a;
-    --text:#c2c6cc; --muted:#767b85; --dim:#3a3f48; --blue:#6f8aa8; --amber:#a98b62;
+    --text:#c2c6cc; --muted:#898e98; --dim:#3a3f48; --blue:#6f8aa8; --amber:#a98b62;
     --green:#7d9a78; --red:#a86a70; --mauve:#8a7fa0; --cyan:#6f9298;
     --mono:ui-monospace,Menlo,Consolas,monospace;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
@@ -62,7 +62,7 @@
   #detalle .kv{font-family:var(--mono);font-size:.74rem;color:#9aa2b5;margin-top:.5rem;word-break:break-all}
   #detalle .kv b{color:var(--text)}
   #detalle .tag{display:inline-block;font-family:var(--mono);font-size:.62rem;color:var(--red);border:1px solid var(--red);border-radius:4px;padding:0 .3rem;margin:.15rem .15rem 0 0}
-  #detalle .hint{color:var(--dim);font-size:.72rem;margin-top:.7rem;font-family:var(--mono)}
+  #detalle .hint{color:var(--muted);font-size:.72rem;margin-top:.7rem;font-family:var(--mono)}
   .tagbar{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.7rem}
   .tagbtn{font-family:var(--mono);font-size:.62rem;padding:.2rem .4rem;background:var(--panel2);color:var(--muted);border:1px solid var(--line);border-radius:5px;cursor:pointer}
   .tagbtn:hover{border-color:var(--blue)}
@@ -199,13 +199,23 @@
   .dockbtn{position:relative;width:34px;height:34px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;
     background:var(--panel);cursor:pointer;font-size:1rem;color:var(--muted);user-select:none;transition:all .12s}
   .dockbtn:hover{border-color:var(--cyan);color:var(--text);transform:translateX(2px)}
+  button.dockbtn{padding:0;font:inherit;background:var(--panel);border:1px solid transparent}
+  .dockbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .dockbtn .lbl{display:none}
+  .dockbtn:focus-visible .tip{opacity:1}
+  :focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   .dockbtn .tip{position:absolute;left:44px;top:50%;transform:translateY(-50%);white-space:nowrap;background:#05070a;border:1px solid var(--line);
     border-radius:6px;padding:.2rem .5rem;font-family:var(--mono);font-size:.66rem;color:var(--text);opacity:0;pointer-events:none;transition:opacity .12s;z-index:71}
   .dockbtn:hover .tip{opacity:1}
   .docksep{height:1px;background:var(--line);margin:3px 2px}
   #terminal>h2,#msf>h2,#repeater>h2,#diff>h2,#triage>h2,#exports>h2,#news>h2,#stats>h2,#brief>h2,#playbooks>h2,#keys>h2,#opsec>h2{cursor:move}
-  @media(max-width:640px){#dock{flex-direction:row;flex-wrap:wrap;top:auto;bottom:6px;left:50%;transform:translateX(-50%);max-width:96vw}
-    .dockbtn .tip{display:none}}
+  @media(max-width:640px){#dock{flex-direction:row;flex-wrap:wrap;justify-content:center;top:auto;bottom:6px;left:6px;right:6px;transform:none}
+    .dockbtn .tip{display:none}
+    /* movil: sin hover -> la etiqueta va VISIBLE bajo el icono (auditoria 2 · A3) */
+    .dockbtn{width:auto;min-width:44px;height:auto;min-height:44px;padding:4px 3px;grid-template-rows:auto auto;gap:1px}
+    .dockbtn .lbl{display:block;font-family:var(--mono);font-size:.55rem;line-height:1;color:var(--muted);max-width:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .docksep{display:none}}
+  @media (prefers-reduced-motion: reduce){*,*::before,*::after{transition:none !important;animation:none !important;scroll-behavior:auto !important}}
   #mapwrap{position:fixed;inset:0;z-index:98;background:#0a0e12;overflow:hidden;transform:translateX(-100%);transition:transform .28s ease;font-family:var(--mono)}
   #mapwrap.open{transform:translateX(0)}
   #mapcanvas{position:absolute;top:34px;left:0;right:340px;bottom:0}
@@ -299,7 +309,7 @@
 <body>
 <div class="wrap">
   <h1><span class="sq"></span> OBSIDIAN · engine v2</h1>
-  <div class="sub">typed interactive graph · right-click a node → transforms · tools in the dock ◀ · <a href="/v2/status">system status</a> · <a href="/classic">← classic interface</a></div>
+  <div class="sub">typed interactive graph · right-click a node → transforms · tools in the dock ◀ · <a href="/v2/status">system status</a></div>
   <div id="dock"></div>
   <div id="keys"></div>
   <div id="opsec"></div>
@@ -399,7 +409,7 @@
       <div class="card">
         <h2>Findings · <span id="nHall">0</span><span class="score" id="scoreBadge"></span>
           <button id="btnIA" class="btnia">AI</button>
-          <button id="btnEscudo" class="btnia" style="background:var(--cyan)"></button></h2>
+          <button id="btnEscudo" class="btnia" style="background:var(--cyan)" title="2nd shield: a second AI pass double-checks each finding" aria-label="2nd shield: AI double-checks findings">verify</button></h2>
         <div id="iaResumen"></div>
         <div class="iabtns">
           <button onclick="iaCaso('escenario')">scenario</button>
@@ -468,24 +478,62 @@ const SEVCOLOR={critical:'#f7768e',high:'#ff9e64',medium:'#e0af68',low:'#7dcfff'
 const $=s=>document.querySelector(s);
 const el=(t,c)=>{const e=document.createElement(t); if(c)e.className=c; return e;};
 // left dock: one button per panel (buttons carry the same ids the panel wiring expects)
+// iconos SVG de linea (24x24, trazo = currentColor): un sistema coherente en vez de
+// emoji que cada SO pinta distinto (auditoria 2 · A3)
+const ICO={
+  map:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/>',
+  tools:'<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 0-2-2z"/><path d="M5 5l3 3"/>',
+  brief:'<rect x="5" y="4" width="14" height="17" rx="1"/><path d="M9 4V3h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>',
+  stats:'<path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/>',
+  play:'<path d="M8 5l11 7-11 7z"/>',
+  zap:'<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
+  diff:'<path d="M7 4v13M4 14l3 3 3-3M17 20V7M14 10l3-3 3 3"/>',
+  grid:'<rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>',
+  shield:'<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>',
+  term:'<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 10l3 2-3 2M12 15h5"/>',
+  target:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>'
+};
 const DOCK=[
-  ['btnMap','🌍','map'],['btnToolsDock','🧰','tools (distros)'],['sep'],
-  ['btnBrief','📋','briefing'],['btnStats','📊','stats'],['sep'],
-  ['btnPlaybooks','▶','playbooks'],['btnRepeater','⚡','repeater'],['btnDiff','⇄','diff'],['btnTriage','▦','triage'],['sep'],
-  ['btnOpsec','🛡','OPSEC'],['btnTerminal','⌨','terminal'],['btnMsf','💥','metasploit'],['btnKeys','🔑','API keys']
+  ['btnMap','map','map'],['btnToolsDock','tools','tools (distros)'],['sep'],
+  ['btnBrief','brief','briefing'],['btnStats','stats','stats'],['sep'],
+  ['btnPlaybooks','play','playbooks'],['btnRepeater','zap','repeater'],['btnDiff','diff','diff'],['btnTriage','grid','triage'],['sep'],
+  ['btnOpsec','shield','OPSEC'],['btnTerminal','term','terminal'],['btnMsf','target','metasploit'],['btnKeys','key','API keys']
 ];
 function buildDock(){
   const d=$('#dock'); if(!d) return;
+  d.setAttribute('role','toolbar'); d.setAttribute('aria-label','panels');
   DOCK.forEach(row=>{
-    if(row[0]==='sep'){ const s=el('div','docksep'); d.appendChild(s); return; }
-    const [id,icon,tip]=row; const b=el('div','dockbtn'); b.id=id;
-    b.innerHTML=icon+'<span class="tip">'+tip+'</span>'; d.appendChild(b);
+    if(row[0]==='sep'){ const s=el('div','docksep'); s.setAttribute('aria-hidden','true'); d.appendChild(s); return; }
+    const [id,icon,tip]=row; const b=el('button','dockbtn'); b.id=id; b.type='button';
+    b.setAttribute('aria-label',tip); b.title=tip;
+    b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+ICO[icon]+'</svg>'
+      +'<span class="tip" aria-hidden="true">'+esc(tip)+'</span><span class="lbl" aria-hidden="true">'+esc(tip.split(' ')[0])+'</span>';
+    d.appendChild(b);
   });
   // tools button opens the distros slide-over (openTools defined later; called lazily)
   const t=$('#btnToolsDock'); if(t) t.onclick=()=>{ try{ openTools(); }catch(_){} };
   const m=$('#mapHandle'); // keep legacy handle working if present
 }
 buildDock();
+// a11y (auditoria 2 · A2): la UI construye paneles en caliente, asi que se etiqueta
+// por observacion: inputs/selects sin nombre accesible toman su placeholder/title,
+// y los '✕' (.cerrar, <span>) pasan a ser botones de teclado (Tab + Enter/Espacio).
+function a11yPatch(root){
+  root.querySelectorAll('input:not([aria-label]),select:not([aria-label]),textarea:not([aria-label])').forEach(n=>{
+    const nm=n.getAttribute('placeholder')||n.title||n.name||n.id; if(nm) n.setAttribute('aria-label',nm); });
+  root.querySelectorAll('.cerrar:not([role])').forEach(n=>{
+    n.setAttribute('role','button'); n.tabIndex=0; n.setAttribute('aria-label','close'); });
+}
+document.addEventListener('keydown',e=>{
+  const t=e.target; if(!(t instanceof Element)) return;
+  if((e.key==='Enter'||e.key===' ') && t.getAttribute('role')==='button' && t.tagName!=='BUTTON'){ e.preventDefault(); t.click(); }
+});
+a11yPatch(document);
+let _a11yQ=false;   // una pasada por frame, no una por nodo (el mapa/feeds meten muchos)
+new MutationObserver(()=>{ if(_a11yQ) return; _a11yQ=true;
+  requestAnimationFrame(()=>{ _a11yQ=false; a11yPatch(document); }); })
+  .observe(document.body,{childList:true,subtree:true});
 // delegated drag: any floating panel can be moved by its header (h2)
 const DRAG_PANELS=['terminal','msf','repeater','diff','triage','exports','news','stats','brief','playbooks','keys','opsec'];
 document.addEventListener('pointerdown',(e)=>{
@@ -740,7 +788,7 @@ async function segundoEscudo(){
       const x=el('div','iaresumen'); const hb=el('b'); hb.style.color='var(--cyan)'; hb.textContent=r.hallazgo||'';
       x.appendChild(hb); x.appendChild(document.createTextNode('\n'+(r.reason||''))); out.appendChild(x); }); }
   catch(e){ out.textContent='Error: '+e.message; }
-  btn.disabled=false; btn.textContent='';
+  btn.disabled=false; btn.textContent='verify';
 }
 
 // ── workspaces ──
