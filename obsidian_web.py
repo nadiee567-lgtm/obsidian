@@ -5757,9 +5757,11 @@ def api_v2_webhook_run_hdr():
 
 @app.route('/api/v2/webhook/<token>', methods=['POST'])
 def api_v2_webhook_run(token):
-    """DEPRECATED: token en la URL (se filtra a logs). Se mantiene por compatibilidad;
-    usar /api/v2/webhook/run con cabecera X-OBSIDIAN-Token."""
-    return _webhook_execute(token)
+    """RETIRADO (410): el token en la URL se filtra a logs de acceso, historial y
+    proxies. Ni siquiera se valida (no da oraculo de token ni ejecuta nada).
+    Usar /api/v2/webhook/run con cabecera X-OBSIDIAN-Token."""
+    return jsonify({'error': 'gone: token-in-URL webhook removed (it leaks to logs). '
+                             'POST /api/v2/webhook/run with header X-OBSIDIAN-Token'}), 410
 
 # ── Map: geolocated case data (points + arcs) ────────────────────────────────
 def _coords_of(e):

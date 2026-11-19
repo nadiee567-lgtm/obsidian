@@ -20,6 +20,18 @@ capabilities. Every change ships with tests.
 - Escape OSINT data (`caso` / `target`) in the legacy classic UI before `innerHTML`
   (stored-XSS class), and reject control characters in `/api/run` arguments.
 - Prune the per-IP login-attempt map so it can't grow unbounded.
+- Close indirect XSS in the v2 UI: AI summaries / second-shield reviews render as text,
+  workspace names and API notes are escaped, and external links / webcam iframes only
+  accept `http(s)` URLs (`safeUrl`), blocking `javascript:` / `data:`.
+- File-analysis tools (host, distrobox, Kali) only read files inside `~/obsidian-samples`
+  (`OBSIDIAN_SAMPLES_DIR`), resolved with `realpath`. Distrobox mounts `$HOME`, so before
+  this a container tool could read the vault key; relative paths also slipped past the
+  old host guard.
+- The `/ws/terminal` WebSocket now requires a same-origin `Origin` header and is
+  rejected with 403 before the upgrade (Cross-Site WebSocket Hijacking).
+- **Breaking:** the token-in-URL webhook `POST /api/v2/webhook/<token>` now returns
+  `410 Gone` (the token leaked to access logs). Use `POST /api/v2/webhook/run` with the
+  `X-OBSIDIAN-Token` header.
 
 ### Fixed
 - `Store` is now thread-safe (RLock): the background monitor and request threads no

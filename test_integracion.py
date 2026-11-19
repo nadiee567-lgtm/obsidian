@@ -128,11 +128,14 @@ def test_v2_webhook_flow(monkeypatch):
     c = _client()
     try:
         tok = c.post('/api/v2/webhook', json={}).get_json()['token']
-        assert c.post('/api/v2/webhook/wrongtoken',
-                      json={'playbook': 'ip_recon', 'value': '1.2.3.4'}).status_code == 403
+        body = {'playbook': 'ip_recon', 'value': '1.2.3.4'}
+        assert c.post('/api/v2/webhook/run', json=body,
+                      headers={'X-OBSIDIAN-Token': 'wrongtoken'}).status_code == 403
         monkeypatch.setattr(REGISTRO, 'by_name', lambda n: None)   # skip steps -> no network
         ob._store = Store()
-        r = c.post('/api/v2/webhook/' + tok, json={'playbook': 'ip_recon', 'value': '1.2.3.4'})
+        # auditoria 2 · MEDIO-4: token-en-URL retirado -> 410 aunque el token sea BUENO
+        assert c.post('/api/v2/webhook/' + tok, json=body).status_code == 410
+        r = c.post('/api/v2/webhook/run', json=body, headers={'X-OBSIDIAN-Token': tok})
         assert r.status_code == 200 and r.get_json()['ok'] is True
     finally:
         try:
