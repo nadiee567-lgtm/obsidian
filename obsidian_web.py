@@ -3970,17 +3970,36 @@ def _t_github_sec(entity, ctx):
     repos = rr.json()
     if not isinstance(repos, list):
         return
-    for repo in repos[:10]:
-        full = repo.get('full_name', '')
-        if full:
-            ctx.emit('repo', full, label='repo')
-        cr = SESSION.get(f'https://api.github.com/repos/{full}/commits?per_page=5', headers=hdr, timeout=8)
-        _gh_raise_si_falla(cr, f' (commits de {full})')
-        if cr.status_code != 200:
-            continue
-        for commit in (cr.json() or [])[:3]:
-            sha = commit.get('sha', '')
-            dr = SESSION.get(f'https://api.github.com/repos/{full}/commits/{sha}', headers=hdr, timeout=8)
+    # H5 (auditoria 2): antes eran ~30 GET secuenciales de hasta 8s -> el transform
+    # agotaba el presupuesto de run_batch y moria como 'timeout' sin reportar nada.
+    # Ahora las peticiones de cada nivel van en paralelo (pool chico, cortes de 6 para
+    # no disparar el abuse-limit de GitHub) y el PROCESADO sigue en orden en este hilo
+    # (ctx.emit no se llama desde workers). Un fallo de fuente se re-lanza en su turno:
+    # lo emitido antes se conserva y el transform queda 'error', nunca "limpio".
+    from concurrent.futures import ThreadPoolExecutor
+    fulls = [r.get('full_name', '') for r in repos[:10] if r.get('full_name')]
+    for full in fulls:
+        ctx.emit('repo', full, label='repo')
+
+    def _get(url):
+        return SESSION.get(url, headers=hdr, timeout=8)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        listados = list(pool.map(
+            lambda f: _get(f'https://api.github.com/repos/{f}/commits?per_page=5'), fulls))
+        pares = []   # (repo, sha) en orden estable
+        for full, cr in zip(fulls, listados):
+            _gh_raise_si_falla(cr, f' (commits de {full})')
+            if cr.status_code != 200:
+                continue
+            for commit in (cr.json() or [])[:3]:
+                sha = commit.get('sha', '')
+                if sha:
+                    pares.append((full, sha))
+        futs = [pool.submit(_get, f'https://api.github.com/repos/{full}/commits/{sha}')
+                for full, sha in pares]
+        for (full, sha), fut in zip(pares, futs):
+            dr = fut.result()
             _gh_raise_si_falla(dr, f' (commit {sha[:8]})')
             if dr.status_code != 200:
                 continue

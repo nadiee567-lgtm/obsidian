@@ -460,3 +460,57 @@ def test_crtsh_html_de_error_es_fuente_fallida(monkeypatch):
 def test_crtsh_json_corrupto_es_fuente_fallida(monkeypatch):
     prod, status, err = _run_crtsh(monkeypatch, _CrtResp(bad_json=True))
     assert status == 'error'   # 200 pero cuerpo no-JSON -> error, no 'empty'
+
+
+def test_github_sec_en_paralelo_entra_en_presupuesto(monkeypatch):
+    """auditoria 2, H5: 10 repos x 3 commits = 41 GET. Secuencial con 0.15s de
+    latencia eran ~6s; en paralelo debe quedar muy por debajo y SEGUIR hallando el
+    secreto (el procesado conserva orden y semantica)."""
+    import time, threading
+    from core.transforms import REGISTRO, run_with_status
+    calls, lock = [], threading.Lock()
+
+    def _get(url, *a, **k):
+        time.sleep(0.15)
+        with lock:
+            calls.append(url)
+        if url.endswith('/repos?per_page=20'):
+            return _Resp(data=[{'full_name': f'u/r{i}'} for i in range(10)])
+        if url.endswith('/commits?per_page=5'):
+            return _Resp(data=[{'sha': f'{url.split("/")[5]}c{j}' + '0' * 30} for j in range(3)])
+        files = []
+        if '/u/r7/commits/' in url and 'r7c1' in url:
+            files = [{'filename': 'deploy.sh', 'patch': '+export AWS=AKIAZ7Q4M2XK9P3LW8RT'}]
+        return _Resp(data={'files': files})
+
+    monkeypatch.setattr(ob, '_rotating_key', lambda *a, **k: 'TOK')
+    monkeypatch.setattr(ob.SESSION, 'get', _get)
+    store = Store()
+    e = store.create('user', 'u')
+    t0 = time.monotonic()
+    prod, status, err = run_with_status(REGISTRO.by_name('github_sec'), e, store)
+    dt = time.monotonic() - t0
+    assert len(calls) == 41
+    assert dt < 3.0, f'sigue siendo secuencial: {dt:.1f}s'
+    creds = [p for p in prod if p.type == 'credential']
+    assert creds and creds[0].properties.get('repo') == 'u/r7'
+    assert status not in ('error', 'empty'), err
+
+
+def test_github_sec_paralelo_fallo_de_fuente_sigue_siendo_error(monkeypatch):
+    """El paralelismo no debe tragar el rate-limit de un commit (H4 sigue valiendo)."""
+    from core.transforms import REGISTRO, run_with_status
+
+    def _get(url, *a, **k):
+        if url.endswith('/repos?per_page=20'):
+            return _Resp(data=[{'full_name': 'u/r0'}])
+        if url.endswith('/commits?per_page=5'):
+            return _Resp(data=[{'sha': 'a' * 40}])
+        r = _Resp(status_code=403, data={'message': 'rate limit'})
+        r.headers = {'X-RateLimit-Remaining': '0'}
+        return r
+    monkeypatch.setattr(ob.SESSION, 'get', _get)
+    store = Store()
+    e = store.create('user', 'u')
+    prod, status, err = run_with_status(REGISTRO.by_name('github_sec'), e, store)
+    assert status == 'error' and 'rate limit' in err.lower()
