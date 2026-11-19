@@ -228,7 +228,7 @@ def test_security_headers_presentes():
     h = c.get('/api/status').headers
     assert h.get('X-Frame-Options') == 'DENY'
     assert h.get('X-Content-Type-Options') == 'nosniff'
-    assert h.get('Referrer-Policy') == 'no-referrer'
+    assert h.get('Referrer-Policy') == 'same-origin'   # no-referrer => Origin: null en POST => CSRF guard bloquea el login
     csp = h.get('Content-Security-Policy', '')
     assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
     assert "default-src 'self'" in csp

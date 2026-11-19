@@ -257,7 +257,11 @@ def _security_headers(resp):
     resp.headers.setdefault('Content-Security-Policy', _CSP)
     resp.headers.setdefault('X-Frame-Options', 'DENY')          # clickjacking (navegadores viejos sin CSP)
     resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
-    resp.headers.setdefault('Referrer-Policy', 'no-referrer')   # no filtrar el target en el Referer (OPSEC)
+    # 'same-origin' y NO 'no-referrer': con no-referrer el navegador manda Origin: null
+    # en TODO POST (incluso same-origin) y el guard CSRF lo rechazaba -> el login y
+    # cada boton POST daban 403 en Chrome/Brave reales. same-origin conserva el OPSEC
+    # (cero Referer hacia sitios externos: el target no se filtra) y da Origin real.
+    resp.headers.setdefault('Referrer-Policy', 'same-origin')
     return resp
 
 def _prune_login_attempts(now):
