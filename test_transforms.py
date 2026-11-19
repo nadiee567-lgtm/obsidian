@@ -176,3 +176,28 @@ def test_load_plugins(tmp_path):
     cargados = tr.load_plugins(str(tmp_path))
     assert 'mi_transform' in cargados
     assert tr.REGISTRO.by_name('plugin_dns') is not None
+
+
+# ── auditoria 2 · H1: los 114 transforms viven en obsidian_transforms/ ──
+
+def test_transforms_integrados_cargados_desde_el_paquete():
+    # sin depender del REGISTRO global (otros tests lo limpian): se cuenta en el codigo
+    import ast, pathlib
+    import obsidian_web as ob
+    raiz = pathlib.Path(ob.__file__).parent
+    def n_transforms(path):
+        t = ast.parse(path.read_text(encoding='utf-8'))
+        return sum(1 for n in t.body if isinstance(n, ast.FunctionDef) and any(
+            isinstance(d, ast.Call) and getattr(d.func, 'id', '') == 'transform' for d in n.decorator_list))
+    archivos = sorted((raiz / 'obsidian_transforms').glob('t[0-9][0-9]_*.py'))
+    assert [p.stem for p in archivos] == sorted(ob._TRANSFORMS_INTEGRADOS)   # todos cargaron
+    assert sum(n_transforms(p) for p in archivos) == 114
+    assert n_transforms(raiz / 'obsidian_web.py') == 0                        # nada quedo en el monolito
+
+
+def test_load_plugins_strict_truena(tmp_path):
+    import pytest
+    (tmp_path / 'malo.py').write_text('raise RuntimeError("boom")\n')
+    assert tr.load_plugins(str(tmp_path)) == []          # modo usuario: se salta con warning
+    with pytest.raises(RuntimeError):
+        tr.load_plugins(str(tmp_path), strict=True)      # integrados: fatal, nunca silencioso

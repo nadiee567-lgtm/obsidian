@@ -36,7 +36,7 @@ obsidian = "obsidian_cli:main"
 py-modules = ["obsidian_web", "obsidian_cli", "telegram_login"]
 
 [tool.setuptools.packages.find]
-include = ["core*", "blueprints*"]
+include = ["core*", "blueprints*", "obsidian_transforms*"]
 
 # NOTA (follow-up): el wheel incluye el codigo (modulos + core/ + blueprints/) y
 # declara el comando `obsidian`, pero los data files de runtime (web/*.html,

@@ -1,0 +1,226 @@
+"""OBSIDIAN transforms — wordlists, geolocalizacion, OCR, onion, telegram, haystak, ELA, pHash.
+
+Partido del monolito obsidian_web.py (auditoria 2, H1). Se carga con
+core.transforms.load_plugins desde obsidian_web, en orden de archivo (tNN_), asi
+que el orden del REGISTRO es el de siempre.
+
+`W` es el modulo obsidian_web EN VIVO: helpers y estado compartido (SESSION,
+run_tool, _rotating_key, caches...) se leen en tiempo de llamada, igual que cuando
+estos transforms vivian dentro del monolito (y los monkeypatch de los tests sobre
+obsidian_web siguen aplicando)."""
+import sys
+import hashlib
+import json
+import os
+import re
+import tempfile
+from core.transforms import transform
+
+W = sys.modules.get('obsidian_web') or sys.modules['__main__']
+
+
+@transform(input='person', outputs=(), name='wordlist',
+           description='Likely password wordlist from the case via AI (Ollama)')
+def _t_wordlist(entity, ctx):
+    if not W.ia.available():
+        return
+    contexto = json.dumps(ctx.store.to_dict(), default=str)[:3000]
+    prompt = (f'From the OSINT of the target "{entity.value}", generate a wordlist of '
+              f'likely passwords: names, dates, organization, combinations (name+year, '
+              f'name+123), leet speak. 30-50 entries, one per line, passwords only.\n\n'
+              f'Data:\n{contexto}')
+    try:
+        resp = W.ia.ask(prompt, max_tokens=600, temp=0.6) or ''
+    except Exception as _e:
+        W.log.debug("wordlist ia: %s", _e)
+        return
+    words = [w.strip() for w in resp.split('\n') if len(w.strip()) >= 6][:50]
+    if not words:
+        return
+    entity.properties['wordlist'] = words
+    entity.properties['wordlist_total'] = len(words)
+    try:
+        slug = W._case_slug(entity.value.lower()) or 'target'
+        ruta = os.path.join(W.CASES_DIR, f'wordlist_{slug}.txt')
+        with open(ruta, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(words))
+        entity.properties['wordlist_file'] = ruta
+    except Exception as _e:
+        W.log.debug("wordlist save: %s", _e)
+
+
+@transform(input='url', outputs=('url',), name='chronolocation',
+           description='Chronolocation by shadows: SunCalc/ShadowMap (Bellingcat technique) (F9 step 121)')
+def _t_chronolocation(entity, ctx):
+    coords = W.parse_gps(entity.properties.get('gps', ''))
+    enlaces = W.chronolocation_links(*(coords if coords else (None, None)))
+    for herr, url in enlaces.items():
+        ctx.emit('url', url, label=f'sun:{herr}', tool=herr)
+
+
+@transform(input='url', outputs=('url',), name='satellite',
+           description='Satellite cross-check of the location (Google Earth/Sentinel/Bing) -- requires GPS (F9 step 122)')
+def _t_satellite(entity, ctx):
+    coords = W.parse_gps(entity.properties.get('gps', ''))
+    if not coords:
+        return
+    for herr, url in W.satellite_links(*coords).items():
+        ctx.emit('url', url, label=f'satellite:{herr}', tool=herr)
+
+
+@transform(input='url', outputs=('url',), name='landmarks',
+           description='Landmark matching by image (Google Lens/Mapillary/Wikimapia) (F9 step 123)')
+def _t_landmarks(entity, ctx):
+    for herr, url in W.landmark_links(entity.value).items():
+        ctx.emit('url', url, label=f'landmark:{herr}', tool=herr)
+
+
+@transform(input='url', outputs=(), name='ocr',
+           description='Cyrillic/Chinese/Latin OCR of the image (tesseract, langs rus+chi_sim+eng) (F9 step 125)')
+def _t_ocr(entity, ctx):
+    if not W._which('tesseract'):
+        return
+    try:
+        r = W._fetch_seguro(entity.value, timeout=10, stream=True)
+    except Exception:
+        return
+    with tempfile.NamedTemporaryFile(delete=False, suffix='.img') as f:
+        for chunk in r.iter_content(8192):
+            f.write(chunk)
+            if f.tell() > 15_000_000:
+                break
+        fn = f.name
+    try:
+        out = W.run_tool(['tesseract', fn, 'stdout', '-l', 'rus+chi_sim+eng'], timeout=25)
+        text = (out or '').strip()
+        if not text:
+            text = (W.run_tool(['tesseract', fn, 'stdout'], timeout=25) or '').strip()
+        if text:
+            entity.properties['ocr'] = text[:1000]
+            entity.tag('has-text')
+    finally:
+        try:
+            os.unlink(fn)
+        except OSError:
+            pass
+
+
+@transform(input='url', outputs=('email', 'url'), name='onion_fetch',
+           description='Opens a .onion site via Tor and extracts title, emails and .onion links (F10 step 128)')
+def _t_onion_fetch(entity, ctx):
+    url = entity.value
+    if '.onion' not in url:
+        return
+    if not url.startswith('http'):
+        url = 'http://' + url
+    if not W._tor_disponible():
+        entity.properties['tor'] = 'Tor unavailable (start the tor service)'
+        return
+    try:   # Tor esta activo: un fallo aqui es "no se pudo abrir el onion", no "vacio"
+        r = W._fetch_tor(url)
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo abrir el onion via Tor: {_e}')
+    m = re.search(r'<title[^>]*>(.*?)</title>', r.text[:8000], re.I | re.S)
+    if m:
+        entity.properties['onion_title'] = re.sub(r'\s+', ' ', m.group(1)).strip()[:120]
+    for em in list(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', r.text)))[:15]:
+        ctx.emit('email', em, label='in-onion')
+    for on in list(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
+        ctx.emit('url', 'http://' + on, label='onion-link')
+    entity.tag('onion-live')
+
+
+@transform(input='user', outputs=('email', 'url'), name='telegram',
+           requires_key=True,
+           description='Mentions/links of the user or channel in Telegram (Telethon) (F10 step 130)')
+def _t_telegram(entity, ctx):
+    ok, res = W._tg_mensajes(entity.value)
+    if not ok:
+        entity.properties['telegram'] = res
+        return
+    tid, textos = res
+    entity.properties['telegram_id'] = tid
+    text = '\n'.join(textos)
+    for em in list(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', text)))[:15]:
+        ctx.emit('email', em, label='in-telegram')
+    for u in list(set(re.findall(r'https?://[^\s"\'<>]+', text)))[:15]:
+        ctx.emit('url', u[:200], label='in-telegram')
+
+
+@transform(input='user', outputs=('domain', 'email'), name='channel_leaks',
+           requires_key=True,
+           description='Watches a Telegram channel for mentions of leaks/breaches/ransomware (F10 step 131)')
+def _t_channel_leaks(entity, ctx):
+    ok, res = W._tg_mensajes(entity.value, limite=100)
+    if not ok:
+        entity.properties['channel_leaks'] = res
+        return
+    _tid, textos = res
+    hits = W.leak_matches(textos)
+    if not hits:
+        return
+    entity.tag('leaks-channel')
+    entity.properties['leaks_mentions'] = len(hits)
+    entity.properties['leaks_sample'] = [h['text'] for h in hits[:5]]
+    joined = '\n'.join(h['text'] for h in hits)
+    for dom in list(set(re.findall(r'\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b', joined.lower())))[:15]:
+        ctx.emit('domain', dom, label='mentioned-in-leaks')
+    for em in list(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', joined)))[:15]:
+        ctx.emit('email', em, label='mentioned-in-leaks')
+
+
+@transform(input='person', outputs=('url',), name='haystak',
+           description='Dark web search in Haystak (via Tor) -- .onion links (F10 step 129)')
+def _t_haystak(entity, ctx):
+    if not W._tor_disponible():
+        entity.properties['haystak'] = 'requires Tor (start the tor service)'
+        return
+    from urllib.parse import quote as _q
+    try:   # Tor activo: un fallo es "no se pudo buscar", no "sin resultados"
+        r = W._fetch_tor(f'{W._HAYSTAK_ONION}/?q={_q(entity.value)}', timeout=30)
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo buscar en Haystak via Tor: {_e}')
+    for on in list(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
+        ctx.emit('url', 'http://' + on, label='haystak')
+
+
+@transform(input='url', outputs=(), name='ela', requires_key=False,
+           description='Edit detection via Error Level Analysis (generates ELA image) (F9 step 126)')
+def _t_ela(entity, ctx):
+    fn = W._download_image(entity.value)
+    if not fn:
+        return
+    try:
+        salida_dir = os.path.join(W.STATIC_DIR, 'ela')
+        os.makedirs(salida_dir, exist_ok=True)
+        nombre_img = f'{hashlib.md5(entity.value.encode()).hexdigest()[:10]}.png'
+        max_diff = W._ela(fn, os.path.join(salida_dir, nombre_img))
+        if max_diff is not None:
+            entity.properties['ela_img'] = f'/static/ela/{nombre_img}'
+            entity.properties['ela_max_diff'] = max_diff
+            entity.tag('ela-generated')
+            if max_diff >= 50:
+                entity.tag('review-edit')
+    finally:
+        try:
+            os.unlink(fn)
+        except OSError:
+            pass
+
+
+@transform(input='url', outputs=('hash',), name='phash',
+           description='Perceptual hash (dHash): groups the same image reused across profiles (F9 step 127)')
+def _t_phash(entity, ctx):
+    fn = W._download_image(entity.value)
+    if not fn:
+        return
+    try:
+        h = W._phash(fn)
+        if h:
+            entity.properties['phash'] = h
+            ctx.emit('hash', h, label='phash', hash_type='phash')
+    finally:
+        try:
+            os.unlink(fn)
+        except OSError:
+            pass

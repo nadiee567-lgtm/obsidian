@@ -49,10 +49,16 @@ mobile flow. It fails on any JS error, CSP violation or own HTTP >= 400.
 - `core/modelo.py` — `Entity` / `Store`, deterministic ids, dedup by normalized value.
 - `core/transforms.py` — the `@transform(input=, outputs=)` contract + the runner.
 - `core/correlacion.py` — `@rule` + YAML rules over the accumulated graph.
-- `obsidian_web.py` — the Flask app **and** (for now) all 114 transforms inline.
+- `obsidian_transforms/tNN_*.py` — the 114 built-in transforms, grouped by theme and
+  loaded in file order (so the registry order is stable).
+- `obsidian_web.py` — the Flask app plus the shared helpers the transforms use.
 
-A transform is a small function decorated with `@transform`. Add one near the others
-in `obsidian_web.py`, emit entities with `ctx.emit(...)`, and add a mocked test.
+A transform is a small function decorated with `@transform`. Add it to the matching
+`obsidian_transforms/tNN_*.py` file, emit entities with `ctx.emit(...)`, and add a mocked
+test. Shared helpers/state are reached through `W` (the live `obsidian_web` module:
+`W.SESSION`, `W.run_tool`, `W._rotating_key`...), read at call time, so a test's
+`monkeypatch.setattr(obsidian_web, 'run_tool', ...)` still applies. A built-in transform
+file that fails to import stops the app on purpose (`load_plugins(..., strict=True)`).
 
 ## Style
 

@@ -333,7 +333,7 @@ class Runner:
         return produced
 
 
-def load_plugins(directorio: str) -> list:
+def load_plugins(directorio: str, strict: bool = False) -> list:
     """Imports each .py in `directorio` (which self-registers via @transform).
     Extensible like Maltego's Transform Hub. Returns the loaded names."""
     import importlib.util
@@ -352,6 +352,8 @@ def load_plugins(directorio: str) -> list:
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
         except Exception as e:
+            if strict:   # transforms integrados: si uno no carga, es un bug -> que truene
+                raise
             # A broken plugin is skipped LOUDLY, not fatal to the rest of the load.
             # (No sandboxing: local plugins are trusted by design, like Maltego's.)
             log.warning("plugin %s fallo al cargar: %s: %s", base, e.__class__.__name__, e)
