@@ -28,6 +28,22 @@ CI runs the same thing on Python 3.11–3.13 for every push and PR. A PR should 
 green before review. **Every behavior change needs a test** — that's the rule that
 keeps the suite meaningful.
 
+### Browser smoke test (UI, headers, CSP)
+
+`pytest` drives Flask's test client, which does **not** apply browser rules
+(`Origin`/`Referrer-Policy`, CSP, web workers, iframes). If you touch security
+headers, the CSP or `web/v2.html`, also run the real-browser smoke test:
+
+```bash
+npm i -g playwright && npx playwright install chromium   # once
+tools/e2e/run.sh
+```
+
+It starts a throwaway server on port 8799 (ephemeral password, your
+`auth.json` is untouched), logs in with Chromium, opens every dock panel by
+keyboard, loads the world map with all layers + Live TV, and taps through the
+mobile flow. It fails on any JS error, CSP violation or own HTTP >= 400.
+
 ## How the engine works (quick map)
 
 - `core/modelo.py` — `Entity` / `Store`, deterministic ids, dedup by normalized value.
