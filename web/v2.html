@@ -111,7 +111,7 @@
   .optog.on{color:var(--green);border-color:var(--green)} .optog.off{color:var(--muted)}
   .opinfo{font-family:var(--mono);font-size:.72rem;color:var(--text);line-height:1.7;margin:.7rem 0}
   .opacts{display:flex;gap:.4rem;margin-top:.3rem}
-  #btnOpsec.up{color:var(--green)} #btnOpsec.down{color:var(--red)}
+  #btnOpsec.up{color:var(--green)} #btnOpsec.down{color:var(--red)} #btnOpsec.down svg{stroke:var(--red)} #btnOpsec.up svg{stroke:var(--green)}
   #terminal{display:none;position:fixed;z-index:97;top:50%;left:50%;transform:translate(-50%,-50%);width:min(860px,95vw);height:72vh;background:#0b0e13;border:1px solid var(--line);border-radius:12px;padding:1rem;box-shadow:0 20px 60px rgba(0,0,0,.6);flex-direction:column}
   #terminal h2{font-family:var(--mono);font-size:.9rem;margin:0 0 .6rem;color:var(--text)} #terminal h2 span{color:var(--muted);font-size:.7rem}
   #terminal .cerrar{float:right;cursor:pointer;color:var(--muted);font-family:var(--mono)}
@@ -1392,7 +1392,7 @@ async function panelOpsec(){
   const ov=$('#opsec');
   let d={}; try{ d=await(await fetch('/api/v2/opsec/status')).json(); }catch(_){}
   const engaged=d.shield==='engaged';
-  const pill=$('#btnOpsec'); if(pill){ pill.className=engaged?'up':'down'; }
+  const pill=$('#btnOpsec'); if(pill){ pill.classList.toggle('up',!!engaged); pill.classList.toggle('down',!engaged); }   // classList: no borrar 'dockbtn'
   ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>🛡 OPSEC shield · <span>'
     +(engaged?'<b style="color:var(--green)">ENGAGED</b>':'<b style="color:var(--red)">DOWN</b>')+'</span></h2>';
   [['PARANOID MODE',d.paranoid,'/api/v2/opsec/paranoid'],
