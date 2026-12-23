@@ -204,6 +204,7 @@ def test_v2_news_countries():
 
 def test_v2_news(monkeypatch):
     class _R:
+        status_code = 200
         headers = {'Content-Type': 'application/json'}
         text = '{"articles":[]}'
         def json(self):
@@ -220,6 +221,7 @@ def test_v2_news(monkeypatch):
 
 def test_v2_map_layer_news(monkeypatch):
     class _R:
+        status_code = 200
         headers = {'Content-Type': 'application/json'}
         text = '{"articles":[]}'
         def json(self):

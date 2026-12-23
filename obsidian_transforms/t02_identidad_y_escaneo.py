@@ -20,8 +20,9 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
            description='User accounts across 400+ platforms (Sherlock)')
 def _t_sherlock(entity, ctx):
     if not W._which('sherlock'):
-        return
+        raise RuntimeError('sherlock no instalado -- NO se corrio, no es "sin resultados"')
     out = W.run_tool(['sherlock', entity.value, '--timeout', '5', '--print-found', '--no-color'], timeout=150)
+    W._check_tool(out)
     for linea in out.splitlines():
         m = re.match(r'\[\+\]\s*(.+?):\s*(https?://\S+)', linea.strip())
         if m:
@@ -52,8 +53,9 @@ def _t_github(entity, ctx):
            description='Open ports and services (nmap top-20)')
 def _t_ports(entity, ctx):
     if not W._which('nmap'):
-        return
+        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
     out = W.run_tool(['nmap', '-T4', '--top-ports', '20', '-sV', '--open', entity.value], timeout=60)
+    W._check_tool(out)
     for linea in out.splitlines():
         if '/tcp' not in linea and '/udp' not in linea:
             continue
@@ -70,8 +72,9 @@ def _t_ports(entity, ctx):
                        'Emits detected services as tech (pivots to CVEs). Aim ONLY at hosts you are authorized to scan')
 def _t_deep_scan(entity, ctx):
     if not W._which('nmap'):
-        return
+        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
     out = W.run_tool(['nmap', '-T4', '-sV', '-sC', '--top-ports', '1000', '--open', entity.value], timeout=300)
+    W._check_tool(out)
     for line in out.splitlines():
         if '/tcp' not in line and '/udp' not in line:
             continue
@@ -116,16 +119,17 @@ def _t_internetdb(entity, ctx):
         entity.tags.add(str(t))
 
 
-@transform(input='ip', outputs=('ip', 'port'), name='range_scan',
+@transform(input='ip', outputs=('ip', 'port'), name='range_scan', third_party=True,
            description='Active scan of the /24 the IP belongs to: live hosts + open ports (nmap top-20). Aim ONLY at ranges you are authorized to scan')
 def _t_range_scan(entity, ctx):
     if not W._which('nmap'):
-        return
+        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
     oct_ = entity.value.split('.')
     if len(oct_) != 4 or not all(o.isdigit() for o in oct_):
         return
     cidr = f'{oct_[0]}.{oct_[1]}.{oct_[2]}.0/24'
     out = W.run_tool(['nmap', '-T4', '--top-ports', '20', '--open', '-oG', '-', cidr], timeout=300)
+    W._check_tool(out)
     for linea in out.splitlines():
         if not linea.startswith('Host:') or 'Ports:' not in linea:
             continue
@@ -148,8 +152,9 @@ def _t_range_scan(entity, ctx):
            description='Sites where the email is registered -- ~120 services (holehe, keyless)')
 def _t_holehe(entity, ctx):
     if not W._which('holehe'):
-        return
+        raise RuntimeError('holehe no instalado -- NO se corrio, no es "sin resultados"')
     out = W.run_tool(['holehe', '--only-used', '--no-color', entity.value], timeout=150)
+    W._check_tool(out)
     sites = set()
     for line in out.splitlines():
         m = re.match(r'\s*\[\+\]\s+([a-zA-Z0-9.-]+\.[a-z]{2,})\s*$', line)
@@ -165,9 +170,10 @@ def _t_holehe(entity, ctx):
            description='Profiles across 500+ sites for a username -- deeper than sherlock (maigret, keyless)')
 def _t_maigret(entity, ctx):
     if not W._which('maigret'):
-        return
+        raise RuntimeError('maigret no instalado -- NO se corrio, no es "sin resultados"')
     out = W.run_tool(['maigret', entity.value, '--no-color', '--timeout', '10',
                     '--top-sites', '150', '-n', '30'], timeout=200)
+    W._check_tool(out)
     seen = set()
     for line in out.splitlines():
         m = re.search(r'\[\+\]\s+[^:]+:\s+(https?://\S+)', line)
@@ -179,10 +185,12 @@ def _t_maigret(entity, ctx):
 @transform(input='domain', outputs=('email', 'subdomain'), name='theharvester',
            description='Emails and subdomains from public sources (theHarvester, keyless)')
 def _t_theharvester(entity, ctx):
-    if not W._which('theHarvester'):
-        return
+    bin_ = next((b for b in ('theHarvester', 'theharvester') if W._which(b)), None)
+    if not bin_:
+        raise RuntimeError('theHarvester no instalado -- NO se corrio, no es "sin resultados"')
     dom = entity.value.lower()
-    out = W.run_tool(['theHarvester', '-d', dom, '-b', 'crtsh,duckduckgo,anubis', '-l', '100'], timeout=120)
+    out = W.run_tool([bin_, '-d', dom, '-b', 'crtsh,duckduckgo,anubis', '-l', '100'], timeout=120)
+    W._check_tool(out)
     for em in set(re.findall(r'[\w.+-]+@[\w.-]+', out)):
         if em.lower().endswith('@' + dom) or em.lower().endswith('.' + dom):
             ctx.emit('email', em.lower(), label='harvester')

@@ -31,7 +31,7 @@ def _client():
     from core.msf import MsfRpc
     cfg = _cfg()
     if not cfg['password']:
-        return None
+        raise RuntimeError('not configured -- start msfrpcd and set its password (vault: msf_password)')
     if _MSF['client'] is None:
         _MSF['client'] = MsfRpc(host=cfg['host'], port=cfg['port'],
                                 password=cfg['password'], ssl=cfg['ssl'])

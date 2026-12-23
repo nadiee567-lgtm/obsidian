@@ -28,8 +28,7 @@ def _t_ip_rdap(entity, ctx):
             return
         d = r.json() or {}
     except Exception as _e:
-        W.log.debug("ip_rdap unavailable: %s", _e)
-        return
+        raise RuntimeError(f'ip_rdap unavailable: {_e} -- no pudimos comprobar') from _e
     if d.get('name'):
         entity.properties['net_name'] = d['name']
     if d.get('startAddress') and d.get('endAddress'):
@@ -54,8 +53,7 @@ def _t_ripe_netinfo(entity, ctx):
         d = (W.SESSION.get('https://stat.ripe.net/data/network-info/data.json',
                          params={'resource': entity.value}, timeout=12).json() or {}).get('data', {})
     except Exception as _e:
-        W.log.debug("ripestat unavailable: %s", _e)
-        return
+        raise RuntimeError(f'ripestat unavailable: {_e} -- no pudimos comprobar') from _e
     if d.get('prefix'):
         entity.properties['prefix'] = d['prefix']
     for asn in (d.get('asns') or [])[:5]:
@@ -69,8 +67,7 @@ def _t_dnstwister(entity, ctx):
     try:
         d = W.SESSION.get(f'https://dnstwister.report/api/fuzz/{hexdom}', timeout=12).json() or {}
     except Exception as _e:
-        W.log.debug("dnstwister unavailable: %s", _e)
-        return
+        raise RuntimeError(f'dnstwister unavailable: {_e} -- no pudimos comprobar') from _e
     perms = [f['domain'] for f in d.get('fuzzy_domains', [])
              if f.get('domain') and f['domain'] != entity.value][:40]
     registered, lock = {}, threading.Lock()
@@ -102,12 +99,12 @@ def _t_http_probe_sub(entity, ctx):
     W._http_probe(entity)
 
 
-@transform(input='domain', outputs=('domain',), name='reverse_whois',
+@transform(input='domain', outputs=('domain',), name='reverse_whois', requires_key=True,
            description='Other domains of the same registrant (ViewDNS, free key in the vault). The only F5 one without a keyless option.')
 def _t_reverse_whois(entity, ctx):
     key = W._rotating_key('viewdns') or os.environ.get('VIEWDNS_KEY', '')
     if not key:
-        return
+        raise RuntimeError('falta la API key -- NO se corrio, no es "sin resultados"')
     try:
         d = W.SESSION.get('https://api.viewdns.info/reversewhois/',
                         params={'q': entity.value, 'apikey': key, 'output': 'json'}, timeout=12).json()
@@ -167,7 +164,7 @@ def _t_ip_reputation(entity, ctx):
     entity.properties['hosting'] = bool(d.get('hosting'))
 
 
-@transform(input='ip', outputs=(), name='abuseipdb',
+@transform(input='ip', outputs=(), name='abuseipdb', requires_key=True,
            description='Abuse score of the IP (AbuseIPDB, free key in the vault)')
 def _t_abuseipdb(entity, ctx):
     # H4: sin key o no-200 (401 key mala / 429 rate-limit) -> error, nunca

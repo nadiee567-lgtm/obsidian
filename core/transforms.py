@@ -15,7 +15,7 @@ PURE module: no Flask, no network. Concrete transforms (with network/APIs) are
 registered on top; the engine only orchestrates them and ISOLATES their
 failures (step 38)."""
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
 from core.modelo import Store, Entity, valid_type, host_tipo
@@ -35,6 +35,8 @@ class Transform:
     fn: Callable = None
     requires_key: bool = False
     description: str = ''
+    # toca objetivos DISTINTOS al dado (p.ej. toda la /24): recon nunca lo corre solo
+    third_party: bool = False
 
     def __post_init__(self):
         if not valid_type(self.input):
@@ -76,7 +78,7 @@ class _Registry:
 REGISTRO = _Registry()
 
 
-def transform(input: str, outputs=(), name=None, requires_key=False, description=''):
+def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False):
     """Decorator that registers a function as a transform.
 
     @transform(input='domain', outputs=('ip','subdomain'))
@@ -86,7 +88,8 @@ def transform(input: str, outputs=(), name=None, requires_key=False, description
     def deco(fn):
         t = Transform(name=name or fn.__name__, input=input,
                       outputs=tuple(outputs), fn=fn,
-                      requires_key=requires_key, description=description or (fn.__doc__ or '').strip())
+                      requires_key=requires_key, description=description or (fn.__doc__ or '').strip(),
+                      third_party=third_party)
         REGISTRO.registrar(t)
         return fn
     return deco

@@ -1,34 +1,30 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
-import subprocess, requests, json, os, re, sys, threading, time, datetime, html, socket, hashlib, secrets, ssl
-import shutil, tempfile, glob, base64, sqlite3, ipaddress, io, zipfile
+import subprocess, requests, json, os, re, threading, time, datetime, html, socket, hashlib, secrets
+import importlib.util, shutil, tempfile, glob, base64, sqlite3, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
 
 from core.config import HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
-from core.validacion import (_SHELL_DANGEROUS, _MODULE_TYPE, _is_ip, _validate,
+from core.validacion import (_MODULE_TYPE, _validate,
                              _safe_target, _tool_arg_ok, _case_slug, _safe_case_path, _public_url,
                              _public_ip, pin_host)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES
-from core.transforms import transform, REGISTRO, run_by_name, run_with_status, run_batch
+from core.transforms import REGISTRO, run_by_name, run_with_status, run_batch
 from core.migracion import migrate_case
 from core.workspaces import Manager
 from core.boveda import Vault
 from core.correlacion import correlate, risk_score, load_yaml_rules, exposure_score
 from core.reporte import generate_report
-from core.exportar import export_json, export_csv, export_obsidian_vault
 from core.monitor import Monitor, snapshot as _snap_estado
-from core.notificar import send_ntfy, build_ntfy
+from core.notificar import send_ntfy
 from core.estado import render_estado
-from core.motores import traducir as _motor_query, traducir_todos, MOTORES
+from core.motores import traducir as _motor_query, traducir_todos
 from core.tasks import TaskManager
 from core.personas import PersonaManager
 from core.extraccion import extract_entities
 from core import multiidioma as _ml
-from core.imagen import (reverse_links, facial_links, parse_gps,
-                         chronolocation_links, satellite_links, landmark_links,
-                         phash as _phash, ela as _ela)
 import core.ia as ia
 
 log = get_logger()
@@ -127,6 +123,8 @@ if not os.path.exists(os.path.join(STATIC_DIR, _VIS)) and os.path.exists(os.path
 # MapLibre GL (live map). Served locally like vis.js. Auto-fetch once if missing so a
 # fresh install still gets the map; best-effort and non-fatal (the map just won't load).
 _MAPLIBRE = {
+    # vis.js del grafo: esta en .gitignore, asi que sin esto un clone nuevo no tenia grafo
+    'vis-network.min.js': 'https://cdn.jsdelivr.net/npm/vis-network@9.1.9/dist/vis-network.min.js',
     'maplibre-gl.min.js': 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js',
     'maplibre-gl.css': 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css',
     'submarine-cables.geojson': 'https://raw.githubusercontent.com/lintaojlu/submarine_cable_information/master/web/public/api/v3/cable/cable-geo.json',
@@ -190,7 +188,14 @@ app.config.update(
     SESSION_COOKIE_SAMESITE='Strict',
     SESSION_COOKIE_SECURE=(os.environ.get('OBSIDIAN_HTTPS') == '1'),
 )
-_AUTH = _load_or_create_auth()
+# Perezoso: importar obsidian_web (CLI, tests) NO debe generar e imprimir la password
+# del web -- se imprimia una sola vez en la salida de un comando de la CLI y se perdia.
+_AUTH = None
+def _auth():
+    global _AUTH
+    if _AUTH is None:
+        _AUTH = _load_or_create_auth()
+    return _AUTH
 _login_attempts = {}
 _LOCK_THRESHOLD = 5
 _LOCK_SECONDS   = 300
@@ -294,8 +299,8 @@ def login():
         return _LOGIN_HTML.format(error_html=err), 429
     if request.method == 'POST':
         pw = request.form.get('password', '')
-        salt = bytes.fromhex(_AUTH['salt'])
-        if secrets.compare_digest(_hash_password(pw, salt), _AUTH['hash']):
+        salt = bytes.fromhex(_auth()['salt'])
+        if secrets.compare_digest(_hash_password(pw, salt), _auth()['hash']):
             dest = session.get('next', '/')
             session.clear()
             session['auth'] = True
@@ -336,6 +341,9 @@ try:
     _RETRY_ADAPTER = HTTPAdapter(max_retries=_RETRY)
     SESSION.mount('http://', _RETRY_ADAPTER)
     SESSION.mount('https://', _RETRY_ADAPTER)
+    # GDELT exige 1 req/5s: reintentar su 429 en segundos solo alarga el baneo y
+    # bloqueaba el briefing ~40s por pais. Mismo SESSION (proxies/Tor intactos), sin retry.
+    SESSION.mount('https://api.gdeltproject.org', HTTPAdapter(max_retries=0))
 except Exception as _e:
     log.warning("no se pudo montar backoff/retry en SESSION: %s", _e)
 
@@ -383,6 +391,15 @@ def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
         return f'[Error: {argv[0] if argv else "?"} not found]'
     except Exception as e:
         return f'[Error: {e}]'
+
+def _check_tool(out):
+    """run_tool devuelve los fallos como texto ([Timeout], [Error], traceback de un
+    wrapper roto). Para un transform eso NO es "sin resultados": se convierte en error."""
+    head = (out or '')[:400]
+    if head.startswith(('[Timeout', '[Error:')) or "can't open file" in head \
+            or 'Traceback (most recent call last)' in head:
+        raise RuntimeError(f'tool failed -- NO se corrio bien: {head[:200]}')
+    return out
 
 def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True):
     """GET that closes SSRF: validates that EVERY hop points to a public IP. It
@@ -1791,7 +1808,7 @@ def _shodan_search(query):
                     data['results']['internetdb'] = r2.json()
                 else:
                     data['results']['nota'] = 'Add a Shodan API key (free at shodan.io) for full search results'
-        except Exception as e:
+        except Exception:
             try:
                 r2 = SESSION.get(f'https://internetdb.shodan.io/{query}', timeout=8)
                 if r2.status_code == 200:
@@ -2068,7 +2085,6 @@ def api_run():
     d    = request.json or {}
     mod  = d.get('module','')
     arg  = d.get('argument','').strip()
-    stream = d.get('stream', False)
 
     MODULOS = {
         'person':    lambda: _osint_person(arg),
@@ -2800,11 +2816,7 @@ def _status_data():
             con_key += [t.name for t in ts if t.requires_key]
     def _existe(cmd):
         return shutil.which(cmd) is not None
-    try:
-        import playwright
-        pw = True
-    except Exception:
-        pw = False
+    pw = importlib.util.find_spec('playwright') is not None
     herramientas = {'dig': _existe('dig'), 'nmap': _existe('nmap'),
                     'whois': _existe('whois'), 'exiftool': _existe('exiftool'),
                     'nuclei': _existe('nuclei'), 'tailscale': _existe('tailscale'),
@@ -2881,16 +2893,20 @@ def api_v2_recon():
     con_keys = bool(d.get('con_keys'))
     with _almacen_lock:
         _store.create(type, value)
-    ts = [t for t in REGISTRO.applicable(type) if con_keys or not t.requires_key]
+    ts = [t for t in REGISTRO.applicable(type) if (con_keys or not t.requires_key) and not t.third_party]
     tasks = [(type, value, t.name) for t in ts]
-    res = run_batch(tasks, _store, lock=_almacen_lock)
+    errores = {}
+    def _prog(name, n, hechas, total, status, error):
+        if status == 'error':
+            errores[name] = error
+    res = run_batch(tasks, _store, lock=_almacen_lock, on_progreso=_prog)
     if _ws_activo:
         with _almacen_lock:
             try:
                 _gestor.save(_ws_activo, _store)
             except Exception as _e:
                 log.warning("autosave recon failed: %s", _e)
-    return jsonify({'results': res, 'total_entities': len(_store), 'workspace': _ws_activo})
+    return jsonify({'results': res, 'errors': errores, 'total_entities': len(_store), 'workspace': _ws_activo})
 
 _tareas = TaskManager()
 
@@ -2908,7 +2924,7 @@ def api_v2_recon_async():
     def trabajo(emit):
         with _almacen_lock:
             _store.create(type, value)
-        ts = [t for t in REGISTRO.applicable(type) if con_keys or not t.requires_key]
+        ts = [t for t in REGISTRO.applicable(type) if (con_keys or not t.requires_key) and not t.third_party]
         tasks = [(type, value, t.name) for t in ts]
         emit({'type': 'inicio', 'total': len(tasks)})
 
@@ -3921,6 +3937,8 @@ def _fetch_news(code):
                         params={'query': f'sourcecountry:{code}', 'mode': 'artlist',
                                 'maxrecords': 15, 'format': 'json', 'sort': 'datedesc'},
                         timeout=15)
+        if r.status_code == 429:
+            log.warning("gdelt news %s: rate-limited (429)", code)
         ct = r.headers.get('Content-Type', '')
         if 'json' in ct or r.text.strip().startswith('{'):
             for a in (r.json().get('articles') or []):
@@ -3980,7 +3998,10 @@ def _build_briefing():
     dis = _layer_cached('disasters', _layer_disasters).get('zones', [])
     news = []
     for code in ('US', 'UK', 'MX'):
-        news += _fetch_news(code)[:4]
+        got = _fetch_news(code)[:4]
+        if not got:   # GDELT limitado/caido: los demas paises tambien -> no esperar ~13s c/u
+            break
+        news += got
     lines = [f"WORLD BRIEFING — {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M UTC}", ""]
     lines.append(f"Earthquakes (24h): {len(quakes)} total.")
     for q in top_q:
@@ -3992,6 +4013,9 @@ def _build_briefing():
             lines.append(f"  • [{z.get('level','').upper()}] {z.get('kind','')}: {z.get('label','')}")
     else:
         lines.append("Disaster alerts (GDACS): none active.")
+    if not news:
+        lines.append("")
+        lines.append("Top headlines: unavailable right now (GDELT rate-limited or down).")
     if news:
         lines.append("")
         lines.append("Top headlines:")
@@ -4830,6 +4854,7 @@ from blueprints.msf import bp as _msf_bp
 app.register_blueprint(_msf_bp)
 
 if __name__ == '__main__':
+    _auth()   # al arrancar el server: genera/imprime la password si es la primera vez
     _load_user_rules()
     if os.environ.get('OBSIDIAN_ANONIMO') and _tor_disponible():
         _set_anonimo(True)
@@ -4839,10 +4864,10 @@ if __name__ == '__main__':
     if host in ('0.0.0.0', '::'):
         lineas.append(f"   LAN:         http://{_get_local_ip()}:{PORT}  (⚠ exposed to the whole local network)")
     else:
-        lineas.append(f"   LAN:         off (local bind). To expose: OBSIDIAN_HOST=0.0.0.0")
+        lineas.append("   LAN:         off (local bind). To expose: OBSIDIAN_HOST=0.0.0.0")
     if ts:
         lineas.append(f"   Tailscale:   http://{ts}:{PORT}  (secure remote ✓)")
     else:
-        lineas.append(f"   Tailscale:   not detected — recommended for remote access without opening the LAN")
+        lineas.append("   Tailscale:   not detected — recommended for remote access without opening the LAN")
     print("\n⬛ OBSIDIAN Web — starting...\n" + "\n".join(lineas) + "\n")
     app.run(host=host, port=PORT, debug=False, threaded=True)

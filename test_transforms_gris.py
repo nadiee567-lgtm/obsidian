@@ -578,3 +578,45 @@ def test_dig_txt_acepta_nombres_de_servicio_y_rechaza_inyeccion(monkeypatch):
     for mal in ('-x.com', 'x.com;id', 'a b.com', '$(id).com'):
         with pytest.raises(ValueError):
             ob._dig_txt(mal)
+
+
+# Fallos de la fuente o herramienta faltante NO son "sin resultados" (auditoria 23-dic):
+# antes salian como status 'empty' y la UI lo pintaba como objetivo limpio.
+@pytest.mark.parametrize('nombre,tipo,valor', [
+    ('sherlock', 'user', 'torvalds'), ('theharvester', 'domain', 'example.com'),
+])
+def test_herramienta_faltante_es_error(monkeypatch, nombre, tipo, valor):
+    from core.modelo import Entity
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_which', lambda cmd: False)
+    _, status, err = run_with_status(REGISTRO.by_name(nombre), Entity(type=tipo, value=valor), Store())
+    assert status == 'error' and 'no instalado' in err
+
+
+def test_fuente_caida_es_error(monkeypatch):
+    from core.modelo import Entity
+    from core.transforms import REGISTRO, run_with_status
+    def boom(*a, **k):
+        raise ConnectionError('503')
+    monkeypatch.setattr(ob.SESSION, 'get', boom)
+    for nombre in ('wayback', 'otx_passivedns', 'anubis_subdomains'):
+        _, status, _err = run_with_status(REGISTRO.by_name(nombre), Entity(type='domain', value='example.com'), Store())
+        assert status == 'error', nombre
+
+
+def test_recon_no_escanea_terceros():
+    # range_scan nmapea toda la /24: el recon automatico no debe tocar vecinos no autorizados
+    from core.transforms import REGISTRO
+    assert REGISTRO.by_name('range_scan').third_party
+    c = ob.app.test_client()
+    with c.session_transaction() as s:
+        s['auth'] = True
+    import core.transforms as ct
+    vistos = []
+    orig = ct.run_batch
+    ob.run_batch = lambda tasks, *a, **k: vistos.extend(t[2] for t in tasks) or []
+    try:
+        c.post('/api/v2/recon', json={'type': 'ip', 'value': '127.0.0.1'})
+    finally:
+        ob.run_batch = orig
+    assert vistos and 'range_scan' not in vistos

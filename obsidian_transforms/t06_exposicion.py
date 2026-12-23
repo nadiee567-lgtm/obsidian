@@ -15,6 +15,7 @@ import re
 import subprocess
 import threading
 from core.transforms import transform
+from core.imagen import reverse_links, facial_links
 
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 
@@ -22,14 +23,14 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 @transform(input='url', outputs=('url',), name='reverse_image',
            description='Reverse image search in Yandex/Google/TinEye/Bing (F9, keyless)')
 def _t_reverse_image(entity, ctx):
-    for motor, enlace in W.reverse_links(entity.value).items():
+    for motor, enlace in reverse_links(entity.value).items():
         ctx.emit('url', enlace, label=f'reverse:{motor}', engine=motor)
 
 
 @transform(input='url', outputs=('url',), name='facial_search',
            description='Facial recognition: Yandex (by URL) + FaceCheck/PimEyes (manual upload) (F9)')
 def _t_busqueda_facial(entity, ctx):
-    for motor, info in W.facial_links(entity.value).items():
+    for motor, info in facial_links(entity.value).items():
         ctx.emit('url', info['url'], label=f'facial:{motor}', engine=motor, mode=info['modo'])
 
 
@@ -191,7 +192,7 @@ def _t_takeover(entity, ctx):
 def _t_passivedns(entity, ctx):
     key = W._rotating_key('virustotal') or os.environ.get('VT_API_KEY', '')
     if not key:
-        return
+        raise RuntimeError('falta la API key -- NO se corrio, no es "sin resultados"')
     try:
         r = W.SESSION.get(f'https://www.virustotal.com/api/v3/domains/{entity.value}/resolutions',
                         headers={'x-apikey': key}, params={'limit': 20}, timeout=12)

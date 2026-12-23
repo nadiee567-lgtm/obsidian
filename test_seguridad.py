@@ -41,7 +41,8 @@ def test_edges():
     assert ob._validate('-example.com', 'domain') is False
     assert ob._validate('exam ple.com', 'domain') is False
     assert ob._validate('a' * 300, 'domain') is False
-    assert ob._is_ip('999.999.999.999') is False
+    from core.validacion import _is_ip
+    assert _is_ip('999.999.999.999') is False
 
 
 def test_modules_shell_have_type():

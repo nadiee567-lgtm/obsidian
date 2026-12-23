@@ -169,8 +169,7 @@ def _t_gravatar(entity, ctx):
             return
         prof = ((r.json() or {}).get('entry') or [{}])[0]
     except Exception as _e:
-        W.log.debug("gravatar unavailable: %s", _e)
-        return
+        raise RuntimeError(f'gravatar unavailable: {_e} -- no pudimos comprobar') from _e
     name = (prof.get('displayName') or (prof.get('name') or {}).get('formatted') or '').strip()
     if name:
         ctx.emit('person', name, label='gravatar')

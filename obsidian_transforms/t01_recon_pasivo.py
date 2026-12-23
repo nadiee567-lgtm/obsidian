@@ -41,7 +41,7 @@ def _t_ptr(entity, ctx):
            description='EXIF metadata as pivotable entities: GPS, device, software, author (F9)')
 def _t_metadata(entity, ctx):
     if not W._which('exiftool'):
-        return
+        raise RuntimeError('exiftool no instalado -- NO se corrio, no es "sin resultados"')
     try:
         r = W._fetch_seguro(entity.value, timeout=10, stream=True)
     except Exception:
@@ -54,6 +54,7 @@ def _t_metadata(entity, ctx):
         fname = f.name
     try:
         out = W.run_tool(['exiftool', fname], timeout=20)
+        W._check_tool(out)
         interesantes = {}
         for linea in out.splitlines():
             if ':' not in linea:
@@ -168,6 +169,9 @@ def _t_wayback(entity, ctx):
             entity.tag('archived')
     except Exception as _e:
         W.log.debug("wayback available: %s", _e)
+        fallo_snap = _e
+    else:
+        fallo_snap = None
     try:
         rows = W.SESSION.get('http://web.archive.org/cdx/search/cdx',
                             params={'url': f'*.{entity.value}', 'output': 'json', 'limit': 300,
@@ -180,6 +184,8 @@ def _t_wayback(entity, ctx):
                 ctx.emit('subdomain', host, label='historical (wayback)')
     except Exception as _e:
         W.log.debug("wayback cdx: %s", _e)
+        if fallo_snap is not None:   # las dos fuentes fallaron: no es "sin historial"
+            raise RuntimeError(f'Wayback no disponible: {_e} -- no pudimos comprobar') from _e
 
 
 @transform(input='domain', outputs=('subdomain', 'ip'), name='subdomains_ht',
@@ -286,8 +292,7 @@ def _t_wayback_urls(entity, ctx):
                            params={'url': f'{entity.value}/*', 'output': 'json', 'fl': 'original',
                                    'collapse': 'urlkey', 'limit': 400}, timeout=20).json()
     except Exception as _e:
-        W.log.debug("wayback_urls unavailable: %s", _e)
-        return
+        raise RuntimeError(f'wayback_urls unavailable: {_e} -- no pudimos comprobar') from _e
     seen = set()
     for fila in (rows[1:] if isinstance(rows, list) else []):
         u = (fila[0] if isinstance(fila, list) else fila) or ''
@@ -309,8 +314,7 @@ def _t_asn_netblocks(entity, ctx):
         data = W.SESSION.get('https://stat.ripe.net/data/announced-prefixes/data.json',
                            params={'resource': f'AS{m.group(1)}'}, timeout=15).json()
     except Exception as _e:
-        W.log.debug("asn_netblocks unavailable: %s", _e)
-        return
+        raise RuntimeError(f'asn_netblocks unavailable: {_e} -- no pudimos comprobar') from _e
     prefixes = (((data or {}).get('data') or {}).get('prefixes') or [])
     seen = set()
     for p in prefixes:
@@ -349,12 +353,14 @@ def _t_reverse_ip(entity, ctx):
            description='Passive DNS: IPs this domain resolved to over time (AlienVault OTX, keyless)')
 def _t_otx_passivedns(entity, ctx):
     try:
-        data = W.SESSION.get(
+        r = W.SESSION.get(
             f'https://otx.alienvault.com/api/v1/indicators/domain/{entity.value}/passive_dns',
-            timeout=15).json()
+            timeout=15)
+        if r.status_code in (401, 403):
+            raise RuntimeError(f'OTX HTTP {r.status_code}: ahora pide API key -- no pudimos comprobar')
+        data = r.json()
     except Exception as _e:
-        W.log.debug("otx_passivedns unavailable: %s", _e)
-        return
+        raise RuntimeError(f'otx_passivedns unavailable: {_e} -- no pudimos comprobar') from _e
     seen = set()
     for rec in ((data.get('passive_dns') or []) if isinstance(data, dict) else []):
         ip = str(rec.get('address') or '').strip()
@@ -371,8 +377,7 @@ def _t_anubis_subdomains(entity, ctx):
     try:
         data = W.SESSION.get(f'https://jldc.me/anubis/subdomains/{entity.value}', timeout=12).json()
     except Exception as _e:
-        W.log.debug("anubis unavailable: %s", _e)
-        return
+        raise RuntimeError(f'anubis unavailable: {_e} -- no pudimos comprobar') from _e
     seen = set()
     for s in (data if isinstance(data, list) else []):
         s = str(s).strip().lower().lstrip('*.')

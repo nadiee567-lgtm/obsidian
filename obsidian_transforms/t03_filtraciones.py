@@ -16,7 +16,7 @@ from core.transforms import transform
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 
 
-@transform(input='email', outputs=('org',), name='email_breaches',
+@transform(input='email', outputs=('org',), name='email_breaches', requires_key=True,
            description='Breaches the email appeared in (HIBP; requires a real HIBP_API_KEY)')
 def _t_email_breaches(entity, ctx):
     # Sin try/except que trague: un fallo de fuente sube como 'error' (H4). En HIBP

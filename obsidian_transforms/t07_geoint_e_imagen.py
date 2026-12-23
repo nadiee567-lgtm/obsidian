@@ -15,6 +15,8 @@ import os
 import re
 import tempfile
 from core.transforms import transform
+from core.imagen import (parse_gps, chronolocation_links, satellite_links,
+                         landmark_links, phash as _phash, ela as _ela)
 
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 
@@ -32,8 +34,7 @@ def _t_wordlist(entity, ctx):
     try:
         resp = W.ia.ask(prompt, max_tokens=600, temp=0.6) or ''
     except Exception as _e:
-        W.log.debug("wordlist ia: %s", _e)
-        return
+        raise RuntimeError(f'wordlist ia: {_e} -- no pudimos comprobar') from _e
     words = [w.strip() for w in resp.split('\n') if len(w.strip()) >= 6][:50]
     if not words:
         return
@@ -52,8 +53,8 @@ def _t_wordlist(entity, ctx):
 @transform(input='url', outputs=('url',), name='chronolocation',
            description='Chronolocation by shadows: SunCalc/ShadowMap (Bellingcat technique) (F9 step 121)')
 def _t_chronolocation(entity, ctx):
-    coords = W.parse_gps(entity.properties.get('gps', ''))
-    enlaces = W.chronolocation_links(*(coords if coords else (None, None)))
+    coords = parse_gps(entity.properties.get('gps', ''))
+    enlaces = chronolocation_links(*(coords if coords else (None, None)))
     for herr, url in enlaces.items():
         ctx.emit('url', url, label=f'sun:{herr}', tool=herr)
 
@@ -61,17 +62,17 @@ def _t_chronolocation(entity, ctx):
 @transform(input='url', outputs=('url',), name='satellite',
            description='Satellite cross-check of the location (Google Earth/Sentinel/Bing) -- requires GPS (F9 step 122)')
 def _t_satellite(entity, ctx):
-    coords = W.parse_gps(entity.properties.get('gps', ''))
+    coords = parse_gps(entity.properties.get('gps', ''))
     if not coords:
         return
-    for herr, url in W.satellite_links(*coords).items():
+    for herr, url in satellite_links(*coords).items():
         ctx.emit('url', url, label=f'satellite:{herr}', tool=herr)
 
 
 @transform(input='url', outputs=('url',), name='landmarks',
            description='Landmark matching by image (Google Lens/Mapillary/Wikimapia) (F9 step 123)')
 def _t_landmarks(entity, ctx):
-    for herr, url in W.landmark_links(entity.value).items():
+    for herr, url in landmark_links(entity.value).items():
         ctx.emit('url', url, label=f'landmark:{herr}', tool=herr)
 
 
@@ -79,7 +80,7 @@ def _t_landmarks(entity, ctx):
            description='Cyrillic/Chinese/Latin OCR of the image (tesseract, langs rus+chi_sim+eng) (F9 step 125)')
 def _t_ocr(entity, ctx):
     if not W._which('tesseract'):
-        return
+        raise RuntimeError('tesseract no instalado -- NO se corrio, no es "sin resultados"')
     try:
         r = W._fetch_seguro(entity.value, timeout=10, stream=True)
     except Exception:
@@ -92,6 +93,7 @@ def _t_ocr(entity, ctx):
         fn = f.name
     try:
         out = W.run_tool(['tesseract', fn, 'stdout', '-l', 'rus+chi_sim+eng'], timeout=25)
+        W._check_tool(out)
         text = (out or '').strip()
         if not text:
             text = (W.run_tool(['tesseract', fn, 'stdout'], timeout=25) or '').strip()
@@ -194,7 +196,7 @@ def _t_ela(entity, ctx):
         salida_dir = os.path.join(W.STATIC_DIR, 'ela')
         os.makedirs(salida_dir, exist_ok=True)
         nombre_img = f'{hashlib.md5(entity.value.encode()).hexdigest()[:10]}.png'
-        max_diff = W._ela(fn, os.path.join(salida_dir, nombre_img))
+        max_diff = _ela(fn, os.path.join(salida_dir, nombre_img))
         if max_diff is not None:
             entity.properties['ela_img'] = f'/static/ela/{nombre_img}'
             entity.properties['ela_max_diff'] = max_diff
@@ -215,7 +217,7 @@ def _t_phash(entity, ctx):
     if not fn:
         return
     try:
-        h = W._phash(fn)
+        h = _phash(fn)
         if h:
             entity.properties['phash'] = h
             ctx.emit('hash', h, label='phash', hash_type='phash')

@@ -20,10 +20,12 @@ import argparse
 import os
 import sys
 
-import obsidian_web as _ob
+import importlib
+importlib.import_module('obsidian_web')  # side effect: registra los transforms en REGISTRO
 from core.modelo import Store, valid_type
-from core.transforms import REGISTRO, run_by_name, run_batch
+from core.transforms import REGISTRO, run_batch, run_with_status
 from core.correlacion import correlate, risk_score
+
 from core.reporte import generate_report
 from core.exportar import export_json, export_csv, export_obsidian_vault
 from core.workspaces import Manager
@@ -53,6 +55,8 @@ def _err(msg):
 def cmd_transforms(a):
     ts = REGISTRO.applicable(a.type)
     if not ts:
+        if not valid_type(a.type):
+            return _err(f"invalid type: {a.type}")
         print(f"(no transforms for type '{a.type}')")
         return 0
     for t in sorted(ts, key=lambda x: x.name):
@@ -66,11 +70,16 @@ def cmd_run(a):
         return _err(f"invalid type: {a.type}")
     store = _store(a.workspace)
     try:
+        t = REGISTRO.by_name(a.transform)
+        if t is None:
+            raise KeyError(f"transform not registered: {a.transform}")
         seed = store.create(a.type, a.value)
-        produced = run_by_name(a.transform, seed, store)
+        produced, status, error = run_with_status(t, seed, store)
     except (KeyError, ValueError) as e:
         return _err(str(e))
     _save(a.workspace, store)
+    if status == 'error':   # fallo de la fuente/herramienta: NO es "+0 resultados"
+        return _err(f"{a.transform} failed: {error}")
     print(f"✓ {a.transform} → +{len(produced)} entity(ies) (total {len(store)})")
     for e in produced:
         print(f"    {e.type:12} {e.value}")
@@ -84,16 +93,20 @@ def cmd_recon(a):
         return _err(f"invalid type: {a.type}")
     store = _store(a.workspace)
     store.create(a.type, a.value)
-    ts = [t for t in REGISTRO.applicable(a.type) if a.with_keys or not t.requires_key]
+    ts = [t for t in REGISTRO.applicable(a.type) if (a.with_keys or not t.requires_key) and not t.third_party]
     tasks = [(a.type, a.value, t.name) for t in ts]
     print(f"recon on {a.type} {a.value} -- {len(tasks)} transform(s) in parallel")
     t0 = time.time()
-    for name, n in sorted(run_batch(tasks, store)):
-        print(f"  {name:22} +{n}")
+    errores = {}
+    def _prog(name, n, hechas, total, status, error):
+        if status == 'error':
+            errores[name] = error
+    for name, n in sorted(run_batch(tasks, store, on_progreso=_prog)):
+        print(f"  {name:22} " + (f"ERROR {errores[name]}" if name in errores else f"+{n}"))
     _save(a.workspace, store)
     h = correlate(store)
     print(f"total: {len(store)} entities · {len(h)} finding(s) · "
-          f"risk {risk_score(h)}/100 · {time.time() - t0:.1f}s")
+          f"risk {risk_score(h)}/100 · {len(errores)} failed · {time.time() - t0:.1f}s")
     return 0
 
 

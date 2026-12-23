@@ -25,8 +25,7 @@ def _t_tx_graph(entity, ctx):
         d = W.SESSION.get(f'https://blockchain.info/rawaddr/{addr}',
                         params={'limit': 5}, timeout=12).json() or {}
     except Exception as _e:
-        W.log.debug("tx_graph unavailable: %s", _e)
-        return
+        raise RuntimeError(f'tx_graph unavailable: {_e} -- no pudimos comprobar') from _e
     contrapartes = set()
     for tx in d.get('txs', [])[:5]:
         for inp in tx.get('inputs', []):
@@ -90,8 +89,7 @@ def _t_cluster_wallets(entity, ctx):
         d = W.SESSION.get(f'https://blockchain.info/rawaddr/{addr}',
                         params={'limit': 20}, timeout=12).json() or {}
     except Exception as _e:
-        W.log.debug("cluster_wallets unavailable: %s", _e)
-        return
+        raise RuntimeError(f'cluster_wallets unavailable: {_e} -- no pudimos comprobar') from _e
     mismo = set()
     for tx in d.get('txs', [])[:20]:
         inputs = [(i.get('prev_out') or {}).get('addr') for i in tx.get('inputs', [])]
