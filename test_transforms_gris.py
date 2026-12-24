@@ -680,5 +680,6 @@ def test_metadata_descarga_fallida_es_error(monkeypatch):
     def boom(*a, **k):
         raise ConnectionError('dns')
     monkeypatch.setattr(ob, '_fetch_seguro', boom)
-    _, status, _ = run_with_status(REGISTRO.by_name('metadata'), Entity(type='url', value='https://x.com/a.jpg'), Store())
-    assert status == 'error'
+    for nombre in ('metadata', 'ocr', 'extract_wallets'):
+        _, status, _ = run_with_status(REGISTRO.by_name(nombre), Entity(type='url', value='https://x.com/a.jpg'), Store())
+        assert status == 'error', nombre

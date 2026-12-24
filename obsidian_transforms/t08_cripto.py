@@ -107,8 +107,8 @@ def _t_cluster_wallets(entity, ctx):
 def _t_extract_wallets(entity, ctx):
     try:
         r = W._fetch_seguro(entity.value, timeout=10, stream=False)
-    except Exception:
-        return
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin wallets"')
     text = r.text[:200000]
     for cadena, rx in W._WALLET_RE.items():
         for addr in list(set(rx.findall(text)))[:30]:

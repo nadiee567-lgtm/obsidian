@@ -83,8 +83,8 @@ def _t_ocr(entity, ctx):
         raise RuntimeError('tesseract no instalado -- NO se corrio, no es "sin resultados"')
     try:
         r = W._fetch_seguro(entity.value, timeout=10, stream=True)
-    except Exception:
-        return
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin texto"')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.img') as f:
         for chunk in r.iter_content(8192):
             f.write(chunk)
