@@ -346,7 +346,8 @@ def test_yara_bulk_folder_invalid():
     assert prod == []
 
 
-def test_wordlist_ai(monkeypatch):
+def test_wordlist_ai(monkeypatch, tmp_path):
+    monkeypatch.setattr(ob, 'CASES_DIR', str(tmp_path))   # no ensuciar ~/obsidian-cases real
     monkeypatch.setattr(ob.ia, 'available', lambda: True)
     monkeypatch.setattr(ob.ia, 'ask', lambda *a, **k: 'juan2024\npassword123\nperez.juan\nabc')
     _, e, _ = _run_one('wordlist', 'person', 'Juan')

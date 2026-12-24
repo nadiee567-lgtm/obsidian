@@ -13,6 +13,7 @@ from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES
 from core.transforms import REGISTRO, run_by_name, run_with_status, run_batch
 from core.migracion import migrate_case
+from core import grafo as _grafo
 from core.workspaces import Manager
 from core.boveda import Vault
 from core.correlacion import correlate, risk_score, load_yaml_rules, exposure_score
@@ -3020,6 +3021,19 @@ def api_v2_graph():
     if request.args.get('migrar') == '1':
         return jsonify(migrate_case(case).to_dict())
     return jsonify(_store.to_dict())
+
+def _n_modulos(type):
+    return len([t for t in REGISTRO.applicable(type) if not t.third_party])
+
+@app.route('/api/v2/grafo/insights')
+def api_v2_graph_insights():
+    """Analisis estructural: convergencias, hubs, sin explorar, islas."""
+    return jsonify(_grafo.insights(_store, _n_modulos))
+
+@app.route('/api/v2/grafo/camino')
+def api_v2_graph_path():
+    """Camino mas corto entre ?a=<id>&b=<id> (sin direccion)."""
+    return jsonify({'camino': _grafo.camino(_store, request.args.get('a', ''), request.args.get('b', ''))})
 
 @app.route('/api/v2/workspaces', methods=['GET', 'POST', 'DELETE'])
 def api_v2_workspaces():

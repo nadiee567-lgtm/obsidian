@@ -27,6 +27,7 @@ from core.transforms import REGISTRO, run_batch, run_with_status
 from core.correlacion import correlate, risk_score
 
 from core.reporte import generate_report
+from core import grafo
 from core.exportar import export_json, export_csv, export_obsidian_vault
 from core.workspaces import Manager
 from core.config import WORKSPACES_DIR, STATIC_DIR, VIS_FILE
@@ -118,6 +119,27 @@ def _vis_js():
     return None
 
 
+def cmd_insights(a):
+    store = _store(a.workspace)
+    if not len(store):
+        return _err("empty or nonexistent workspace")
+    d = grafo.insights(store, lambda t: len([x for x in REGISTRO.applicable(t) if not x.third_party]))
+    print(f"CONVERGENCE · {len(d['convergencias'])}  (same datum reached from 2+ entities)")
+    for c in d['convergencias']:
+        print(f"  {c['type']:<10} {c['value']}  <- " + ', '.join(p['value'] for p in c['desde']))
+    print(f"HUBS · {len(d['hubs'])}")
+    for h in d['hubs']:
+        print(f"  {h['type']:<10} {h['value']}  ({h['grado']} links)")
+    print(f"NEXT MOVES · {len(d['sin_explorar'])}  (never pivoted; obsidian recon <type> <value> -w {a.workspace})")
+    for x in d['sin_explorar']:
+        print(f"  {x['type']:<10} {x['value']}  ({x['modulos']} modules)")
+    if d['total_islas'] > 1:
+        print(f"ISLANDS · {d['total_islas']}")
+        for i in d['islas']:
+            print(f"  {i['tamano']:>4} nodes  e.g. {i['ejemplo']['value']}")
+    return 0
+
+
 def cmd_report(a):
     store = _store(a.workspace)
     if not len(store):
@@ -192,6 +214,10 @@ def build_parser():
     s.add_argument('-w', '--workspace')
     s.add_argument('--with-keys', action='store_true', help='include transforms that require a key')
     s.set_defaults(fn=cmd_recon)
+
+    s = sub.add_parser('insights', help='what the graph says: convergences, hubs, next moves')
+    s.add_argument('-w', '--workspace', required=True)
+    s.set_defaults(fn=cmd_insights)
 
     s = sub.add_parser('report', help='generate HTML report of a workspace')
     s.add_argument('-w', '--workspace', required=True)

@@ -395,6 +395,8 @@
     <button id="btnTimeline">timeline</button>
     <button id="btnReporte">report</button>
     <button id="btnExports" title="Export & interop (Obsidian / STIX / MISP / GraphML / JSON / CSV + webhook)">⬇ export</button>
+    <button id="btnInsights" title="What the graph tells you: shared pivots, hubs, what to explore next">◆ insights</button>
+    <button id="btnCamino" title="Select 2 nodes (ctrl+click) and see how they connect">⇢ path</button>
     <button id="btnReacomodar">↻ re-layout</button>
     <button id="btnExport">⬇ PNG</button>
   </div>
@@ -406,6 +408,10 @@
       <div class="card">
         <h2>Detail</h2>
         <div id="detalle"><div class="vacio">Click a node to see its info.</div></div>
+      </div>
+      <div class="card" id="cardInsights" style="display:none">
+        <h2>Insights</h2>
+        <div id="insights"></div>
       </div>
       <div class="card">
         <h2>Findings · <span id="nHall">0</span><span class="score" id="scoreBadge"></span>
@@ -596,6 +602,8 @@ async function pintarGrafo(){
   const idsRel=new Set(g.relations.map(r=>r.id));
   edges.get().forEach(x=>{ if(!idsRel.has(x.id)) edges.remove(x.id); });
   g.relations.forEach(r=>edges.update({id:r.id,from:r.source,to:r.target,label:r.label}));
+  const grado={}; g.relations.forEach(r=>{ grado[r.source]=(grado[r.source]||0)+1; grado[r.target]=(grado[r.target]||0)+1; });
+  nodes.update(g.entities.map(e=>({id:e.id,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0))})));   // mas conexiones = mas grande
   reconstruirFiltros(g);
   pintarHallazgos();
 }
@@ -624,6 +632,38 @@ function exportarPNG(){
   try{ const cv=network.canvas.frame.canvas; const a=el('a');
     a.href=cv.toDataURL('image/png'); a.download='obsidian-grafo.png'; a.click(); }
   catch(e){ setStatus('no se pudo exportar: '+e.message,'err'); }
+}
+function irA(id){ if(!entMap[id])return; network.selectNodes([id]); network.focus(id,{scale:1.2,animation:true}); mostrarDetalle(id); }
+function filaEnt(x,extra){
+  const r=el('div','kv'); r.style.cursor='pointer';
+  r.innerHTML='<b>'+esc(x.type)+'</b> '+esc(x.value)+(extra?' <span style="color:var(--muted)">'+esc(extra)+'</span>':'');
+  r.onclick=()=>irA(x.id); return r;
+}
+async function insights(){
+  const box=$('#insights'); $('#cardInsights').style.display=''; box.textContent='…';
+  let d; try{ d=await(await fetch('/api/v2/grafo/insights')).json(); }catch(e){ box.textContent='error: '+e.message; return; }
+  box.textContent='';
+  const sec=(tit,lista,fn)=>{ const h=el('div','modtit'); h.textContent=tit+' · '+lista.length; box.appendChild(h);
+    if(!lista.length){ const v=el('div','vacio'); v.textContent='—'; box.appendChild(v); }
+    lista.forEach(x=>box.appendChild(fn(x))); };
+  sec('CONVERGENCE (same datum from 2+ sources)',d.convergencias,x=>{
+    const r=filaEnt(x,'← '+x.desde.map(p=>p.value).join(', '));
+    r.onclick=()=>{ const ids=[x.id,...x.desde.map(p=>p.id)]; network.selectNodes(ids); network.fit({nodes:ids,animation:true}); mostrarDetalle(x.id); };
+    return r; });
+  sec('HUBS (most connected)',d.hubs,x=>filaEnt(x,x.grado+' links'));
+  sec('NEXT MOVES (never pivoted, has modules)',d.sin_explorar,x=>{
+    const r=filaEnt(x,x.modulos+' modules');
+    r.onclick=()=>{ irA(x.id); setStatus('right-click the node to run its modules'); }; return r; });
+  if(d.total_islas>1) sec('ISLANDS (disconnected groups)',d.islas,x=>filaEnt(x.ejemplo,x.tamano+' nodes'));
+  setStatus('insights: '+d.convergencias.length+' convergences, '+d.sin_explorar.length+' unexplored');
+}
+async function caminoSel(){
+  const sel=network.getSelectedNodes();
+  if(sel.length!==2){ setStatus('select exactly 2 nodes (ctrl+click), then ⇢ path','err'); return; }
+  const d=await(await fetch('/api/v2/grafo/camino?a='+encodeURIComponent(sel[0])+'&b='+encodeURIComponent(sel[1]))).json();
+  if(!d.camino.length){ setStatus('those 2 nodes are not connected','err'); return; }
+  const ids=d.camino.map(x=>x.id); network.selectNodes(ids); network.fit({nodes:ids,animation:true});
+  setStatus('path ('+(ids.length-1)+' hops): '+d.camino.map(x=>x.value).join(' → '));
 }
 function reacomodar(){ network.setOptions({physics:{enabled:true}}); network.stabilize(150);
   setTimeout(()=>network.setOptions({physics:{enabled:false}}),3000); }
@@ -682,7 +722,7 @@ async function cargarModulos(type, value, cont){
   cont.appendChild(grid);
 }
 function cadenaIds(id){   // walk backward through provenance to the seed
-  const chain=[id], seen=new Set([id]); let cur=entMap[id];
+  const chain=[id], visto=new Set([id]); let cur=entMap[id];
   while(cur&&cur.provenance&&cur.provenance.length){
     const inp=cur.provenance[0].input;
     if(!inp||visto.has(inp))break;
@@ -814,6 +854,7 @@ $('#wsNuevo').addEventListener('keydown',e=>{ if(e.key==='Enter')crearWs(); });
 $('#btnIA').onclick=analizarIA; $('#btnEscudo').onclick=segundoEscudo;
 $('#buscar').addEventListener('keydown',e=>{ if(e.key==='Enter')buscarNodo(); });
 $('#btnExport').onclick=exportarPNG; $('#btnReacomodar').onclick=reacomodar;
+$('#btnInsights').onclick=insights; $('#btnCamino').onclick=caminoSel;
 
 function parseFecha(v){ if(/^\d{8}$/.test(v)) v=v.slice(0,4)+'-'+v.slice(4,6)+'-'+v.slice(6,8);
   const d=new Date(v); return isNaN(d)?null:d; }

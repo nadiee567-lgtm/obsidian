@@ -48,6 +48,12 @@ async function login(ctx) {
   await p.click('text=Add to graph'); await p.waitForTimeout(1500);
   check((await p.innerText('#filtros')).includes('domain'), 'agregar nodo al grafo');
 
+  await p.click('#btnInsights'); await p.waitForTimeout(1200);
+  const ins = await p.innerText('#insights');
+  check(/NEXT MOVES/.test(ins) && ins.includes('example.com'), 'insights: sugiere example.com como siguiente jugada');
+  await p.evaluate(() => network.selectNodes([])); await p.click('#btnCamino'); await p.waitForTimeout(400);
+  check(/select exactly 2/.test(await p.innerText('#status')), 'path: pide 2 nodos si no hay seleccion');
+
   await p.click('#btnMap'); await p.waitForTimeout(4000);
   for (const r of await p.$$('.wmlay')) { if (!(await r.getAttribute('class')).includes(' on')) { await r.click(); await p.waitForTimeout(250); } }
   await p.waitForTimeout(4000);
