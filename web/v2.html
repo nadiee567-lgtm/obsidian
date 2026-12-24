@@ -389,7 +389,7 @@
   <div id="status">Add a target and right-click its node to run transforms.</div>
 
   <div class="gtools">
-    <input id="buscar" placeholder="search node…" autocomplete="off">
+    <input id="buscar" placeholder="search node…  ( / )" title="keys: / search · i insights · p path · f fit · Esc clear" autocomplete="off">
     <span id="filtros"></span>
     <span style="margin-left:auto"></span>
     <button id="btnTimeline">timeline</button>
@@ -606,6 +606,7 @@ async function pintarGrafo(){
   nodes.update(g.entities.map(e=>({id:e.id,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0))})));   // mas conexiones = mas grande
   reconstruirFiltros(g);
   pintarHallazgos();
+  if($('#cardInsights').style.display!=='none') insights(true);
 }
 
 function reconstruirFiltros(g){
@@ -639,7 +640,7 @@ function filaEnt(x,extra){
   r.innerHTML='<b>'+esc(x.type)+'</b> '+esc(x.value)+(extra?' <span style="color:var(--muted)">'+esc(extra)+'</span>':'');
   r.onclick=()=>irA(x.id); return r;
 }
-async function insights(){
+async function insights(silencioso){
   const box=$('#insights'); $('#cardInsights').style.display=''; box.textContent='…';
   let d; try{ d=await(await fetch('/api/v2/grafo/insights')).json(); }catch(e){ box.textContent='error: '+e.message; return; }
   box.textContent='';
@@ -655,7 +656,7 @@ async function insights(){
     const r=filaEnt(x,x.modulos+' modules');
     r.onclick=()=>{ irA(x.id); setStatus('right-click the node to run its modules'); }; return r; });
   if(d.total_islas>1) sec('ISLANDS (disconnected groups)',d.islas,x=>filaEnt(x.ejemplo,x.tamano+' nodes'));
-  setStatus('insights: '+d.convergencias.length+' convergences, '+d.sin_explorar.length+' unexplored');
+  if(!silencioso) setStatus('insights: '+d.convergencias.length+' convergences, '+d.sin_explorar.length+' unexplored');
 }
 async function caminoSel(){
   const sel=network.getSelectedNodes();
@@ -853,8 +854,15 @@ $('#btnAbrir').onclick=abrirWs; $('#btnCrear').onclick=crearWs;
 $('#wsNuevo').addEventListener('keydown',e=>{ if(e.key==='Enter')crearWs(); });
 $('#btnIA').onclick=analizarIA; $('#btnEscudo').onclick=segundoEscudo;
 $('#buscar').addEventListener('keydown',e=>{ if(e.key==='Enter')buscarNodo(); });
+// atajos del grafo (solo si no estas escribiendo): / buscar · i insights · p camino · f encuadrar · Esc limpiar
+document.addEventListener('keydown',e=>{
+  const t=e.target; if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable) return;
+  const k={'/':()=>$('#buscar').focus(),'i':()=>insights(),'p':caminoSel,'f':()=>network.fit({animation:true}),
+           'Escape':()=>{ network.unselectAll(); ocultarCtx(); }}[e.key];
+  if(k){ e.preventDefault(); k(); }
+});
 $('#btnExport').onclick=exportarPNG; $('#btnReacomodar').onclick=reacomodar;
-$('#btnInsights').onclick=insights; $('#btnCamino').onclick=caminoSel;
+$('#btnInsights').onclick=()=>insights(); $('#btnCamino').onclick=caminoSel;
 
 function parseFecha(v){ if(/^\d{8}$/.test(v)) v=v.slice(0,4)+'-'+v.slice(4,6)+'-'+v.slice(6,8);
   const d=new Date(v); return isNaN(d)?null:d; }
