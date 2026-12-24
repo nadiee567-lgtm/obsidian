@@ -30,17 +30,20 @@ class Vault:
     def _read(self):
         if not os.path.exists(self.enc_file):
             return {}
-        try:
-            with open(self.enc_file, 'rb') as f:
-                return json.loads(self._fernet().decrypt(f.read()).decode())
-        except Exception:
-            return {}
+        # NO devolver {} si no descifra: el siguiente save() sobrescribiria la boveda
+        # y se perderian todas las keys. Mejor fallar fuerte.
+        with open(self.enc_file, 'rb') as f:
+            return json.loads(self._fernet().decrypt(f.read()).decode())
 
     def _escribir(self, d):
         token = self._fernet().encrypt(json.dumps(d).encode())
-        with open(self.enc_file, 'wb') as f:
+        tmp = self.enc_file + '.tmp'
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'wb') as f:
             f.write(token)
-        os.chmod(self.enc_file, 0o600)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.enc_file)   # atomico: un crash no deja la boveda a medias
 
     def save(self, service, value):
         d = self._read()

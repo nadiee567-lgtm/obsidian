@@ -38,7 +38,9 @@ def test_without_key_no_puede_leer(tmp_path):
     import os
     os.remove(b.key_file)
     b2 = Vault(str(tmp_path))
-    assert b2.get('shodan') is None
+    import pytest
+    with pytest.raises(Exception):   # falla fuerte: devolver None dejaba que un save la borrara
+        b2.get('shodan')
 
 
 def test_delete(tmp_path):
@@ -47,3 +49,14 @@ def test_delete(tmp_path):
     assert b.delete('x') is True
     assert b.get('x') is None
     assert b.delete('x') is False
+
+
+def test_boveda_ilegible_no_se_sobrescribe(tmp_path):
+    import pytest
+    from core.boveda import Vault
+    v = Vault(str(tmp_path)); v.save('shodan', 'K1')
+    (tmp_path / 'vault.key').write_bytes(__import__('cryptography.fernet', fromlist=['Fernet']).Fernet.generate_key())
+    antes = (tmp_path / 'vault.enc').read_bytes()
+    with pytest.raises(Exception):
+        Vault(str(tmp_path)).save('otro', 'K2')
+    assert (tmp_path / 'vault.enc').read_bytes() == antes

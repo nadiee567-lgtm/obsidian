@@ -1,5 +1,12 @@
 """Shared pytest fixtures."""
+import os
 import sys
+import tempfile
+
+# ANTES de importar la app: los tests nunca tocan el ~/.obsidian real (borraban el
+# webhook_token de la boveda y escribian en obsidian.log del usuario)
+os.environ['HOME'] = tempfile.mkdtemp(prefix='obsidian-test-')
+os.environ.setdefault('OBSIDIAN_NO_FETCH', '1')   # sin descargas de assets en cada corrida
 
 import pytest
 

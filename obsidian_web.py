@@ -134,12 +134,15 @@ _MAPLIBRE = {
     'xterm.css': 'https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css',
     'xterm-addon-fit.js': 'https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js',
 }
-for _fn, _url in _MAPLIBRE.items():
+for _fn, _url in ({} if os.environ.get('OBSIDIAN_NO_FETCH') else _MAPLIBRE).items():
     _dst = os.path.join(STATIC_DIR, _fn)
     if not os.path.exists(_dst):
         try:
             import urllib.request
-            urllib.request.urlretrieve(_url, _dst)
+            # .part + replace: una descarga cortada ya no queda guardada para siempre
+            with urllib.request.urlopen(_url, timeout=15) as _r, open(_dst + '.part', 'wb') as _f:
+                shutil.copyfileobj(_r, _f)
+            os.replace(_dst + '.part', _dst)
         except Exception:
             pass  # map is optional; UI degrades with a clear message
 OLLAMA    = 'http://localhost:11434'
