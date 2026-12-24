@@ -121,6 +121,10 @@ def _t_ssl(entity, ctx):
             entity.properties['cert_cn'] = cn
         entity.properties['cert_since'] = cert.get('notBefore')
         entity.properties['cert_expires'] = cert.get('notAfter')
+    except ssl.SSLCertVerificationError as _e:
+        # caducado, autofirmado o de otro host: eso SI es un resultado
+        entity.tag('invalid-cert')
+        entity.properties['cert_error'] = _e.verify_message
     except Exception as _e:
         # sin handshake no se reviso nada: error, no "sin certificado" (H4)
         raise RuntimeError(f'TLS no disponible en {entity.value}:443 -- {_e}') from _e

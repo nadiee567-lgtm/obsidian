@@ -33,8 +33,8 @@ def test_onion_fetch(monkeypatch):
 
 def test_onion_fetch_tor_caido(monkeypatch):
     monkeypatch.setattr(ob, '_tor_disponible', lambda: False)
-    prod, e = _run_one('onion_fetch', 'url', 'http://xxxxabcdefgh2345.onion/')
-    assert prod == [] and 'Tor unavailable' in e.properties.get('tor', '')
+    prod, status, err = _status('onion_fetch', 'url', 'http://xxxxabcdefgh2345.onion/')
+    assert prod == [] and status == 'error' and 'Tor unavailable' in err
 
 
 def test_haystak(monkeypatch):
@@ -49,22 +49,22 @@ def test_haystak(monkeypatch):
 
 def test_haystak_without_tor(monkeypatch):
     monkeypatch.setattr(ob, '_tor_disponible', lambda: False)
-    prod, e = _run_one('haystak', 'person', 'target')
-    assert prod == [] and 'requires Tor' in e.properties.get('haystak', '')
+    prod, status, err = _status('haystak', 'person', 'target')
+    assert prod == [] and status == 'error' and 'requires Tor' in err
 
 
 def test_telegram_without_credenciales(monkeypatch):
     monkeypatch.setattr(ob._boveda, 'get', lambda s: None)
     monkeypatch.setenv('TELEGRAM_API', '')
-    prod, e = _run_one('telegram', 'user', 'durov')
-    assert prod == [] and 'api_id:api_hash' in e.properties.get('telegram', '')
+    prod, status, err = _status('telegram', 'user', 'durov')
+    assert prod == [] and status == 'error' and 'api_id:api_hash' in err
 
 
 def test_telegram_without_session(monkeypatch):
     monkeypatch.setattr(ob._boveda, 'get', lambda s: '123:abchash')
     monkeypatch.setattr(ob.os.path, 'exists', lambda p: not str(p).endswith('telegram.session'))
-    prod, e = _run_one('telegram', 'user', 'durov')
-    assert prod == [] and 'login' in e.properties.get('telegram', '')
+    prod, status, err = _status('telegram', 'user', 'durov')
+    assert prod == [] and status == 'error' and 'login' in err
 
 
 def test_coincidencias_leak():
@@ -83,8 +83,8 @@ def test_channel_leaks(monkeypatch):
 
 def test_channel_leaks_without_creds(monkeypatch):
     monkeypatch.setattr(ob, '_tg_mensajes', lambda u, limite=100: (False, 'falta api_id:api_hash ...'))
-    prod, e = _run_one('channel_leaks', 'user', 'x')
-    assert prod == [] and 'api_id' in e.properties.get('channel_leaks', '')
+    prod, status, err = _status('channel_leaks', 'user', 'x')
+    assert prod == [] and status == 'error' and 'api_id' in err
 
 
 class _RjD:
@@ -98,7 +98,7 @@ class _RjD:
 
 def test_stealer_domain(monkeypatch):
     monkeypatch.setattr(ob.SESSION, 'get',
-                        lambda *a, **k: _RjD({'data': {'employees': 12, 'users': 340}}))
+                        lambda *a, **k: _RjD({'employees': 12, 'users': 340, 'data': {'employees_urls': []}}))
     _, e = _run_one('stealer_domain', 'domain', 'acme.com')
     assert 'stealer-exposed' in e.tags
     assert e.properties.get('stealer_employees') == 12 and e.properties.get('stealer_users') == 340
@@ -106,29 +106,16 @@ def test_stealer_domain(monkeypatch):
 
 def test_stealer_domain_clean(monkeypatch):
     monkeypatch.setattr(ob.SESSION, 'get',
-                        lambda *a, **k: _RjD({'data': {'employees': 0, 'users': 0}}))
+                        lambda *a, **k: _RjD({'employees': 0, 'users': 0, 'data': {}}))
     _, e = _run_one('stealer_domain', 'domain', 'acme.com')
     assert 'stealer-exposed' not in e.tags
 
 
-def test_pastes(monkeypatch):
-    monkeypatch.setattr(ob.SESSION, 'get',
-                        lambda *a, **k: _RjD({'data': [{'id': 'abc123'}, {'id': 'def456'}]}))
+def test_pastes_solo_dorks():
+    """psbdmp.ws ya no existe: solo quedan los dorks, y nunca como nodos del grafo."""
     prod, e = _run_one('pastes', 'email', 'a@b.com')
-    urls = {x.value for x in prod if x.type == 'url'}
-    assert urls == {'https://pastebin.com/abc123', 'https://pastebin.com/def456'}
-    assert all('google.com/search' not in u for u in urls)
+    assert prod == [] and len(e.properties['paste_searches']) == 4
     assert any('site%3Apastebin.com' in u for u in e.properties['paste_searches'])
-
-
-def test_pastes_psbdmp_muerto(monkeypatch):
-    def boom(*a, **k):
-        raise RuntimeError('psbdmp down')
-    monkeypatch.setattr(ob.SESSION, 'get', boom)
-    prod, e = _run_one('pastes', 'email', 'a@b.com')
-    urls = {x.value for x in prod if x.type == 'url'}
-    assert len(urls) == 0
-    assert len(e.properties['paste_searches']) == 4
 
 
 def test_intelx(monkeypatch):

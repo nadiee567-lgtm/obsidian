@@ -61,4 +61,5 @@ def ask(prompt, sistema=None, max_tokens=300, temp=0.4, modelo=None):
         'stream': False,
         'options': {'num_ctx': 8192, 'num_predict': max_tokens, 'temperature': temp},
     }, timeout=(10, 120))
+    r.raise_for_status()   # modelo no instalado = 404: error, no respuesta vacia
     return (r.json().get('message', {}) or {}).get('content', '').strip()

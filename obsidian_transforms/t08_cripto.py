@@ -26,6 +26,8 @@ def _t_tx_graph(entity, ctx):
                         params={'limit': 5}, timeout=12).json() or {}
     except Exception as _e:
         raise RuntimeError(f'tx_graph unavailable: {_e} -- no pudimos comprobar') from _e
+    if 'txs' not in d:   # rate-limit: JSON de error, no "sin transacciones"
+        raise RuntimeError(f"blockchain.info: {d.get('error') or 'respuesta sin txs'} -- no pudimos comprobar")
     contrapartes = set()
     for tx in d.get('txs', [])[:5]:
         for inp in tx.get('inputs', []):
@@ -47,15 +49,13 @@ def _t_eth_balance(entity, ctx):
         return
     # cloudflare-eth.com fue deprecado (gateway publico legacy). publicnode es un
     # RPC publico keyless vigente.
-    try:
-        d = W.SESSION.post('https://ethereum-rpc.publicnode.com',
-                         json={'jsonrpc': '2.0', 'method': 'eth_getBalance',
-                               'params': [entity.value, 'latest'], 'id': 1}, timeout=10).json() or {}
-        wei = int(d.get('result', '0x0'), 16)
-        entity.properties['eth_balance'] = wei / 1e18
-        entity.properties['cadena'] = 'eth'
-    except Exception as _e:
-        W.log.debug("eth_balance unavailable: %s", _e)
+    d = W.SESSION.post('https://ethereum-rpc.publicnode.com',
+                     json={'jsonrpc': '2.0', 'method': 'eth_getBalance',
+                           'params': [entity.value, 'latest'], 'id': 1}, timeout=10).json() or {}
+    if not d.get('result'):   # {"error": ...} no es saldo 0
+        raise RuntimeError(f"RPC Ethereum: {d.get('error') or 'respuesta sin result'} -- no pudimos comprobar")
+    entity.properties['eth_balance'] = int(d['result'], 16) / 1e18
+    entity.properties['cadena'] = 'eth'
 
 
 @transform(input='wallet', outputs=(), name='wallet_risk',
@@ -90,6 +90,8 @@ def _t_cluster_wallets(entity, ctx):
                         params={'limit': 20}, timeout=12).json() or {}
     except Exception as _e:
         raise RuntimeError(f'cluster_wallets unavailable: {_e} -- no pudimos comprobar') from _e
+    if 'txs' not in d:   # rate-limit: JSON de error, no "sin transacciones"
+        raise RuntimeError(f"blockchain.info: {d.get('error') or 'respuesta sin txs'} -- no pudimos comprobar")
     mismo = set()
     for tx in d.get('txs', [])[:20]:
         inputs = [(i.get('prev_out') or {}).get('addr') for i in tx.get('inputs', [])]
@@ -106,7 +108,7 @@ def _t_cluster_wallets(entity, ctx):
            description='Extracts BTC/ETH addresses from a page (F11 step 137)')
 def _t_extract_wallets(entity, ctx):
     try:
-        r = W._fetch_seguro(entity.value, timeout=10, stream=False)
+        r = W._fetch_ok(entity.value, timeout=10, stream=False)
     except Exception as _e:
         raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin wallets"')
     text = r.text[:200000]

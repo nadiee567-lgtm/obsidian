@@ -9,6 +9,7 @@ run_tool, _rotating_key, caches...) se leen en tiempo de llamada, igual que cuan
 estos transforms vivian dentro del monolito (y los monkeypatch de los tests sobre
 obsidian_web siguen aplicando)."""
 import sys
+import ipaddress
 import os
 import re
 import tempfile
@@ -20,9 +21,7 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 @transform(input='domain', outputs=('ip',), name='dns_a',
            description='A records of the domain (dig)')
 def _t_dns_a(entity, ctx):
-    out = W.run_tool(['dig', entity.value, 'A', '+short'], timeout=10)
-    for linea in out.splitlines():
-        linea = linea.strip()
+    for linea in W._dig(entity.value, 'A'):
         if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', linea):
             ctx.emit('ip', linea, label='A')
 
@@ -30,11 +29,8 @@ def _t_dns_a(entity, ctx):
 @transform(input='ip', outputs=('domain',), name='ptr', local=True,
            description='PTR / reverse DNS (dig -x)')
 def _t_ptr(entity, ctx):
-    out = W.run_tool(['dig', '-x', entity.value, '+short'], timeout=10)
-    for linea in out.splitlines():
-        linea = linea.strip().rstrip('.')
-        if linea and not linea.startswith(';'):
-            ctx.emit('domain', linea, label='PTR')
+    for host in W._dig(ipaddress.ip_address(entity.value).reverse_pointer, 'PTR'):
+        ctx.emit('domain', host.rstrip('.'), label='PTR')
 
 
 @transform(input='url', outputs=('tech', 'person', 'url'), name='metadata',
@@ -43,7 +39,7 @@ def _t_metadata(entity, ctx):
     if not W._which('exiftool'):
         raise RuntimeError('exiftool no instalado -- NO se corrio, no es "sin resultados"')
     try:
-        r = W._fetch_seguro(entity.value, timeout=10, stream=True)
+        r = W._fetch_ok(entity.value, timeout=10, stream=True)
     except Exception as _e:
         raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin metadatos"')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.bin') as f:
@@ -111,17 +107,15 @@ def _t_dorks(entity, ctx):
 @transform(input='wallet', outputs=(), name='wallet_balance',
            description='Balance and activity of a BTC wallet (blockchain.info, keyless)')
 def _t_wallet_balance(entity, ctx):
-    if not re.fullmatch(r'[a-zA-Z0-9]{20,90}', entity.value):
+    if not W._ES_BTC.match(entity.value):
         return
-    try:
-        d = W.SESSION.get(f'https://blockchain.info/rawaddr/{entity.value}?limit=0', timeout=10).json()
-        entity.properties['btc_balance'] = round(d.get('final_balance', 0) / 1e8, 8)
-        entity.properties['btc_tx'] = d.get('n_tx', 0)
-        entity.properties['btc_recibido'] = round(d.get('total_received', 0) / 1e8, 8)
-        if d.get('n_tx'):
-            entity.tag('active-wallet')
-    except Exception as _e:
-        W.log.debug("wallet_balance unavailable: %s", _e)
+    d = W._get_json('blockchain.info', f'https://blockchain.info/rawaddr/{entity.value}?limit=0', timeout=10)
+    # sin default 0: un JSON de error no es "saldo 0"
+    entity.properties['btc_balance'] = round(d['final_balance'] / 1e8, 8)
+    entity.properties['btc_tx'] = d['n_tx']
+    entity.properties['btc_recibido'] = round(d['total_received'] / 1e8, 8)
+    if d['n_tx']:
+        entity.tag('active-wallet')
 
 
 @transform(input='domain', outputs=('hash',), name='favicon_hash',
@@ -131,16 +125,18 @@ def _t_favicon_hash(entity, ctx):
         import mmh3
         import codecs
     except ImportError:
+        raise RuntimeError('mmh3 no instalado -- NO se corrio, no es "sin favicon"') from None
+    r = W._fetch_seguro(f'https://{entity.value}/favicon.ico', timeout=8, stream=False)
+    if r.status_code == 404:
         return
-    try:
-        r = W._fetch_seguro(f'https://{entity.value}/favicon.ico', timeout=8, stream=False)
-        if r.status_code != 200 or not r.content:
-            return
-        h = mmh3.hash(codecs.encode(r.content, 'base64'))
-        entity.properties['favicon_hash'] = h
-        ctx.emit('hash', str(h), label='favicon', hash_type='favicon')
-    except Exception as _e:
-        W.log.debug("favicon_hash unavailable: %s", _e)
+    if r.status_code != 200:
+        raise RuntimeError(f'favicon HTTP {r.status_code} -- no pudimos comprobar')
+    # una SPA contesta 200 con su index.html a cualquier ruta: eso no es un favicon
+    if not r.content or 'text/html' in r.headers.get('Content-Type', '').lower():
+        return
+    h = mmh3.hash(codecs.encode(r.content, 'base64'))
+    entity.properties['favicon_hash'] = h
+    ctx.emit('hash', str(h), label='favicon', hash_type='favicon')
 
 
 @transform(input='hash', outputs=('ip',), name='favicon_pivot', requires_key=True,
@@ -172,23 +168,16 @@ def _t_wayback(entity, ctx):
             entity.tag('archived')
     except Exception as _e:
         W.log.debug("wayback available: %s", _e)
-        fallo_snap = _e
-    else:
-        fallo_snap = None
-    try:
-        rows = W.SESSION.get('http://web.archive.org/cdx/search/cdx',
-                            params={'url': f'*.{entity.value}', 'output': 'json', 'limit': 300,
-                                    'collapse': 'urlkey', 'fl': 'original'}, timeout=15).json()
-        seen = set()
-        for fila in (rows[1:] if isinstance(rows, list) else []):
-            host = (W.urlparse(fila[0] if isinstance(fila, list) else fila).hostname or '').lstrip('*.')
-            if host.endswith(entity.value) and host != entity.value and host not in seen:
-                seen.add(host)
-                ctx.emit('subdomain', host, label='historical (wayback)')
-    except Exception as _e:
-        W.log.debug("wayback cdx: %s", _e)
-        if fallo_snap is not None:   # las dos fuentes fallaron: no es "sin historial"
-            raise RuntimeError(f'Wayback no disponible: {_e} -- no pudimos comprobar') from _e
+    # los subdominios salen SOLO del CDX: si falla no es "sin historial", haya snapshot o no
+    rows = W._get_json('Wayback CDX', 'http://web.archive.org/cdx/search/cdx',
+                       params={'url': f'*.{entity.value}', 'output': 'json', 'limit': 300,
+                               'collapse': 'urlkey', 'fl': 'original'}, timeout=15)
+    seen = set()
+    for fila in (rows[1:] if isinstance(rows, list) else []):
+        host = (W.urlparse(fila[0] if isinstance(fila, list) else fila).hostname or '').lstrip('*.')
+        if host.endswith('.' + entity.value) and host not in seen:
+            seen.add(host)
+            ctx.emit('subdomain', host, label='historical (wayback)')
 
 
 @transform(input='domain', outputs=('subdomain', 'ip'), name='subdomains_ht',
@@ -203,13 +192,13 @@ def _t_subdomains_ht(entity, ctx):
     text = r.text
     if 'API count exceeded' in text:
         raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
-    if 'error' in text.lower():
+    if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
         return   # host invalido / sin registros -> genuinamente vacio
     for linea in text.splitlines()[:150]:
         if ',' not in linea:
             continue
         sub, ip = (x.strip() for x in linea.split(',', 1))
-        if not sub.endswith(entity.value) or sub == entity.value:
+        if not sub.endswith('.' + entity.value):
             continue
         sub_ent = ctx.emit('subdomain', sub, label='subdomain')
         if sub_ent and re.fullmatch(r'\d+\.\d+\.\d+\.\d+', ip):
@@ -234,7 +223,7 @@ def _t_crtsh(entity, ctx):
     for cert in r.json():   # JSON invalido -> ValueError -> runner lo marca 'error'
         for s in cert.get('name_value', '').split('\n'):
             s = s.strip().lstrip('*.')
-            if s.endswith(entity.value) and s != entity.value and s not in seen:
+            if s.endswith('.' + entity.value) and s not in seen:
                 seen.add(s)
                 ctx.emit('subdomain', s, label='subdomain')
 
@@ -242,21 +231,16 @@ def _t_crtsh(entity, ctx):
 @transform(input='domain', outputs=('subdomain',), name='ct_certspotter',
            description='Subdomains from Certificate Transparency (certspotter, keyless)')
 def _t_ct_certspotter(entity, ctx):
-    try:
-        data = W.SESSION.get('https://api.certspotter.com/v1/issuances',
-                           params={'domain': entity.value, 'include_subdomains': 'true',
-                                   'expand': 'dns_names'}, timeout=12).json()
-        if not isinstance(data, list):
-            return
-        seen = set()
-        for cert in data:
-            for name in cert.get('dns_names', []):
-                name = name.lstrip('*.')
-                if name.endswith(entity.value) and name != entity.value and name not in seen:
-                    seen.add(name)
-                    ctx.emit('subdomain', name, label='subdomain')
-    except Exception as _e:
-        W.log.debug("certspotter unavailable: %s", _e)
+    data = W._get_json('certspotter', 'https://api.certspotter.com/v1/issuances',
+                       params={'domain': entity.value, 'include_subdomains': 'true',
+                               'expand': 'dns_names'}, timeout=12)
+    seen = set()
+    for cert in data:
+        for name in cert.get('dns_names', []):
+            name = name.lstrip('*.')
+            if name.endswith('.' + entity.value) and name not in seen:
+                seen.add(name)
+                ctx.emit('subdomain', name, label='subdomain')
 
 
 @transform(input='domain', outputs=('subdomain', 'ip'), name='rapiddns',
@@ -275,7 +259,7 @@ def _t_rapiddns(entity, ctx):
             continue
         sub = re.sub(r'<[^>]+>', '', cells[0]).strip().lower().lstrip('*.')
         ip = re.sub(r'<[^>]+>', '', cells[1]).strip()
-        if not sub.endswith(entity.value) or sub == entity.value or sub in seen:
+        if not sub.endswith('.' + entity.value) or sub in seen:
             continue
         seen.add(sub)
         sub_ent = ctx.emit('subdomain', sub, label='subdomain (rapiddns)')
@@ -290,12 +274,9 @@ def _t_rapiddns(entity, ctx):
 @transform(input='domain', outputs=('url',), name='wayback_urls',
            description='Historical URLs/endpoints of the domain (Wayback CDX) — old paths, panels, params')
 def _t_wayback_urls(entity, ctx):
-    try:
-        rows = W.SESSION.get('http://web.archive.org/cdx/search/cdx',
-                           params={'url': f'{entity.value}/*', 'output': 'json', 'fl': 'original',
-                                   'collapse': 'urlkey', 'limit': 400}, timeout=20).json()
-    except Exception as _e:
-        raise RuntimeError(f'wayback_urls unavailable: {_e} -- no pudimos comprobar') from _e
+    rows = W._get_json('Wayback CDX', 'http://web.archive.org/cdx/search/cdx',
+                       params={'url': f'{entity.value}/*', 'output': 'json', 'fl': 'original',
+                               'collapse': 'urlkey', 'limit': 400}, timeout=20)
     seen = set()
     for fila in (rows[1:] if isinstance(rows, list) else []):
         u = (fila[0] if isinstance(fila, list) else fila) or ''
@@ -313,11 +294,8 @@ def _t_asn_netblocks(entity, ctx):
     m = re.search(r'(?:AS)?(\d{1,10})', entity.value)
     if not m:
         return
-    try:
-        data = W.SESSION.get('https://stat.ripe.net/data/announced-prefixes/data.json',
-                           params={'resource': f'AS{m.group(1)}'}, timeout=15).json()
-    except Exception as _e:
-        raise RuntimeError(f'asn_netblocks unavailable: {_e} -- no pudimos comprobar') from _e
+    data = W._get_json('RIPEstat', 'https://stat.ripe.net/data/announced-prefixes/data.json',
+                       params={'resource': f'AS{m.group(1)}'}, timeout=15)
     prefixes = (((data or {}).get('data') or {}).get('prefixes') or [])
     seen = set()
     for p in prefixes:
@@ -339,7 +317,7 @@ def _t_reverse_ip(entity, ctx):
     text = r.text
     if 'API count exceeded' in text:
         raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
-    if 'error' in text.lower():
+    if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
         return   # sin vecinos / entrada invalida -> genuinamente vacio
     seen = set()
     for line in text.splitlines():
@@ -361,6 +339,8 @@ def _t_otx_passivedns(entity, ctx):
             timeout=15)
         if r.status_code in (401, 403):
             raise RuntimeError(f'OTX HTTP {r.status_code}: ahora pide API key -- no pudimos comprobar')
+        if r.status_code != 200:
+            raise RuntimeError(f'HTTP {r.status_code}')
         data = r.json()
     except Exception as _e:
         raise RuntimeError(f'otx_passivedns unavailable: {_e} -- no pudimos comprobar') from _e
@@ -377,14 +357,11 @@ def _t_otx_passivedns(entity, ctx):
 @transform(input='domain', outputs=('subdomain',), name='anubis_subdomains',
            description='Subdomains from the Anubis DB (jldc.me, keyless)')
 def _t_anubis_subdomains(entity, ctx):
-    try:
-        data = W.SESSION.get(f'https://jldc.me/anubis/subdomains/{entity.value}', timeout=12).json()
-    except Exception as _e:
-        raise RuntimeError(f'anubis unavailable: {_e} -- no pudimos comprobar') from _e
+    data = W._get_json('Anubis', f'https://jldc.me/anubis/subdomains/{entity.value}', timeout=12)
     seen = set()
     for s in (data if isinstance(data, list) else []):
         s = str(s).strip().lower().lstrip('*.')
-        if s.endswith(entity.value) and s != entity.value and s not in seen:
+        if s.endswith('.' + entity.value) and s not in seen:
             seen.add(s)
             ctx.emit('subdomain', s, label='subdomain (anubis)')
             if len(seen) >= 300:

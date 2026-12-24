@@ -11,8 +11,6 @@ obsidian_web siguen aplicando)."""
 import sys
 import base64
 import os
-import re
-import threading
 from core.transforms import transform
 
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
@@ -24,8 +22,10 @@ def _t_ip_rdap(entity, ctx):
     try:
         r = W.SESSION.get(f'https://rdap.org/ip/{entity.value}', timeout=12,
                         headers={'Accept': 'application/rdap+json'})
-        if r.status_code != 200:
+        if r.status_code == 404:
             return
+        if r.status_code != 200:
+            raise RuntimeError(f'HTTP {r.status_code}')
         d = r.json() or {}
     except Exception as _e:
         raise RuntimeError(f'ip_rdap unavailable: {_e} -- no pudimos comprobar') from _e
@@ -49,11 +49,8 @@ def _t_ip_rdap(entity, ctx):
 @transform(input='ip', outputs=('asn',), name='ripe_netinfo',
            description='Announcing ASN + prefix of the IP (RIPEstat, keyless) (F16 step 183)')
 def _t_ripe_netinfo(entity, ctx):
-    try:
-        d = (W.SESSION.get('https://stat.ripe.net/data/network-info/data.json',
-                         params={'resource': entity.value}, timeout=12).json() or {}).get('data', {})
-    except Exception as _e:
-        raise RuntimeError(f'ripestat unavailable: {_e} -- no pudimos comprobar') from _e
+    d = (W._get_json('RIPEstat', 'https://stat.ripe.net/data/network-info/data.json',
+                     params={'resource': entity.value}, timeout=12) or {}).get('data', {})
     if d.get('prefix'):
         entity.properties['prefix'] = d['prefix']
     for asn in (d.get('asns') or [])[:5]:
@@ -64,25 +61,13 @@ def _t_ripe_netinfo(entity, ctx):
            description='Registered typosquats via DNSTwister permutations (keyless) (F16 step 184)')
 def _t_dnstwister(entity, ctx):
     hexdom = entity.value.encode().hex()
-    try:
-        d = W.SESSION.get(f'https://dnstwister.report/api/fuzz/{hexdom}', timeout=12).json() or {}
-    except Exception as _e:
-        raise RuntimeError(f'dnstwister unavailable: {_e} -- no pudimos comprobar') from _e
+    d = W._get_json('dnstwister', f'https://dnstwister.report/api/fuzz/{hexdom}', timeout=12) or {}
     perms = [f['domain'] for f in d.get('fuzzy_domains', [])
              if f.get('domain') and f['domain'] != entity.value][:40]
-    registered, lock = {}, threading.Lock()
-    def _chk(dom):
-        out = W.run_tool(['dig', dom, 'A', '+short'], timeout=4)
-        ip = next((l.strip() for l in out.splitlines()
-                   if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', l.strip())), None)
-        if ip:
-            with lock:
-                registered[dom] = ip
-    ths = [threading.Thread(target=_chk, args=(p,)) for p in perms]
-    for t in ths: t.start()
-    for t in ths: t.join(timeout=8)
-    for dom, ip in registered.items():
-        e = ctx.emit('domain', dom, label='typosquat', resolves=ip)
+    for dom, ips in W._dig_lote(perms, 'A').items():
+        if not ips:
+            continue
+        e = ctx.emit('domain', dom, label='typosquat', resolves=ips[0])
         if e:
             e.tag('typosquat')
 
@@ -105,47 +90,43 @@ def _t_reverse_whois(entity, ctx):
     key = W._rotating_key('viewdns') or os.environ.get('VIEWDNS_KEY', '')
     if not key:
         raise RuntimeError('falta la API key -- NO se corrio, no es "sin resultados"')
-    try:
-        d = W.SESSION.get('https://api.viewdns.info/reversewhois/',
-                        params={'q': entity.value, 'apikey': key, 'output': 'json'}, timeout=12).json()
-        for reg in (d.get('response', {}) or {}).get('matches', [])[:50]:
-            dom = reg.get('domain')
-            if dom and dom != entity.value:
-                ctx.emit('domain', dom, label='same registrant')
-    except Exception as _e:
-        W.log.debug("reverse_whois unavailable: %s", _e)
+    d = W._get_json('ViewDNS', 'https://api.viewdns.info/reversewhois/',
+                    params={'q': entity.value, 'apikey': key, 'output': 'json'}, timeout=12)
+    for reg in (d.get('response', {}) or {}).get('matches', [])[:50]:
+        dom = reg.get('domain')
+        if dom and dom != entity.value:
+            ctx.emit('domain', dom, label='same registrant')
 
 
 @transform(input='domain', outputs=('domain', 'org'), name='rdap',
            description='Modern WHOIS (RDAP, no key): registrar, name servers, dates')
 def _t_rdap(entity, ctx):
-    try:
-        r = W.SESSION.get(f'https://rdap.org/domain/{entity.value}', timeout=12,
-                        headers={'Accept': 'application/rdap+json'})
-        if r.status_code != 200:
-            return
-        d = r.json()
-        for ent in d.get('entities', []):
-            if 'registrar' in (ent.get('roles') or []):
-                name, vc = None, ent.get('vcardArray')
-                if vc and len(vc) > 1:
-                    for campo in vc[1]:
-                        if campo and campo[0] == 'fn':
-                            name = campo[3]
-                if name:
-                    ctx.emit('org', name, label='registrar')
-        for ns in d.get('nameservers', []):
-            if ns.get('ldhName'):
-                ctx.emit('domain', ns['ldhName'], label='NS')
-        fechas = {e.get('eventAction'): (e.get('eventDate') or '')[:10] for e in d.get('events', [])}
-        if fechas.get('registration'):
-            entity.properties['created'] = fechas['registration']
-        if fechas.get('expiration'):
-            entity.properties['expira'] = fechas['expiration']
-        if d.get('status'):
-            entity.properties['status'] = d['status']
-    except Exception as _e:
-        W.log.debug("rdap unavailable: %s", _e)
+    r = W.SESSION.get(f'https://rdap.org/domain/{entity.value}', timeout=12,
+                    headers={'Accept': 'application/rdap+json'})
+    if r.status_code == 404:
+        return   # no registrado, o el TLD no tiene RDAP
+    if r.status_code != 200:
+        raise RuntimeError(f'RDAP HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json()
+    for ent in d.get('entities', []):
+        if 'registrar' in (ent.get('roles') or []):
+            name, vc = None, ent.get('vcardArray')
+            if vc and len(vc) > 1:
+                for campo in vc[1]:
+                    if campo and campo[0] == 'fn':
+                        name = campo[3]
+            if name:
+                ctx.emit('org', name, label='registrar')
+    for ns in d.get('nameservers', []):
+        if ns.get('ldhName'):
+            ctx.emit('domain', ns['ldhName'], label='NS')
+    fechas = {e.get('eventAction'): (e.get('eventDate') or '')[:10] for e in d.get('events', [])}
+    if fechas.get('registration'):
+        entity.properties['created'] = fechas['registration']
+    if fechas.get('expiration'):
+        entity.properties['expira'] = fechas['expiration']
+    if d.get('status'):
+        entity.properties['status'] = d['status']
 
 
 @transform(input='ip', outputs=(), name='ip_reputation',
@@ -329,7 +310,10 @@ def _t_hunter(entity, ctx):
                     params={'api-key': key, 'query': q, 'page': 1, 'page_size': 20}, timeout=12)
     if r.status_code != 200:
         raise RuntimeError(f'Hunter.how HTTP {r.status_code} -- no pudimos comprobar')
-    for m in ((r.json() or {}).get('data', {}) or {}).get('list', []):
+    d = r.json() or {}
+    if d.get('code') not in (200, None):   # la key mala llega como HTTP 200 con el fallo en el cuerpo
+        raise RuntimeError(f"Hunter.how code {d['code']} -- no pudimos comprobar")
+    for m in (d.get('data') or {}).get('list', []):
         p, dom = m.get('port'), m.get('domain')
         if p:
             ctx.emit('port', f"{entity.value}:{p}", label='hunter')
@@ -366,7 +350,10 @@ def _t_criminalip(entity, ctx):
                     params={'ip': entity.value}, headers={'x-api-key': key}, timeout=12)
     if r.status_code != 200:
         raise RuntimeError(f'Criminal IP HTTP {r.status_code} -- no pudimos comprobar')
-    for p in ((r.json() or {}).get('port', {}) or {}).get('data', []) or []:
+    d = r.json() or {}
+    if d.get('status') not in (200, None):   # la key mala llega como HTTP 200 con el fallo en el cuerpo
+        raise RuntimeError(f"Criminal IP status {d['status']} -- no pudimos comprobar")
+    for p in (d.get('port') or {}).get('data', []) or []:
         num = p.get('open_port_no') or p.get('port')
         if num:
             ctx.emit('port', f"{entity.value}:{num}", label='criminalip',

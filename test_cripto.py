@@ -8,6 +8,8 @@ from core.transforms import run_by_name
 
 
 class _R:
+    status_code = 200
+
     def __init__(self, text='', data=None):
         self.text = text
         self._data = data

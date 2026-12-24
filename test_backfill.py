@@ -63,6 +63,7 @@ def test_takeover(monkeypatch):
 def test_passivedns(monkeypatch):
     monkeypatch.setattr(ob._boveda, 'get', lambda s: 'k')
     class R:
+        status_code = 200
         def json(self):
             return {'data': [{'attributes': {'ip_address': '9.9.9.9', 'date': 1600000000}}]}
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
@@ -321,6 +322,8 @@ def test_person(monkeypatch):
 def test_darkweb_ahmia(monkeypatch):
     html = '<h4><a href="http://abc.onion/">Market</a></h4><h4><a href="http://xyz.onion/">Forum</a></h4>'
     class R:
+        status_code = 200
+        url = 'https://ahmia.fi/search/?q=algo'
         text = html
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
     prod, _, _ = _run_one('darkweb', 'person', 'algo')
@@ -329,6 +332,7 @@ def test_darkweb_ahmia(monkeypatch):
 
 
 def test_url_check_urlhaus(monkeypatch):
+    monkeypatch.setattr(ob, '_rotating_key', lambda s: 'k')
     monkeypatch.setattr(ob.SESSION, 'post',
                         lambda *a, **k: _Rj({'query_status': 'ok', 'threat': 'malware_download'}))
     _, e, _ = _run_one('url_check', 'url', 'http://malo.com/x')

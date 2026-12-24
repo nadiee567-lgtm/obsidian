@@ -25,7 +25,7 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
            description='Likely password wordlist from the case via AI (Ollama)')
 def _t_wordlist(entity, ctx):
     if not W.ia.available():
-        return
+        raise RuntimeError('Ollama no responde -- NO se genero la wordlist')
     contexto = json.dumps(ctx.store.to_dict(), default=str)[:3000]
     prompt = (f'From the OSINT of the target "{entity.value}", generate a wordlist of '
               f'likely passwords: names, dates, organization, combinations (name+year, '
@@ -37,7 +37,7 @@ def _t_wordlist(entity, ctx):
         raise RuntimeError(f'wordlist ia: {_e} -- no pudimos comprobar') from _e
     words = [w.strip() for w in resp.split('\n') if len(w.strip()) >= 6][:50]
     if not words:
-        return
+        raise RuntimeError('la IA no devolvio ninguna palabra (modelo no instalado?) -- NO se genero la wordlist')
     entity.properties['wordlist'] = words
     entity.properties['wordlist_total'] = len(words)
     try:
@@ -50,10 +50,15 @@ def _t_wordlist(entity, ctx):
         W.log.debug("wordlist save: %s", _e)
 
 
+def _coords(entity):
+    # metadata guarda el GPS en decimal ('+43.46, +11.88'); parse_gps solo lee grados/min/seg
+    return W._coords_of(entity) or parse_gps(entity.properties.get('gps', ''))
+
+
 @transform(input='url', outputs=('url',), name='chronolocation',
            description='Chronolocation by shadows: SunCalc/ShadowMap (Bellingcat technique) (F9 step 121)')
 def _t_chronolocation(entity, ctx):
-    coords = parse_gps(entity.properties.get('gps', ''))
+    coords = _coords(entity)
     enlaces = chronolocation_links(*(coords if coords else (None, None)))
     for herr, url in enlaces.items():
         ctx.emit('url', url, label=f'sun:{herr}', tool=herr)
@@ -62,7 +67,7 @@ def _t_chronolocation(entity, ctx):
 @transform(input='url', outputs=('url',), name='satellite',
            description='Satellite cross-check of the location (Google Earth/Sentinel/Bing) -- requires GPS (F9 step 122)')
 def _t_satellite(entity, ctx):
-    coords = parse_gps(entity.properties.get('gps', ''))
+    coords = _coords(entity)
     if not coords:
         return
     for herr, url in satellite_links(*coords).items():
@@ -82,7 +87,7 @@ def _t_ocr(entity, ctx):
     if not W._which('tesseract'):
         raise RuntimeError('tesseract no instalado -- NO se corrio, no es "sin resultados"')
     try:
-        r = W._fetch_seguro(entity.value, timeout=10, stream=True)
+        r = W._fetch_ok(entity.value, timeout=10, stream=True)
     except Exception as _e:
         raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin texto"')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.img') as f:
@@ -92,11 +97,17 @@ def _t_ocr(entity, ctx):
                 break
         fn = f.name
     try:
-        out = W.run_tool(['tesseract', fn, 'stdout', '-l', 'rus+chi_sim+eng'], timeout=25)
-        W._check_tool(out)
-        text = (out or '').strip()
-        if not text:
-            text = (W.run_tool(['tesseract', fn, 'stdout'], timeout=25) or '').strip()
+        # 2a pasada con el idioma por defecto: por si faltan los paquetes rus/chi_sim
+        for extra in (['-l', 'rus+chi_sim+eng'], []):
+            text = W._check_tool(W.run_tool(['tesseract', fn, 'stdout', *extra], timeout=25,
+                                            discard_stderr=True)).strip()
+            if text and text != '(no output)':
+                break
+        else:   # nada en stdout: stderr dice si no habia texto o si no pudo leer la imagen
+            text = ''
+            diag = W._check_tool(W.run_tool(['tesseract', fn, 'stdout'], timeout=25))
+            if re.search(r'\berror\b', diag, re.I):
+                raise RuntimeError(f'tesseract no pudo leer la imagen -- no es "sin texto": {diag[:200]}')
         if text:
             entity.properties['ocr'] = text[:1000]
             entity.tag('has-text')
@@ -116,8 +127,7 @@ def _t_onion_fetch(entity, ctx):
     if not url.startswith('http'):
         url = 'http://' + url
     if not W._tor_disponible():
-        entity.properties['tor'] = 'Tor unavailable (start the tor service)'
-        return
+        raise RuntimeError('Tor unavailable (start the tor service)')
     try:   # Tor esta activo: un fallo aqui es "no se pudo abrir el onion", no "vacio"
         r = W._fetch_tor(url)
     except Exception as _e:
@@ -138,8 +148,7 @@ def _t_onion_fetch(entity, ctx):
 def _t_telegram(entity, ctx):
     ok, res = W._tg_mensajes(entity.value)
     if not ok:
-        entity.properties['telegram'] = res
-        return
+        raise RuntimeError(res)
     tid, textos = res
     entity.properties['telegram_id'] = tid
     text = '\n'.join(textos)
@@ -155,8 +164,7 @@ def _t_telegram(entity, ctx):
 def _t_channel_leaks(entity, ctx):
     ok, res = W._tg_mensajes(entity.value, limite=100)
     if not ok:
-        entity.properties['channel_leaks'] = res
-        return
+        raise RuntimeError(res)
     _tid, textos = res
     hits = W.leak_matches(textos)
     if not hits:
@@ -175,8 +183,7 @@ def _t_channel_leaks(entity, ctx):
            description='Dark web search in Haystak (via Tor) -- .onion links (F10 step 129)')
 def _t_haystak(entity, ctx):
     if not W._tor_disponible():
-        entity.properties['haystak'] = 'requires Tor (start the tor service)'
-        return
+        raise RuntimeError('requires Tor (start the tor service)')
     from urllib.parse import quote as _q
     try:   # Tor activo: un fallo es "no se pudo buscar", no "sin resultados"
         r = W._fetch_tor(f'{W._HAYSTAK_ONION}/?q={_q(entity.value)}', timeout=30)
@@ -190,19 +197,18 @@ def _t_haystak(entity, ctx):
            description='Edit detection via Error Level Analysis (generates ELA image) (F9 step 126)')
 def _t_ela(entity, ctx):
     fn = W._download_image(entity.value)
-    if not fn:
-        return
     try:
         salida_dir = os.path.join(W.STATIC_DIR, 'ela')
         os.makedirs(salida_dir, exist_ok=True)
         nombre_img = f'{hashlib.md5(entity.value.encode()).hexdigest()[:10]}.png'
         max_diff = _ela(fn, os.path.join(salida_dir, nombre_img))
-        if max_diff is not None:
-            entity.properties['ela_img'] = f'/static/ela/{nombre_img}'
-            entity.properties['ela_max_diff'] = max_diff
-            entity.tag('ela-generated')
-            if max_diff >= 50:
-                entity.tag('review-edit')
+        if max_diff is None:
+            raise RuntimeError('no es una imagen legible (o falta Pillow) -- NO se analizo')
+        entity.properties['ela_img'] = f'/static/ela/{nombre_img}'
+        entity.properties['ela_max_diff'] = max_diff
+        entity.tag('ela-generated')
+        if max_diff >= 50:
+            entity.tag('review-edit')
     finally:
         try:
             os.unlink(fn)
@@ -214,13 +220,12 @@ def _t_ela(entity, ctx):
            description='Perceptual hash (dHash): groups the same image reused across profiles (F9 step 127)')
 def _t_phash(entity, ctx):
     fn = W._download_image(entity.value)
-    if not fn:
-        return
     try:
         h = _phash(fn)
-        if h:
-            entity.properties['phash'] = h
-            ctx.emit('hash', h, label='phash', hash_type='phash')
+        if not h:
+            raise RuntimeError('no es una imagen legible (o falta Pillow) -- NO se analizo')
+        entity.properties['phash'] = h
+        ctx.emit('hash', h, label='phash', hash_type='phash')
     finally:
         try:
             os.unlink(fn)

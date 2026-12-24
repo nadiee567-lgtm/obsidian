@@ -62,7 +62,9 @@ def _t_cve_lookup(entity, ctx):
     # Una sola request SIN filtro de severidad y filtramos HIGH+CRITICAL del lado
     # cliente (antes solo CRITICAL -> se perdian los HIGH), con cache TTL para no
     # agotar el limite keyless (5/30s) entre varias techs o al re-correr.
-    for v in W._nvd_cves(kw)[:30]:
+    for v in W._nvd_cves(kw):
+        if len(ctx.emitidas) >= 30:
+            break
         cve = v.get('cve', {}) or {}
         cid = cve.get('id')
         if not cid:
@@ -165,8 +167,10 @@ def _t_gravatar(entity, ctx):
     h = hashlib.md5(entity.value.strip().lower().encode()).hexdigest()
     try:
         r = W.SESSION.get(f'https://gravatar.com/{h}.json', timeout=8, headers={'User-Agent': 'OBSIDIAN'})
-        if r.status_code != 200:
+        if r.status_code == 404:
             return
+        if r.status_code != 200:
+            raise RuntimeError(f'HTTP {r.status_code}')
         prof = ((r.json() or {}).get('entry') or [{}])[0]
     except Exception as _e:
         raise RuntimeError(f'gravatar unavailable: {_e} -- no pudimos comprobar') from _e

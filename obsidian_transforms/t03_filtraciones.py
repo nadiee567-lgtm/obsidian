@@ -75,14 +75,17 @@ def _t_breaches_xon(entity, ctx):
 @transform(input='email', outputs=(), name='stealer_hudsonrock',
            description='Did the email come from an infostealer-infected machine? (HudsonRock, keyless)')
 def _t_stealer(entity, ctx):
-    # H4: HudsonRock responde 200 con un mensaje "infected"/"not infected". Un no-200
+    # H4: HudsonRock responde 200 con la lista `stealers`. El `message` no sirve: el del
+    # email limpio tambien dice "infected by an info-stealer" ("is not associated..."). Un no-200
     # es fallo de fuente -> 'error', no "no infectado" silencioso (falso negativo).
     r = W.SESSION.get('https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email',
                     params={'email': entity.value}, timeout=10)
     if r.status_code != 200:
         raise RuntimeError(f'HudsonRock HTTP {r.status_code} -- no pudimos comprobar')
-    msg = (r.json() or {}).get('message', '')
-    if 'infected by an info-stealer' in msg:
+    d = r.json() or {}
+    if 'stealers' not in d:
+        raise RuntimeError('HudsonRock: respuesta 200 sin campo stealers')
+    if d['stealers']:
         entity.tag('stealer-infected')
         entity.properties['stealer'] = 'yes (HudsonRock)'
 
@@ -154,7 +157,7 @@ def _t_intelx(entity, ctx):
         raise RuntimeError(f'Intelligence X HTTP {rs.status_code} (search) -- no pudimos comprobar')
     sid = (rs.json() or {}).get('id')
     if not sid:
-        return   # sin id de busqueda -> nada que recuperar (empty legitimo)
+        raise RuntimeError('Intelligence X no devolvio id de busqueda -- no pudimos comprobar')
     rr = W.SESSION.get('https://2.intelx.io/intelligent/search/result',
                      headers={'x-key': key}, params={'id': sid}, timeout=12)
     if rr.status_code != 200:
@@ -166,19 +169,11 @@ def _t_intelx(entity, ctx):
                        name=(rec.get('name') or '')[:120], bucket=rec.get('bucket', ''))
 
 
-@transform(input='email', outputs=('url',), name='pastes',
-           description='Paste monitoring: psbdmp + dorks to Pastebin/Ghostbin/etc (keyless) (F10 step 133)')
+@transform(input='email', outputs=(), name='pastes',
+           description='Paste search dorks: Pastebin/Ghostbin/Rentry/JustPaste (keyless) (F10 step 133)')
 def _t_pastes(entity, ctx):
     from urllib.parse import quote as _q
     q = entity.value
-    try:
-        d = W.SESSION.get(f'https://psbdmp.ws/api/v3/search/{_q(q)}', timeout=8).json() or {}
-        for p in (d.get('data') or [])[:10]:
-            pid = p.get('id')
-            if pid:
-                ctx.emit('url', f'https://pastebin.com/{pid}', label='paste', source='psbdmp')
-    except Exception as _e:
-        W.log.debug("psbdmp unavailable: %s", _e)
     entity.properties['paste_searches'] = [
         f'https://www.google.com/search?q={_q(f"{q} site:{sitio}")}'
         for sitio in ('pastebin.com', 'ghostbin.com', 'rentry.co', 'justpaste.it')]
@@ -193,13 +188,10 @@ def _t_stealer_domain(entity, ctx):
     if r.status_code != 200:
         raise RuntimeError(f'HudsonRock HTTP {r.status_code} -- no pudimos comprobar')
     d = r.json() or {}
-    data = d.get('data', d) or {}
-    emp = data.get('employees') or data.get('total_employees') or 0
-    usr = data.get('users') or data.get('total_users') or 0
-    if isinstance(emp, dict):
-        emp = emp.get('total', 0)
-    if isinstance(usr, dict):
-        usr = usr.get('total', 0)
+    # los conteos van en la raiz; `data` solo trae listas de URLs
+    if 'employees' not in d or 'users' not in d:
+        raise RuntimeError('HudsonRock: respuesta 200 sin employees/users')
+    emp, usr = d['employees'], d['users']
     if emp or usr:
         entity.properties['stealer_employees'] = emp
         entity.properties['stealer_users'] = usr

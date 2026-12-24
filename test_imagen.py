@@ -48,6 +48,8 @@ def test_search_facial_transform():
 
 
 class _FakeStream:
+    status_code = 200
+
     def iter_content(self, n):
         yield b'\xff\xd8fakeimage'
 

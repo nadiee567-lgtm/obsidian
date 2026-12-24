@@ -10,10 +10,11 @@ estos transforms vivian dentro del monolito (y los monkeypatch de los tests sobr
 obsidian_web siguen aplicando)."""
 import sys
 import datetime
+import html
 import os
 import re
-import subprocess
 import threading
+from urllib.parse import parse_qs
 from core.transforms import transform
 from core.imagen import reverse_links, facial_links
 
@@ -49,18 +50,16 @@ def _t_phone_dorks(entity, ctx):
     entity.properties['searches'] = {name: f'https://www.google.com/search?q={_q(q)}'
                                      for name, q in dorks.items()}
     key = W._rotating_key('numverify') or os.environ.get('NUMVERIFY_KEY', '')
-    if key:
-        try:
-            r = W.SESSION.get('http://apilayer.net/api/validate',
-                            params={'access_key': key, 'number': limpio}, timeout=8)
-            d = r.json() or {}
-            if d.get('valid'):
-                entity.properties['carrier'] = d.get('carrier', '')
-                entity.properties['line_type'] = d.get('line_type', '')
-                if d.get('country_name'):
-                    ctx.emit('country', d['country_name'], label='country')
-        except Exception as _e:
-            W.log.debug("numverify unavailable: %s", _e)
+    if key:   # si falla lanza: los dorks ya quedaron guardados
+        d = W._get_json('numverify', 'http://apilayer.net/api/validate',
+                        params={'access_key': key, 'number': limpio}, timeout=8) or {}
+        if 'valid' not in d:
+            raise RuntimeError('numverify rechazo la consulta -- no se comprobo el operador')
+        if d['valid']:
+            entity.properties['carrier'] = d.get('carrier', '')
+            entity.properties['line_type'] = d.get('line_type', '')
+            if d.get('country_name'):
+                ctx.emit('country', d['country_name'], label='country')
 
 
 @transform(input='domain', outputs=('domain',), name='typosquatting',
@@ -82,21 +81,13 @@ def _t_typosquatting(entity, ctx):
         variants.add(f'{name[:i] + name[i+1:]}.{ext}')
         variants.add(f'{name[:i] + name[i]*2 + name[i:]}.{ext}')
     variants.discard(dom)
-    registered, lock = {}, threading.Lock()
-    def _chk(v):
-        out = W.run_tool(['dig', v, 'A', '+short'], timeout=4)
-        ip = next((l.strip() for l in out.splitlines()
-                   if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', l.strip())), None)
-        if ip:
-            with lock:
-                registered[v] = ip
-    ths = [threading.Thread(target=_chk, args=(v,)) for v in list(variants)[:25]]
-    for t in ths:
-        t.start()
-    for t in ths:
-        t.join(timeout=12)
-    for v, ip in registered.items():
-        d = ctx.emit('domain', v, label='typosquat', resuelve=ip)
+    variants = sorted(v for v in variants if W._validate(v, 'domain'))
+    contestadas = W._dig_lote(variants[:W._DNS_LOTE_MAX], 'A')
+    entity.properties['typosquat_checked'] = f'{len(contestadas)} of {len(variants)}'
+    for v, ips in contestadas.items():
+        if not ips:
+            continue
+        d = ctx.emit('domain', v, label='typosquat', resuelve=ips[0])
         if d:
             d.tag('typosquat')
 
@@ -158,12 +149,12 @@ def _t_takeover(entity, ctx):
         raise RuntimeError('crt.sh devolvio cuerpo no-JSON (posible rate-limit) -- no "sin takeover"')
     subs = {s.strip().lstrip('*.') for cert in certs
             for s in cert.get('name_value', '').split('\n')
-            if s.strip().lstrip('*.').endswith(dom) and s.strip().lstrip('*.') != dom}
+            if s.strip().lstrip('*.').endswith('.' + dom)}
+    cnames = W._dig_lote(sorted(subs)[:W._DNS_LOTE_MAX], 'CNAME')
+    if subs:
+        entity.properties['takeover_checked'] = f'{len(cnames)} of {len(subs)}'
     vulnerables, lock = {}, threading.Lock()
-    def _chk(sub):
-        cname = W.run_tool(['dig', sub, 'CNAME', '+short'], timeout=4).strip()
-        if not cname:
-            return
+    def _chk(sub, cname):
         for service, fp in W._TAKEOVER_FP.items():
             if service in cname:
                 # registrar ANTES del fetch: si el fetch se cuelga (DNS lento) el hallazgo no se pierde
@@ -176,7 +167,7 @@ def _t_takeover(entity, ctx):
                 except Exception:
                     pass
                 return
-    ths = [threading.Thread(target=_chk, args=(s,)) for s in list(subs)[:20]]
+    ths = [threading.Thread(target=_chk, args=(s, rr[0])) for s, rr in cnames.items() if rr]
     for t in ths:
         t.start()
     for t in ths:
@@ -194,19 +185,16 @@ def _t_passivedns(entity, ctx):
     key = W._rotating_key('virustotal') or os.environ.get('VT_API_KEY', '')
     if not key:
         raise RuntimeError('falta la API key -- NO se corrio, no es "sin resultados"')
-    try:
-        r = W.SESSION.get(f'https://www.virustotal.com/api/v3/domains/{entity.value}/resolutions',
-                        headers={'x-apikey': key}, params={'limit': 20}, timeout=12)
-        for item in (r.json() or {}).get('data', []):
-            attr = item.get('attributes', {}) or {}
-            ip = attr.get('ip_address')
-            if ip:
-                date = attr.get('date')
-                visto = (datetime.datetime.fromtimestamp(date, datetime.timezone.utc)
-                         .strftime('%Y-%m-%d')) if date else ''
-                ctx.emit('ip', ip, label='pdns-historical', seen=visto)
-    except Exception as _e:
-        W.log.debug("passivedns unavailable: %s", _e)
+    d = W._get_json('VirusTotal', f'https://www.virustotal.com/api/v3/domains/{entity.value}/resolutions',
+                    headers={'x-apikey': key}, params={'limit': 20}, timeout=12) or {}
+    for item in d.get('data', []):
+        attr = item.get('attributes', {}) or {}
+        ip = attr.get('ip_address')
+        if ip:
+            date = attr.get('date')
+            visto = (datetime.datetime.fromtimestamp(date, datetime.timezone.utc)
+                     .strftime('%Y-%m-%d')) if date else ''
+            ctx.emit('ip', ip, label='pdns-historical', seen=visto)
 
 
 @transform(input='user', outputs=('credential', 'repo'), name='github_sec',
@@ -245,6 +233,8 @@ def _t_github_sec(entity, ctx):
             lambda f: _get(f'https://api.github.com/repos/{f}/commits?per_page=5'), fulls))
         pares = []   # (repo, sha) en orden estable
         for full, cr in zip(fulls, listados):
+            if cr.status_code == 409:   # repo vacio (sin commits): no es fallo de fuente
+                continue
             W._gh_raise_si_falla(cr, f' (commits de {full})')
             if cr.status_code != 200:
                 continue
@@ -282,12 +272,6 @@ def _t_github_sec(entity, ctx):
 def _t_person(entity, ctx):
     from urllib.parse import quote as _q
     name = entity.value
-    try:
-        d = W.SESSION.get(f'https://api.duckduckgo.com/?q={_q(name)}&format=json&no_html=1', timeout=8).json()
-        if d.get('AbstractText'):
-            entity.properties['summary'] = d['AbstractText'][:400]
-    except Exception as _e:
-        W.log.debug("person ddg: %s", _e)
     dorks = {'linkedin': f'"{name}" site:linkedin.com',
              'x': f'"{name}" site:twitter.com OR site:x.com',
              'contact': f'"{name}" email OR phone OR address',
@@ -296,35 +280,53 @@ def _t_person(entity, ctx):
              'facebook': f'"{name}" site:facebook.com'}
     entity.properties['searches'] = {k: f'https://www.google.com/search?q={_q(q)}'
                                      for k, q in dorks.items()}
+    # al final: si DuckDuckGo falla lanza, pero los dorks ya quedaron guardados
+    r = W.SESSION.get(f'https://api.duckduckgo.com/?q={_q(name)}&format=json&no_html=1', timeout=8)
+    if r.status_code >= 400:
+        raise RuntimeError(f'DuckDuckGo HTTP {r.status_code} -- sin resumen, no pudimos comprobar')
+    d = r.json()
+    if d.get('AbstractText'):
+        entity.properties['summary'] = d['AbstractText'][:400]
 
 
 @transform(input='person', outputs=('url',), name='darkweb',
            description='Dark web search (Ahmia, clearnet .onion index, no Tor) (keyless)')
 def _t_darkweb(entity, ctx):
     from urllib.parse import quote as _q
-    try:
-        r = W.SESSION.get(f'https://ahmia.fi/search/?q={_q(entity.value)}', timeout=12)
-        n = 0
-        for m in re.finditer(r'<h4[^>]*><a href="([^"]+)"[^>]*>([^<]+)</a>', r.text, re.DOTALL):
-            ctx.emit('url', m.group(1), label='onion', titulo=m.group(2).strip()[:80])
-            n += 1
-            if n >= 15:
-                break
-    except Exception as _e:
-        W.log.debug("darkweb ahmia: %s", _e)
+    r = W.SESSION.get(f'https://ahmia.fi/search/?q={_q(entity.value)}', timeout=12)
+    if r.status_code != 200:
+        raise RuntimeError(f'Ahmia HTTP {r.status_code} -- no pudimos comprobar')
+    if '/search' not in W.urlparse(r.url).path:   # rechaza la busqueda mandando a su portada
+        raise RuntimeError('Ahmia redirigio fuera de /search -- NO se busco')
+    n = 0
+    for m in re.finditer(r'<h4[^>]*><a href="([^"]+)"[^>]*>([^<]+)</a>', r.text, re.DOTALL):
+        href = html.unescape(m.group(1))
+        destino = parse_qs(W.urlparse(href).query).get('redirect_url')   # /search/redirect?...&redirect_url=
+        ctx.emit('url', destino[0] if destino else href, label='onion', titulo=m.group(2).strip()[:80])
+        n += 1
+        if n >= 15:
+            break
 
 
 @transform(input='url', outputs=(), name='url_check',
-           description='URL reputation in URLhaus (abuse.ch, CC0, keyless)')
+           description='URL reputation in URLhaus (abuse.ch, CC0, free key)')
 def _t_url_check(entity, ctx):
-    try:
-        d = W.SESSION.post('https://urlhaus-api.abuse.ch/v1/url/',
-                         data={'url': entity.value}, timeout=8).json() or {}
-        if d.get('query_status') == 'ok':
-            entity.properties['urlhaus'] = d.get('threat', 'listed')
-            entity.tag('malicious-url')
-    except Exception as _e:
-        W.log.debug("url_check urlhaus: %s", _e)
+    # H4: URLhaus ya exige Auth-Key (401 sin ella). 'no_results' = no catalogada (empty legitimo)
+    key = W._rotating_key('abusech') or os.environ.get('ABUSECH_KEY', '')
+    if not key:
+        raise RuntimeError('URLhaus requiere ABUSECH_KEY (free) -- la URL NO se comprobo')
+    r = W.SESSION.post('https://urlhaus-api.abuse.ch/v1/url/',
+                     data={'url': entity.value}, headers={'Auth-Key': key}, timeout=8)
+    if r.status_code != 200:
+        raise RuntimeError(f'URLhaus HTTP {r.status_code} -- no pudimos comprobar')
+    d = r.json() or {}
+    qs = d.get('query_status')
+    if qs == 'no_results':
+        return
+    if qs != 'ok':
+        raise RuntimeError(f'URLhaus query_status={qs}')
+    entity.properties['urlhaus'] = d.get('threat', 'listed')
+    entity.tag('malicious-url')
 
 
 @transform(input='url', outputs=('email',), name='render_js',
@@ -333,25 +335,22 @@ def _t_render_js(entity, ctx):
     url = entity.value
     if not url.startswith(('http://', 'https://')):
         url = 'https://' + url
-    if not W._public_url(url):
+    if not W._host_publico(url):
         return
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={'width': 1280, 'height': 900})
-            page.goto(url, timeout=20000, wait_until='networkidle')
-            entity.properties['render_title'] = page.title()
-            html_render = page.content()
-            browser.close()
-        for em in list(set(re.findall(
-                r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', html_render)))[:15]:
-            ctx.emit('email', em, label='in-render')
-    except Exception as _e:
-        W.log.debug("render_js: %s", _e)
+        raise RuntimeError('playwright no instalado -- NO se renderizo') from None
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={'width': 1280, 'height': 900})
+        page.goto(url, timeout=20000, wait_until='networkidle')
+        entity.properties['render_title'] = page.title()
+        html_render = page.content()
+        browser.close()
+    for em in list(set(re.findall(
+            r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', html_render)))[:15]:
+        ctx.emit('email', em, label='in-render')
 
 
 @transform(input='domain', outputs=('url',), name='exposed_files',
@@ -360,14 +359,15 @@ def _t_render_js(entity, ctx):
                        'you are authorized to test')
 def _t_exposed_files(entity, ctx):
     base = f'https://{entity.value}'
-    ok = 0   # H4: si NINGUNA ruta obtuvo respuesta, el host esta caido -> error,
-             # no "sin archivos expuestos". Una ruta suelta que falla solo se salta.
+    ok = 0   # H4: si NINGUNA ruta obtuvo respuesta (o un WAF contesta 403/429 a todo),
+             # no se reviso nada -> error. Una ruta suelta que falla solo se salta.
     for path in W._EXPOSED_PATHS:
         try:
             r = W._fetch_seguro(base + path, timeout=8)
         except Exception:
             continue
-        ok += 1
+        if r.status_code in (200, 404, 410):
+            ok += 1
         if r.status_code != 200:
             continue
         body = (r.text or '')[:4000]
@@ -381,7 +381,7 @@ def _t_exposed_files(entity, ctx):
         if u:
             u.tag('exposed-file')
     if ok == 0:
-        raise RuntimeError(f'{entity.value} no respondio en ninguna ruta -- host caido, no "sin archivos expuestos"')
+        raise RuntimeError(f'{entity.value} no respondio en ninguna ruta -- host caido o WAF bloqueando, no "sin archivos expuestos"')
 
 
 @transform(input='url', outputs=('credential',), name='secret_scan',
@@ -391,7 +391,7 @@ def _t_secret_scan(entity, ctx):
     # H4: si la pagina principal no baja -> error, no "sin secretos" (no se escaneo).
     # Los .js sueltos que fallen se saltan (best-effort, ya tenemos el HTML).
     try:
-        corpus = (W._fetch_seguro(entity.value, timeout=10).text or '')[:500000]
+        corpus = (W._fetch_ok(entity.value, timeout=10).text or '')[:500000]
     except Exception as _e:
         raise RuntimeError(f'no se pudo bajar {entity.value} -- no se escaneo, no "sin secretos": {_e}')
     for src in re.findall(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', corpus)[:8]:
@@ -415,12 +415,12 @@ def _t_secret_scan(entity, ctx):
 
 
 @transform(input='file', outputs=(), name='yara_bulk', local=True,
-           description='Scans a folder with YARA rules from ~/.obsidian/yara/*.yar (local only, one multithreaded pass)')
+           description='Scans a file or folder with YARA rules from ~/.obsidian/yara/*.yar (local only, one multithreaded pass)')
 def _t_yara_bulk(entity, ctx):
     import glob
     folder = os.path.abspath(entity.value)   # abs: una carpeta "-x" no se lee como flag
-    if not os.path.isdir(folder):
-        return   # no es una carpeta escaneable (vacio legitimo)
+    if not os.path.exists(folder):
+        raise RuntimeError(f'{folder} no existe -- NO se escaneo, no es "sin malware"')
     if not W._which('yara'):
         raise RuntimeError('yara no instalado -- NO se escaneo, no es "sin malware"')
     reglas = sorted(glob.glob(os.path.join(W.HOME, '.obsidian', 'yara', '*.yar')) + glob.glob('/etc/yara/*.yar'))
@@ -430,13 +430,20 @@ def _t_yara_bulk(entity, ctx):
     # (antes: un proceso por archivo recompilando todo, tope 200 archivos)
     out = W.run_tool(['yara', '-r', '-w', '-p', '4', *reglas, folder], timeout=600)
     W._check_tool(out)
-    if out.startswith('error'):
-        raise RuntimeError('yara no compilo las reglas: ' + out.splitlines()[0][:200])
-    findings = []
+    findings, saltados = [], 0
     for linea in out.splitlines():
+        if linea.startswith('error scanning'):   # un archivo ilegible: los demas SI se escanearon
+            saltados += 1
+            continue
+        if linea.startswith('error'):
+            raise RuntimeError('yara no compilo las reglas: ' + linea[:200])
         regla, _, archivo = linea.partition(' ')
         if archivo.startswith(folder):
             findings.append({'file': archivo, 'result': regla})
+    if saltados:
+        entity.properties['yara_no_leidos'] = saltados
+        if os.path.isfile(folder):
+            raise RuntimeError(f'yara no pudo leer {folder} -- NO se escaneo, no es "sin malware"')
     if findings:
         entity.properties['yara_hallazgos'] = findings[:50]
         entity.properties['yara_total'] = len(findings)

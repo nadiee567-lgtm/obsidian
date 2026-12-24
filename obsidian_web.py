@@ -10,7 +10,7 @@ from core.validacion import (_MODULE_TYPE, _validate,
                              _safe_target, _tool_arg_ok, _case_slug, _safe_case_path, _public_url,
                              _public_ip, pin_host)
 from core.registro import get_logger
-from core.modelo import Store, Entity, valid_type, TYPES
+from core.modelo import Store, Entity, valid_type, TYPES, host_tipo, normalize
 from core.transforms import REGISTRO, run_by_name, run_with_status, run_batch
 from core.migracion import migrate_case
 from core import grafo as _grafo
@@ -2209,34 +2209,70 @@ def api_run():
                    headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 
+def _get_json(fuente, url, **kw):
+    """GET -> JSON donde todo lo que no sea 200 LANZA (H4). El error de red sube sin la
+    URL: en varias APIs la key va en el query y acabaria en el log y en la UI."""
+    try:
+        r = SESSION.get(url, **kw)
+    except requests.RequestException as _e:
+        raise RuntimeError(f'{fuente}: {type(_e).__name__} -- no pudimos comprobar') from None
+    if r.status_code != 200:
+        raise RuntimeError(f'{fuente} HTTP {r.status_code} -- no pudimos comprobar')
+    return r.json()
+
+
+def _fetch_ok(url, **kw):
+    """_fetch_seguro que lanza con 4xx/5xx: una pagina 403/404 no es el objetivo."""
+    r = _fetch_seguro(url, **kw)
+    if r.status_code >= 400:
+        raise RuntimeError(f'HTTP {r.status_code}')
+    return r
+
+
+def _host_publico(url):
+    """False = host interno (guard SSRF, vacio intencional). Si no resuelve, LANZA:
+    _public_url da False en ambos casos y "no existe" no es "revisado y limpio"."""
+    if _public_url(url):
+        return True
+    socket.getaddrinfo(urlparse(url).hostname, None)
+    return False
+
+
 def _pivot_ips(campos):
     """Searches FOFA + Shodan by unified `campos` and returns the set of matching
-    IPs. Basis of the pivots (favicon, cert). Free cross-engine dedup (set)."""
-    ips = set()
+    IPs. Basis of the pivots (favicon, cert). Free cross-engine dedup (set).
+    Raises if NO engine answered (no key, bad key, 429): that is not "no matches"."""
+    ips, ok, fallos = set(), 0, []
     cred = _rotating_key('fofa') or os.environ.get('FOFA_KEY', '')
     if cred and ':' in cred:
         email, key = cred.split(':', 1)
         try:
             qb = base64.b64encode(_motor_query('fofa', campos).encode()).decode()
-            r = SESSION.get('https://fofa.info/api/v1/search/all',
-                            params={'email': email, 'key': key, 'qbase64': qb,
-                                    'fields': 'ip', 'size': 100}, timeout=12)
-            d = r.json() or {}
-            if not d.get('error'):
-                for row in d.get('results', []):
-                    ips.add(row[0] if isinstance(row, list) else row)
+            d = _get_json('FOFA', 'https://fofa.info/api/v1/search/all',
+                          params={'email': email, 'key': key, 'qbase64': qb,
+                                  'fields': 'ip', 'size': 100}, timeout=12) or {}
+            if d.get('error'):
+                raise RuntimeError(f"FOFA: {d.get('errmsg') or 'error'}")
+            for row in d.get('results', []):
+                ips.add(row[0] if isinstance(row, list) else row)
+            ok += 1
         except Exception as _e:
+            fallos.append(str(_e))
             log.debug("pivote fofa: %s", _e)
     skey = _rotating_key('shodan') or os.environ.get('SHODAN_API_KEY', '')
     if skey:
         try:
-            r = SESSION.get('https://api.shodan.io/shodan/host/search',
-                            params={'key': skey, 'query': _motor_query('shodan', campos)}, timeout=12)
-            for m in (r.json() or {}).get('matches', []):
+            d = _get_json('Shodan', 'https://api.shodan.io/shodan/host/search',
+                          params={'key': skey, 'query': _motor_query('shodan', campos)}, timeout=12) or {}
+            for m in d.get('matches', []):
                 if m.get('ip_str'):
                     ips.add(m['ip_str'])
+            ok += 1
         except Exception as _e:
+            fallos.append(str(_e))
             log.debug("pivote shodan: %s", _e)
+    if ok == 0:
+        raise RuntimeError('NO se pivoto: ' + ('; '.join(fallos) or 'falta API key de FOFA o Shodan'))
     return ips
 
 # A default framework favicon (nginx/Apache/WordPress welcome page) is served by
@@ -2253,18 +2289,59 @@ def _pastes_github(entity):
     GitHub token (in the vault)."""
     token = _rotating_key('github') or os.environ.get('GITHUB_TOKEN', '')
     if not token:
-        return
-    try:
-        d = SESSION.get('https://api.github.com/search/code',
-                        params={'q': f'"{entity.value}" (password OR secret OR api_key OR token)', 'per_page': 10},
-                        headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'},
-                        timeout=12).json()
-        n = d.get('total_count')
-        if n:
-            entity.properties['github_mentions'] = n
-            entity.tag('github-mentioned')
-    except Exception as _e:
-        log.debug("pastes_github unavailable: %s", _e)
+        raise RuntimeError('GitHub code search requiere GITHUB_TOKEN (free) -- NO se busco')
+    d = _get_json('GitHub code search', 'https://api.github.com/search/code',
+                  params={'q': f'"{entity.value}" (password OR secret OR api_key OR token)', 'per_page': 10},
+                  headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'},
+                  timeout=12)
+    n = d.get('total_count')
+    if n:
+        entity.properties['github_mentions'] = n
+        entity.tag('github-mentioned')
+
+
+def _dig(name, rtype, timeout=10):
+    """rdata de los registros `rtype` de `name`; [] = el DNS contesto que no hay
+    (NOERROR/NXDOMAIN). Todo lo demas LANZA. Sin `+short` a proposito: con SERVFAIL
+    imprime nada y sale con rc=0, igual que "no hay registro"."""
+    # '_' es legal en nombres DNS de servicio (_dmarc, default._domainkey): se valida
+    # la forma con '_'->'x' (sigue rechazando '-' inicial / metacaracteres / espacios)
+    if not _validate(name.replace('_', 'x'), 'domain'):
+        raise ValueError(f'invalid domain: {name!r}')
+    out = _check_tool(run_tool(['dig', name, rtype, '+noall', '+comments', '+answer'], timeout=timeout))
+    datos = []
+    for l in out.splitlines():
+        l = l.strip()
+        if not l or l.startswith(';') or l == '(no output)':
+            continue
+        m = re.fullmatch(r'\S+\s+\d+\s+IN\s+(\S+)\s+(.*)', l)
+        if m and m.group(1) != rtype:
+            continue   # el CNAME que precede a la respuesta
+        datos.append(m.group(2) if m else l)
+    st = re.search(r'->>HEADER<<-.*?status: (\w+)', out)
+    if (st.group(1) not in ('NOERROR', 'NXDOMAIN')) if st else not datos:
+        raise RuntimeError(f'dig {rtype} {name}: {st.group(1) if st else "DNS no respondio"} -- no pudimos comprobar')
+    return datos
+
+
+_DNS_LOTE_MAX = 100
+
+def _dig_lote(nombres, rtype):
+    """{nombre: rdata} de los que el DNS SI contesto (los demas faltan, para poder
+    decir "N de M"). Lanza si no contesto ninguno."""
+    from concurrent.futures import ThreadPoolExecutor
+    def _uno(n):
+        try:
+            return n, _dig(n, rtype, timeout=4)
+        except Exception as _e:
+            log.debug("dig lote: %s", _e)
+            return n, None
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        res = list(pool.map(_uno, nombres))
+    ok = {n: rr for n, rr in res if rr is not None}
+    if res and not ok:
+        raise RuntimeError(f'ninguna de las {len(res)} consultas DNS respondio -- no pudimos comprobar')
+    return ok
 
 
 def _dig_txt(name):
@@ -2272,20 +2349,9 @@ def _dig_txt(name):
     Si dig no esta, hace timeout o no llega a ningun DNS (';; connection timed out')
     LANZA: "no pude preguntar" no es lo mismo que "no hay registro" -- confundirlos
     pintaba 'spoofable' o guardaba el texto de error como si fuera un TXT."""
-    # '_' es legal en nombres DNS de servicio (_dmarc, default._domainkey): se valida
-    # la forma con '_'->'x' (sigue rechazando '-' inicial / metacaracteres / espacios)
-    if not _validate(name.replace('_', 'x'), 'domain'):
-        raise ValueError(f'invalid domain: {name!r}')
-    out = run_tool(['dig', name, 'TXT', '+short'], timeout=10)
-    if out.startswith('[Timeout') or out.startswith('[Error:'):
-        raise RuntimeError(f'dig TXT {name}: {out.strip("[]")}')
-    if out == '(no output)':
-        return []
-    lineas = [l.strip() for l in out.splitlines() if l.strip()]
-    if any(l.startswith(';;') for l in lineas):
-        raise RuntimeError(f'dig TXT {name}: DNS no respondio')
     # cada TXT puede venir partido en varios "trozos" entre comillas -> unir
-    return [''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', l)) or l.strip('"') for l in lineas]
+    return [''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', l)) or l.strip('"')
+            for l in _dig(name, 'TXT')]
 
 
 def _spoof_eval(domain):
@@ -2293,7 +2359,17 @@ def _spoof_eval(domain):
     si dig falla: el llamador decide (transform -> 'error'; legacy -> lo anota)."""
     spf = next((t for t in _dig_txt(domain) if t.lower().startswith('v=spf1')), '')
     dmarc = next((t for t in _dig_txt(f'_dmarc.{domain}') if t.lower().startswith('v=dmarc1')), '')
-    m = re.search(r'(?:^|;)\s*p\s*=\s*(\w+)', dmarc, re.I)
+    tag = 'p'
+    if not dmarc:
+        # RFC 7489 6.6.3: sin registro propio manda el del dominio organizacional (sp=, o p=)
+        org = normalize('domain', domain)
+        while host_tipo(org) == 'subdomain':
+            org = org.split('.', 1)[1]
+        if org != domain.lower():
+            dmarc = next((t for t in _dig_txt(f'_dmarc.{org}') if t.lower().startswith('v=dmarc1')), '')
+            if re.search(r'(?:^|;)\s*sp\s*=', dmarc, re.I):
+                tag = 'sp'
+    m = re.search(rf'(?:^|;)\s*{tag}\s*=\s*(\w+)', dmarc, re.I)
     politica = (m.group(1).lower() if m else '')
     spf_debil = bool(re.search(r'[+?]all\b', spf)) or not re.search(r'[-~]all\b|redirect=', spf)
     motivos = []
@@ -2309,38 +2385,35 @@ def _spoof_eval(domain):
 def _screenshot(entity):
     """Web capture with a headless browser (step 68). Does not capture internal
     hosts (_public_url). Saves the PNG in static and leaves the URL as a prop."""
-    if not _public_url('https://' + entity.value):
+    if not _host_publico('https://' + entity.value):
         return
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        log.debug("screenshot: playwright missing")
-        return
+        raise RuntimeError('playwright no instalado -- NO se capturo') from None
     shots = os.path.join(STATIC_DIR, 'screenshots')
     os.makedirs(shots, exist_ok=True)
     archivo = hashlib.md5(entity.value.encode()).hexdigest()[:12] + '.png'
-    try:
-        with sync_playwright() as p:
-            navegador = p.chromium.launch(headless=True)
-            pagina = navegador.new_page(viewport={'width': 1280, 'height': 800})
-            pagina.goto('https://' + entity.value, timeout=15000, wait_until='domcontentloaded')
-            pagina.screenshot(path=os.path.join(shots, archivo))
-            navegador.close()
-        entity.properties['screenshot'] = '/static/screenshots/' + archivo
-        entity.tag('has-screenshot')
-    except Exception as _e:
-        log.debug("screenshot failed: %s", _e)
+    with sync_playwright() as p:
+        navegador = p.chromium.launch(headless=True)
+        pagina = navegador.new_page(viewport={'width': 1280, 'height': 800})
+        pagina.goto('https://' + entity.value, timeout=15000, wait_until='domcontentloaded')
+        pagina.screenshot(path=os.path.join(shots, archivo))
+        navegador.close()
+    entity.properties['screenshot'] = '/static/screenshots/' + archivo
+    entity.tag('has-screenshot')
 
 
 def _nuclei(entity):
     """Vulnerability scan with nuclei templates (step 69). Public hosts only.
     Runs via run_tool (argv, no shell); medium+ severity so it does not drag on."""
-    if not _public_url('https://' + entity.value):
+    if not _host_publico('https://' + entity.value):
         return   # host interno: guard SSRF, no se escanea (vacio intencional)
     if not _which('nuclei'):
         raise RuntimeError('nuclei no instalado -- NO se escaneo, no es "sin vulnerabilidades"')
     out = run_tool(['nuclei', '-u', 'https://' + entity.value, '-jsonl', '-silent',
                     '-severity', 'medium,high,critical', '-timeout', '5'], timeout=150)
+    _check_tool(out)
     found = []
     for linea in out.splitlines():
         try:
@@ -2357,11 +2430,9 @@ def _nuclei(entity):
 
 def _http_probe(entity):
     """Probes a host over HTTP and enriches the entity. Uses _fetch_seguro:
-    does not probe internal IPs (SSRF) and revalidates redirects."""
-    try:
-        r = _fetch_seguro(entity.value, timeout=8, stream=False)
-    except Exception:
-        return
+    does not probe internal IPs (SSRF) and revalidates redirects. Unreachable
+    host -> raises (H4)."""
+    r = _fetch_seguro(entity.value, timeout=8, stream=False)
     entity.properties['http_status'] = r.status_code
     entity.properties['http_server'] = r.headers.get('Server', '?')
     powered = r.headers.get('X-Powered-By')
@@ -2386,11 +2457,9 @@ def _http_probe(entity):
 
 def _tech_detect(entity):
     """Lightweight technology fingerprint from the HTTP response (server,
-    powered-by, meta generator, common hints). Not Wappalyzer, but it works."""
-    try:
-        r = _fetch_seguro(entity.value, timeout=8, stream=False)
-    except Exception:
-        return set()
+    powered-by, meta generator, common hints). Not Wappalyzer, but it works.
+    Unreachable host -> raises (H4)."""
+    r = _fetch_seguro(entity.value, timeout=8, stream=False)
     techs = set()
     for cab in ('Server', 'X-Powered-By'):
         v = r.headers.get(cab)
@@ -2411,9 +2480,9 @@ def _tech_detect(entity):
 
 
 def _cvss_severity(cve):
-    """baseSeverity de un CVE del NVD (CVSS v3.1/v3.0/v2), en mayusculas o ''."""
+    """baseSeverity de un CVE del NVD (CVSS v3.1/v3.0/v4.0/v2), en mayusculas o ''."""
     m = cve.get('metrics', {}) or {}
-    for key in ('cvssMetricV31', 'cvssMetricV30', 'cvssMetricV2'):
+    for key in ('cvssMetricV31', 'cvssMetricV30', 'cvssMetricV40', 'cvssMetricV2'):
         arr = m.get(key) or []
         if arr:
             data = arr[0].get('cvssData', {}) or {}
@@ -2424,23 +2493,31 @@ def _cvss_severity(cve):
 
 _NVD_CACHE: dict = {}      # keyword -> (ts, vulnerabilities list)
 _NVD_TTL = 3600
+_NVD_PAGE = 200
 _nvd_lock = threading.Lock()
 
 def _nvd_cves(keyword):
     """NVD keyword search with a 1h TTL cache (trans #8): several `tech` entities (or
     a re-run) reuse results instead of each hitting NVD's keyless 5-req/30s limit,
     which was silently emptying results. A source failure (rate-limited / non-200)
-    raises -> the runner marks it 'error', not 'clean'. Only successes are cached."""
+    raises -> the runner marks it 'error', not 'clean'. Only successes are cached.
+    Newest first. shortcut: solo los ultimos _NVD_PAGE CVEs, paginar todo si se
+    necesita el historico (cada pagina cuesta 1 de las 5 peticiones/30s)."""
     now = time.time()
     with _nvd_lock:
         hit = _NVD_CACHE.get(keyword)
         if hit and now - hit[0] < _NVD_TTL:
             return hit[1]
-    r = SESSION.get('https://services.nvd.nist.gov/rest/json/cves/2.0',
-                    params={'keywordSearch': keyword, 'resultsPerPage': 20}, timeout=15)
-    if r.status_code != 200:
-        raise RuntimeError(f'NVD HTTP {r.status_code}')
-    vulns = r.json().get('vulnerabilities', [])
+    def _pagina(inicio):
+        # 'http_server' (nombre CPE) no aparece asi en las descripciones que busca NVD
+        return _get_json('NVD', 'https://services.nvd.nist.gov/rest/json/cves/2.0',
+                         params={'keywordSearch': keyword.replace('_', ' '),
+                                 'resultsPerPage': _NVD_PAGE, 'startIndex': inicio}, timeout=20)
+    d = _pagina(0)
+    total = d.get('totalResults') or 0
+    if total > _NVD_PAGE:   # NVD ordena del mas viejo al mas nuevo: los recientes van al final
+        d = _pagina(total - _NVD_PAGE)
+    vulns = d.get('vulnerabilities', [])[::-1]
     with _nvd_lock:
         _NVD_CACHE[keyword] = (now, vulns)
     return vulns
@@ -2449,13 +2526,16 @@ def _cpe_matches(configurations, kw):
     """True if `kw` is the vendor or product of any CPE in the config (trans #8).
     Parses the CPE structure (cpe:2.3:part:vendor:product:version:...) and matches
     those two fields exactly, instead of substring-searching a json.dumps blob --
-    which also matched version fields and JSON keys (false positives). Never raises."""
+    which also matched version fields and JSON keys (false positives). A multi-word
+    kw ('f5 nginx', from a CPE) matches if every word is in vendor+product. Never raises."""
     kw = (kw or '').lower()
+    palabras = set(re.split(r'[\s_]+', kw.strip()))
     for conf in configurations or []:
         for node in (conf.get('nodes') or []):
             for m in (node.get('cpeMatch') or []):
                 parts = (m.get('criteria') or '').lower().split(':')
-                if len(parts) > 4 and kw in (parts[3], parts[4]):
+                if len(parts) > 4 and (kw in (parts[3], parts[4]) or (
+                        len(palabras) > 1 and palabras <= set(f'{parts[3]}_{parts[4]}'.split('_')))):
                     return True
     return False
 
@@ -2639,11 +2719,11 @@ _HAYSTAK_ONION = ('http://haystak5njsmn2hqkewecpaxetahtwhsbsa64jom2k22z5afxhnpxf
 
 
 def _download_image(url):
-    """Downloads an image to a temp file (anti-SSRF). Returns the path or None."""
+    """Downloads an image to a temp file (anti-SSRF). Returns the path; raises if it fails."""
     try:
-        r = _fetch_seguro(url, timeout=10, stream=True)
-    except Exception:
-        return None
+        r = _fetch_ok(url, timeout=10, stream=True)
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo descargar ({_e}) -- NO se analizo') from _e
     with tempfile.NamedTemporaryFile(delete=False, suffix='.img') as f:
         for chunk in r.iter_content(8192):
             f.write(chunk)
@@ -2666,16 +2746,16 @@ _ES_ETH = re.compile(r'0x[a-fA-F0-9]{40}\Z')
 _RANSOM = {'addrs': None, 'ts': 0}
 
 def _ransom_addrs():
-    """Known ransomware addresses (Ransomwhere, CC0). 6h cache."""
+    """Known ransomware addresses (Ransomwhere, CC0). 6h cache. Raises if the feed
+    fails or comes empty: an empty set would mark every wallet as clean."""
     if _RANSOM['addrs'] is not None and time.time() - _RANSOM['ts'] < 21600:
         return _RANSOM['addrs']
-    try:
-        d = SESSION.get('https://api.ransomwhe.re/addresses', timeout=20).json() or {}
-        _RANSOM['addrs'] = {x.get('address') for x in d.get('result', []) if x.get('address')}
-        _RANSOM['ts'] = time.time()
-    except Exception as _e:
-        log.debug("ransomwhere unavailable: %s", _e)
-    return _RANSOM['addrs'] or set()
+    d = _get_json('Ransomwhere', 'https://api.ransomwhe.re/export', timeout=20) or {}
+    addrs = {x.get('address') for x in d.get('result', []) if x.get('address')}
+    if not addrs:
+        raise RuntimeError('Ransomwhere devolvio un feed vacio -- la wallet NO quedo "limpia"')
+    _RANSOM.update({'addrs': addrs, 'ts': time.time()})
+    return addrs
 
 
 _BLOCKLIST = {'nets': None, 'ts': 0}

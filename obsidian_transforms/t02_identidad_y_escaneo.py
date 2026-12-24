@@ -23,6 +23,8 @@ def _t_sherlock(entity, ctx):
         raise RuntimeError('sherlock no instalado -- NO se corrio, no es "sin resultados"')
     out = W.run_tool(['sherlock', entity.value, '--timeout', '5', '--print-found', '--no-color'], timeout=150)
     W._check_tool(out)
+    if 'Problem while attempting to access' in out:   # no bajo su lista de sitios
+        raise RuntimeError('sherlock no pudo cargar su lista de sitios -- NO se comprobo')
     for linea in out.splitlines():
         m = re.match(r'\[\+\]\s*(.+?):\s*(https?://\S+)', linea.strip())
         if m:
@@ -32,30 +34,41 @@ def _t_sherlock(entity, ctx):
 @transform(input='user', outputs=('email', 'repo'), name='github_user',
            description='User email and public repos on GitHub')
 def _t_github(entity, ctx):
-    try:
-        gh = W.SESSION.get(f'https://api.github.com/users/{entity.value}', timeout=8).json()
-        if not gh.get('login'):
-            return
-        if gh.get('email') and gh['email'] != 'hidden':
-            ctx.emit('email', gh['email'], label='github email')
-        repos = W.SESSION.get(f'https://api.github.com/users/{entity.value}/repos'
-                            '?per_page=10&sort=updated', timeout=8)
-        if repos.status_code == 200:
-            for repo in repos.json():
-                if repo.get('name'):
-                    ctx.emit('repo', repo['name'], label='repo',
-                               lenguaje=repo.get('language'), stars=repo.get('stargazers_count'))
-    except Exception as _e:
-        W.log.debug("github_usuario unavailable: %s", _e)
+    tok = W._rotating_key('github') or os.environ.get('GITHUB_TOKEN', '')
+    hdr = {'Authorization': f'token {tok}'} if tok else {}
+    r = W.SESSION.get(f'https://api.github.com/users/{entity.value}', headers=hdr, timeout=8)
+    W._gh_raise_si_falla(r, f' (usuario {entity.value})')
+    gh = r.json()
+    if not gh.get('login'):
+        return
+    if gh.get('email') and gh['email'] != 'hidden':
+        ctx.emit('email', gh['email'], label='github email')
+    repos = W.SESSION.get(f'https://api.github.com/users/{entity.value}/repos'
+                        '?per_page=10&sort=updated', headers=hdr, timeout=8)
+    W._gh_raise_si_falla(repos, f' (repos de {entity.value})')
+    if repos.status_code == 200:
+        for repo in repos.json():
+            if repo.get('name'):
+                ctx.emit('repo', repo['name'], label='repo',
+                           lenguaje=repo.get('language'), stars=repo.get('stargazers_count'))
+
+
+def _nmap(ip, *flags, timeout):
+    """nmap sobre UNA ip. Lanza si no llego a escanear: sin -6 rechaza IPv6 y un host
+    que filtra el ping sale como 'seems down' con rc=0, igual que "sin puertos"."""
+    if not W._which('nmap'):
+        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
+    out = W.run_tool(['nmap', *(['-6'] if ':' in ip else []), *flags, ip], timeout=timeout)
+    W._check_tool(out)
+    if re.search(r'Host seems down|\(0 hosts up\)|0 hosts scanned', out):
+        raise RuntimeError('nmap: el host no responde al ping (caido o filtra ICMP) -- NO se escanearon puertos')
+    return out
 
 
 @transform(input='ip', outputs=('port',), name='ports', local=True,
            description='Open ports and services (nmap top-20)')
 def _t_ports(entity, ctx):
-    if not W._which('nmap'):
-        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
-    out = W.run_tool(['nmap', '-T4', '--top-ports', '20', '-sV', '--open', entity.value], timeout=60)
-    W._check_tool(out)
+    out = _nmap(entity.value, '-T4', '--top-ports', '20', '-sV', '--open', timeout=60)
     for linea in out.splitlines():
         if '/tcp' not in linea and '/udp' not in linea:
             continue
@@ -71,10 +84,7 @@ def _t_ports(entity, ctx):
            description='Deep nmap: top-1000 ports + service/version + default NSE scripts (-sV -sC). '
                        'Emits detected services as tech (pivots to CVEs). Aim ONLY at hosts you are authorized to scan')
 def _t_deep_scan(entity, ctx):
-    if not W._which('nmap'):
-        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
-    out = W.run_tool(['nmap', '-T4', '-sV', '-sC', '--top-ports', '1000', '--open', entity.value], timeout=300)
-    W._check_tool(out)
+    out = _nmap(entity.value, '-T4', '-sV', '-sC', '--top-ports', '1000', '--open', timeout=300)
     for line in out.splitlines():
         if '/tcp' not in line and '/udp' not in line:
             continue
@@ -122,14 +132,11 @@ def _t_internetdb(entity, ctx):
 @transform(input='ip', outputs=('ip', 'port'), name='range_scan', local=True, third_party=True,
            description='Active scan of the /24 the IP belongs to: live hosts + open ports (nmap top-20). Aim ONLY at ranges you are authorized to scan')
 def _t_range_scan(entity, ctx):
-    if not W._which('nmap'):
-        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
     oct_ = entity.value.split('.')
     if len(oct_) != 4 or not all(o.isdigit() for o in oct_):
-        return
+        raise RuntimeError('range_scan solo soporta IPv4 -- NO se escaneo')
     cidr = f'{oct_[0]}.{oct_[1]}.{oct_[2]}.0/24'
-    out = W.run_tool(['nmap', '-T4', '--top-ports', '20', '--open', '-oG', '-', cidr], timeout=300)
-    W._check_tool(out)
+    out = _nmap(cidr, '-T4', '--top-ports', '20', '--open', '-oG', '-', timeout=300)
     for linea in out.splitlines():
         if not linea.startswith('Host:') or 'Ports:' not in linea:
             continue
@@ -153,13 +160,14 @@ def _t_range_scan(entity, ctx):
 def _t_holehe(entity, ctx):
     if not W._which('holehe'):
         raise RuntimeError('holehe no instalado -- NO se corrio, no es "sin resultados"')
-    out = W.run_tool(['holehe', '--only-used', '--no-color', entity.value], timeout=150)
+    out = W.run_tool(['holehe', '--no-color', entity.value], timeout=150)
     W._check_tool(out)
-    sites = set()
-    for line in out.splitlines():
-        m = re.match(r'\s*\[\+\]\s+([a-zA-Z0-9.-]+\.[a-z]{2,})\s*$', line)
-        if m:
-            sites.add(m.group(1).lower())
+    # tras el dominio puede venir " correo / telefono / FullName ..."
+    marcas = re.findall(r'^\s*\[([+x-])\]\s+([a-zA-Z0-9.-]+\.[a-z]{2,})(?=\s|$)', out, re.M)
+    sites = {s.lower() for k, s in marcas if k == '+'}
+    bloqueados = sum(k == 'x' for k, _ in marcas)
+    if not sites and bloqueados * 2 >= len(marcas):   # incluye 0 sitios revisados
+        raise RuntimeError(f'holehe: {bloqueados} de {len(marcas)} sitios con rate limit -- no pudimos comprobar')
     for site in sorted(sites):
         ctx.emit('platform', site, label='registered')
     if sites:
@@ -180,6 +188,8 @@ def _t_maigret(entity, ctx):
         if m and m.group(1) not in seen:
             seen.add(m.group(1))
             ctx.emit('url', m.group(1), label='maigret')
+    if not seen and 'Too many errors of type' in out:   # sale con rc=0
+        raise RuntimeError('maigret: demasiados errores de conexion -- NO se comprobo')
 
 
 @transform(input='domain', outputs=('email', 'subdomain'), name='theharvester',
@@ -201,6 +211,8 @@ def _t_theharvester(entity, ctx):
         hl = h.lower()
         if hl.endswith(dom) and _norm('subdomain', hl) != dom:
             ctx.emit('subdomain', hl, label='harvester')
+    if not ctx.emitidas and 'stopped early' in out:
+        raise RuntimeError('theHarvester: una fuente se corto y no hubo resultados -- no pudimos comprobar')
 
 
 @transform(input='hash', outputs=(), name='malwarebazaar', requires_key=True,
@@ -291,10 +303,11 @@ def _t_urlscan(entity, ctx):
     # H4: no-200 (429 rate-limit) -> error, no "sin escaneos" silencioso. Un 200 con
     # results vacio SI es vacio legitimo (dominio sin escaneos publicos).
     r = W.SESSION.get('https://urlscan.io/api/v1/search/',
-                    params={'q': f'domain:{entity.value}', 'size': 20}, timeout=12)
+                    params={'q': f'page.domain:{entity.value}', 'size': 20}, timeout=12)
     if r.status_code != 200:
         raise RuntimeError(f'urlscan HTTP {r.status_code} -- no pudimos comprobar')
     d = r.json() or {}
+    # page.domain: con domain: salen paginas ajenas que solo cargaron algo del objetivo
     for res in d.get('results') or []:
         page = res.get('page') or {}
         if page.get('ip'):
@@ -306,21 +319,14 @@ def _t_urlscan(entity, ctx):
 @transform(input='domain', outputs=('domain',), name='dns_mx',
            description='Mail servers of the domain (MX)')
 def _t_dns_mx(entity, ctx):
-    out = W.run_tool(['dig', entity.value, 'MX', '+short'], timeout=10)
-    for linea in out.splitlines():
-        linea = linea.strip().rstrip('.')
-        if not linea:
-            continue
-        host = linea.split()[-1]
-        if host:
+    for linea in W._dig(entity.value, 'MX'):
+        host = linea.split()[-1].rstrip('.')
+        if host:   # "0 ." (null MX, RFC 7505) = el dominio no recibe correo
             ctx.emit('domain', host, label='MX')
 
 
 @transform(input='domain', outputs=('domain',), name='dns_ns',
            description='Name servers of the domain (NS)')
 def _t_dns_ns(entity, ctx):
-    out = W.run_tool(['dig', entity.value, 'NS', '+short'], timeout=10)
-    for linea in out.splitlines():
-        host = linea.strip().rstrip('.')
-        if host:
-            ctx.emit('domain', host, label='NS')
+    for host in W._dig(entity.value, 'NS'):
+        ctx.emit('domain', host.rstrip('.'), label='NS')

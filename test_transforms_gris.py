@@ -517,11 +517,14 @@ def test_github_sec_paralelo_fallo_de_fuente_sigue_siendo_error(monkeypatch):
     assert status == 'error' and 'rate limit' in err.lower()
 
 
+_SIN_REGISTRO = ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1'
+
+
 def _fake_dig(tabla):
     def _rt(argv, *a, **k):
         if argv[0] != 'dig':
             return '(no output)'
-        v = tabla.get(argv[1], '(no output)')
+        v = tabla.get(argv[1], _SIN_REGISTRO)
         return v
     return _rt
 
@@ -663,6 +666,7 @@ def test_metadata_gps_decimal_llega_al_mapa(monkeypatch):
     from core.modelo import Entity
     from core.transforms import REGISTRO, run_with_status
     class R:
+        status_code = 200
         def iter_content(self, n):
             yield b'jpg'
     monkeypatch.setattr(ob, '_which', lambda c: True)
