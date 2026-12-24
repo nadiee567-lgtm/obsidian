@@ -21,8 +21,8 @@ import os
 import sys
 
 import importlib
-importlib.import_module('obsidian_web')  # side effect: registra los transforms en REGISTRO
-from core.modelo import Store, valid_type
+W = importlib.import_module('obsidian_web')  # side effect: registra los transforms en REGISTRO
+from core.modelo import Entity, Store, valid_type
 from core.transforms import REGISTRO, run_batch, run_with_status
 from core.correlacion import correlate, risk_score
 
@@ -53,6 +53,27 @@ def _err(msg):
     return 1
 
 
+def _preparar(a):
+    """Lo que la web valida antes de tocar la red: tipo/valor bien formados, nombre de
+    workspace valido y el perfil OPSEC del workspace (proxies/Tor/kill-switch). Sin esto
+    la CLI salia con la IP real aunque el caso tuviera perfil anonimo. '' = ok."""
+    if not valid_type(a.type):
+        return f"invalid type: {a.type}"
+    if not Entity(a.type, (a.value or '').strip()).well_formed():
+        return f"malformed value for {a.type}: {a.value}"
+    if a.workspace and not _gestor._path(a.workspace):
+        return f"invalid workspace name: {a.workspace}"
+    if a.workspace:
+        p = W._apply_opsec_profile(a.workspace)
+        if p.get('anonimo') and not W._anon_engaged():
+            return "workspace OPSEC profile requires anonymity but Tor is not available -- aborted"
+    try:
+        W._opsec_guard()
+    except ValueError as e:
+        return str(e)
+    return ''
+
+
 def cmd_transforms(a):
     ts = REGISTRO.applicable(a.type)
     if not ts:
@@ -67,8 +88,8 @@ def cmd_transforms(a):
 
 
 def cmd_run(a):
-    if not valid_type(a.type):
-        return _err(f"invalid type: {a.type}")
+    if (msg := _preparar(a)):
+        return _err(msg)
     store = _store(a.workspace)
     try:
         t = REGISTRO.by_name(a.transform)
@@ -90,8 +111,8 @@ def cmd_run(a):
 def cmd_recon(a):
     """Runs ALL applicable transforms IN PARALLEL (keyless, unless --with-keys)."""
     import time
-    if not valid_type(a.type):
-        return _err(f"invalid type: {a.type}")
+    if (msg := _preparar(a)):
+        return _err(msg)
     store = _store(a.workspace)
     store.create(a.type, a.value)
     ts = REGISTRO.para_recon(a.type, a.value, a.with_keys)
@@ -102,7 +123,11 @@ def cmd_recon(a):
     def _prog(name, n, hechas, total, status, error):
         if status == 'error':
             errores[name] = error
-    for name, n in sorted(run_batch(tasks, store, on_progreso=_prog)):
+    try:
+        res = run_batch(tasks, store, on_progreso=_prog)
+    except KeyboardInterrupt:
+        return _err("interrupted -- nothing saved (results merge at the end of the batch)")
+    for name, n in sorted(res):
         print(f"  {name:22} " + (f"ERROR {errores[name]}" if name in errores else f"+{n}"))
     _save(a.workspace, store)
     h = correlate(store)
@@ -110,7 +135,8 @@ def cmd_recon(a):
           f"risk {risk_score(h)}/100 · {len(errores)} failed · {time.time() - t0:.1f}s")
     for c in grafo.convergencias(store)[:3]:
         print(f"  ◆ {c['type']} {c['value']} <- " + ', '.join(p['value'] for p in c['desde']))
-    print(f"  next: obsidian insights -w {a.workspace}")
+    print(f"  next: obsidian insights -w {a.workspace}" if a.workspace
+          else "  (not saved: pass -w <workspace> to keep results)")
     return 0
 
 

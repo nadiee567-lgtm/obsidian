@@ -32,3 +32,15 @@ def test_export_workspace_inexistente():
 
 def test_report_workspace_inexistente():
     assert cli.main(['report', '-w', 'no-exists-zzz-999']) == 1
+
+
+def test_cli_rechaza_basura_y_respeta_opsec(monkeypatch, capsys):
+    """La CLI no validaba well_formed ni aplicaba el perfil OPSEC del workspace."""
+    llamadas = []
+    monkeypatch.setattr(cli, 'run_batch', lambda *a, **k: llamadas.append(1) or [])
+    assert cli.main(['recon', 'domain', 'no es dominio;rm', '-w', 'c1']) == 1
+    monkeypatch.setattr(cli.W, '_read_profiles', lambda: {'anon-ws': {'anonimo': True}})
+    monkeypatch.setattr(cli.W, '_tor_disponible', lambda: False)
+    assert cli.main(['recon', 'domain', 'example.com', '-w', 'anon-ws']) == 1
+    assert 'Tor' in capsys.readouterr().err and llamadas == []
+    cli.W._apply_opsec_profile('ningun-perfil')   # deja el estado global limpio
