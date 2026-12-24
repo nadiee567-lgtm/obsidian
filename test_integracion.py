@@ -480,3 +480,49 @@ def test_guard_remembers_target():
     assert r.status_code == 302 and '/login' in r.headers.get('Location', '')
     with c.session_transaction() as s:
         assert s.get('next') == '/v2'
+
+
+def test_recon_no_se_pierde_si_cambian_de_workspace(monkeypatch, tmp_path):
+    """Recon en A, abren B a media corrida: antes A y B quedaban vacios."""
+    import obsidian_web as ob
+    from core.workspaces import Manager
+    g = Manager(str(tmp_path))
+    g.create('caso-a'); g.create('caso-b')
+    monkeypatch.setattr(ob, '_gestor', g)
+    c = ob.app.test_client()
+    with c.session_transaction() as s:
+        s['auth'] = True
+    assert c.post('/api/v2/workspaces/open', json={'name': 'caso-a'}).status_code == 200
+
+    def batch_lento(tasks, store, lock=None, on_progreso=None):
+        c.post('/api/v2/workspaces/open', json={'name': 'caso-b'})   # cambio a mitad
+        store.create('ip', '93.184.216.34')
+        return [('x', 1)]
+    monkeypatch.setattr(ob, 'run_batch', batch_lento)
+    monkeypatch.setattr(ob.REGISTRO, 'para_recon', lambda *a, **k: [])
+    r = c.post('/api/v2/recon', json={'type': 'domain', 'value': 'example.com'})
+    assert r.status_code == 200 and r.get_json()['workspace'] == 'caso-a'
+    assert g.load('caso-a').find('ip', '93.184.216.34') is not None
+    assert g.load('caso-b').find('ip', '93.184.216.34') is None
+    ob._activar(ob.Store(), None)
+
+
+def test_transform_lento_no_retiene_el_lock_global(monkeypatch):
+    """Una fuente colgada retenia _almacen_lock y congelaba toda la app."""
+    import obsidian_web as ob
+    from core.transforms import Transform
+    visto = {}
+    import threading
+    def _probar():   # otro hilo: el RLock deja re-entrar al mismo
+        visto['libre'] = ob._almacen_lock.acquire(timeout=1)
+        if visto['libre']:
+            ob._almacen_lock.release()
+    def lento(e, ctx):
+        h = threading.Thread(target=_probar); h.start(); h.join()
+        ctx.emit('ip', '93.184.216.34')
+    t = Transform('lento_prueba', 'domain', ('ip',), lento)
+    monkeypatch.setattr(ob.REGISTRO, 'by_name', lambda n: t)
+    monkeypatch.setattr(ob, '_store', ob.Store())
+    produced, st, _ = ob._run_transform_internal('domain', 'example.com', 'lento_prueba')
+    assert visto['libre'] and st == 'ok'
+    assert ob._store.find('ip', '93.184.216.34') is not None

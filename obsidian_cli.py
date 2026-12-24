@@ -59,7 +59,8 @@ def _preparar(a):
     la CLI salia con la IP real aunque el caso tuviera perfil anonimo. '' = ok."""
     if not valid_type(a.type):
         return f"invalid type: {a.type}"
-    if not Entity(a.type, (a.value or '').strip()).well_formed():
+    v = (a.value or '').strip()
+    if not v or v.startswith('-') or not Entity(a.type, v).well_formed():
         return f"malformed value for {a.type}: {a.value}"
     if a.workspace and not _gestor._path(a.workspace):
         return f"invalid workspace name: {a.workspace}"

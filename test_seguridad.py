@@ -420,3 +420,18 @@ def test_pin_host_usa_punycode():
     from core.validacion import pin_host, _pin
     with pin_host('bücher.example', 443, '93.184.216.34'):
         assert ('xn--bcher-kva.example', 443) in _pin.map
+
+
+def test_recon_rechaza_valores_que_parecen_flags(monkeypatch):
+    """'-oN/tmp/pwn' en recon llegaba a nmap como flag; valor vacio daba 500."""
+    import obsidian_web as ob
+    llamadas = []
+    monkeypatch.setattr(ob, 'run_batch', lambda *a, **k: llamadas.append(a) or [])
+    c = ob.app.test_client()
+    with c.session_transaction() as s:
+        s['auth'] = True
+    for url in ('/api/v2/recon', '/api/v2/recon_async'):
+        for t, v in (('ip', '-oN/tmp/pwn'), ('email', '-a@b.com'), ('domain', '')):
+            r = c.post(url, json={'type': t, 'value': v})
+            assert r.status_code == 400, (url, t, v, r.status_code)
+    assert llamadas == []

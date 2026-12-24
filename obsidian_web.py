@@ -2685,6 +2685,26 @@ def api_v2_transforms(type):
 
 _almacen_lock = threading.RLock()
 
+def _correr_aislado(seed, fn):
+    """Corre fn(store_local, seed_local) -- la parte de RED -- fuera de _almacen_lock, en
+    un Store aislado, y luego mezcla en el caso que estaba activo al empezar. Antes se
+    retenia el lock durante la red: una fuente colgada congelaba toda la app.
+    Devuelve (store, ws, lo_que_devuelva_fn)."""
+    with _almacen_lock:
+        store, ws = _store, _ws_activo
+        viva = store.find(seed.type, seed.value)
+        if viva is not None:   # copia: el transform ve las properties ya conocidas
+            seed = Entity.from_dict(viva.to_dict())
+    local = Store()
+    out = fn(local, local.add(seed))
+    with _almacen_lock:
+        for e in local.entities:
+            store.add(e)
+        for r in local.relations:
+            store.relate(r.source, r.target, r.label)
+    return store, ws, out
+
+
 def _run_transform_internal(type, value, name):
     """Runs a transform and persists (autosave). Shared by /run and the monitor.
     Raises ValueError/KeyError on bad input/unknown transform; a FAILURE of the
@@ -2694,7 +2714,7 @@ def _run_transform_internal(type, value, name):
     if not valid_type(type):
         raise ValueError('invalid entity type')
     seed = Entity(type, (value or '').strip())
-    if not seed.well_formed():
+    if not seed.well_formed() or seed.value.startswith('-'):
         raise ValueError(f'malformed value for {type}')
     tr = REGISTRO.by_name(name)
     if tr is None:
@@ -2705,13 +2725,17 @@ def _run_transform_internal(type, value, name):
     _request_hygiene()
     _jitter()
     _record_footprint(name, type, value)
+    res = {}
+    def _uno(loc, sd):
+        res['r'] = run_with_status(tr, sd, loc)
+        return res['r'][0]
+    store, ws, _ = _correr_aislado(seed, _uno)
+    produced, status, error = res['r']
     with _almacen_lock:
-        seed = _store.add(seed)
-        produced, status, error = run_with_status(tr, seed, _store)
-        if _ws_activo:
+        if ws:
             try:
-                _gestor.save(_ws_activo, _store)
-                _gestor.record(_ws_activo, name, value, len(produced))
+                _gestor.save(ws, store)
+                _gestor.record(ws, name, value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
     return produced, status, error
@@ -2746,7 +2770,7 @@ def api_v2_scratch():
     if not valid_type(tp):
         return _error('invalid entity type', 400)
     seed = Entity(tp, (d.get('value', '') or '').strip())
-    if not seed.well_formed():
+    if not seed.well_formed() or seed.value.startswith('-'):
         return _error(f'malformed value for {tp}', 400)
     tmp = Store()
     seed = tmp.add(seed)
@@ -2908,23 +2932,32 @@ def api_v2_recon():
     value = (d.get('value', '') or '').strip()
     if not valid_type(type):
         return _error('invalid entity type', 400)
+    # igual que /run: sin esto '-oN/tmp/x' llegaba a nmap como flag (inyeccion de argumentos)
+    try:
+        # '-' inicial: email/phone/person lo aceptan y llegaria a holehe/nmap como flag
+        ok = Entity(type, value).well_formed() and not value.startswith('-')
+    except ValueError:   # valor vacio: antes 500 en recon y 'hecho' falso en async
+        ok = False
+    if not ok:
+        return _error(f'malformed value for {type}', 400)
     con_keys = bool(d.get('con_keys'))
-    with _almacen_lock:
-        _store.create(type, value)
+    with _almacen_lock:   # caso fijado al inicio: si abren otro a media corrida no se pierde
+        store, ws = _store, _ws_activo
+        store.create(type, value)
     ts = REGISTRO.para_recon(type, value, con_keys)
     tasks = [(type, value, t.name) for t in ts]
     errores = {}
     def _prog(name, n, hechas, total, status, error):
         if status == 'error':
             errores[name] = error
-    res = run_batch(tasks, _store, lock=_almacen_lock, on_progreso=_prog)
-    if _ws_activo:
+    res = run_batch(tasks, store, lock=_almacen_lock, on_progreso=_prog)
+    if ws:
         with _almacen_lock:
             try:
-                _gestor.save(_ws_activo, _store)
+                _gestor.save(ws, store)
             except Exception as _e:
                 log.warning("autosave recon failed: %s", _e)
-    return jsonify({'results': res, 'errors': errores, 'total_entities': len(_store), 'workspace': _ws_activo})
+    return jsonify({'results': res, 'errors': errores, 'total_entities': len(store), 'workspace': ws})
 
 _tareas = TaskManager()
 
@@ -2937,27 +2970,38 @@ def api_v2_recon_async():
     value = (d.get('value', '') or '').strip()
     if not valid_type(type):
         return _error('invalid entity type', 400)
+    # igual que /run: sin esto '-oN/tmp/x' llegaba a nmap como flag (inyeccion de argumentos)
+    try:
+        # '-' inicial: email/phone/person lo aceptan y llegaria a holehe/nmap como flag
+        ok = Entity(type, value).well_formed() and not value.startswith('-')
+    except ValueError:   # valor vacio: antes 500 en recon y 'hecho' falso en async
+        ok = False
+    if not ok:
+        return _error(f'malformed value for {type}', 400)
     con_keys = bool(d.get('con_keys'))
+
+    with _almacen_lock:   # caso fijado al lanzar (ver api_v2_recon)
+        store, ws = _store, _ws_activo
 
     def trabajo(emit):
         with _almacen_lock:
-            _store.create(type, value)
+            store.create(type, value)
         ts = REGISTRO.para_recon(type, value, con_keys)
         tasks = [(type, value, t.name) for t in ts]
         emit({'type': 'inicio', 'total': len(tasks)})
 
         def prog(name, n, hechas, total, status='ok', error=None):
             emit({'type': 'progreso', 'transform': name, 'nuevas': n,
-                  'hechas': hechas, 'total': total, 'entities': len(_store),
+                  'hechas': hechas, 'total': total, 'entities': len(store),
                   'status': status, 'error': error})
-        res = run_batch(tasks, _store, lock=_almacen_lock, on_progreso=prog)
-        if _ws_activo:
+        res = run_batch(tasks, store, lock=_almacen_lock, on_progreso=prog)
+        if ws:
             with _almacen_lock:
                 try:
-                    _gestor.save(_ws_activo, _store)
+                    _gestor.save(ws, store)
                 except Exception as _e:
                     log.warning("autosave recon_async: %s", _e)
-        return {'results': res, 'total_entities': len(_store)}
+        return {'results': res, 'total_entities': len(store)}
 
     return jsonify({'job_id': _tareas.create(trabajo)})
 
@@ -3053,36 +3097,44 @@ def api_v2_graph_path():
     """Camino mas corto entre ?a=<id>&b=<id> (sin direccion)."""
     return jsonify({'camino': _grafo.camino(_store, request.args.get('a', ''), request.args.get('b', ''))})
 
+def _activar(store, ws):
+    """Cambia el caso activo de forma atomica (store + nombre juntos) y para el monitor:
+    seguia corriendo sobre el caso anterior y escribia/alertaba en el nuevo."""
+    global _store, _ws_activo
+    with _almacen_lock:
+        _store, _ws_activo = store, ws
+    if _monitor and _monitor.active:
+        _monitor.stop()
+
+
 @app.route('/api/v2/workspaces', methods=['GET', 'POST', 'DELETE'])
 def api_v2_workspaces():
     """Workspace CRUD (F3 step 44). Each one is an isolated SQLite case."""
-    global _store, _ws_activo
     if request.method == 'GET':
         return jsonify({'workspaces': _gestor.list_ws(), 'active': _ws_activo})
     name = (request.json or {}).get('name', '')
     if request.method == 'POST':
         try:
-            _store = _gestor.create(name)
+            nuevo = _gestor.create(name)
         except ValueError as e:
             return _error(str(e), 400)
-        _ws_activo = _case_slug(name)
+        _activar(nuevo, _case_slug(name))
         return jsonify({'ok': True, 'active': _ws_activo})
     if request.method == 'DELETE':
         _gestor.delete(name)
         if _ws_activo == _case_slug(name):
-            _store, _ws_activo = Store(), None
+            _activar(Store(), None)
         return jsonify({'ok': True, 'active': _ws_activo})
 
 @app.route('/api/v2/workspaces/open', methods=['POST'])
 def api_v2_workspace_abrir():
     """Loads a workspace into memory and makes it the active one (F3 step 45)."""
-    global _store, _ws_activo
     name = (request.json or {}).get('name', '')
     try:
-        _store = _gestor.load(name)
+        cargado = _gestor.load(name)
     except KeyError:
         return _error('workspace not found', 404)
-    _ws_activo = _case_slug(name)
+    _activar(cargado, _case_slug(name))
     _apply_opsec_profile(_ws_activo)
     return jsonify({'ok': True, 'active': _ws_activo, 'total_entities': len(_store)})
 
@@ -3326,28 +3378,28 @@ def api_v2_playbook():
     value = (d.get('value') or '').strip()
     try:
         seed = Entity(pb['input'], value)
-        if not seed.well_formed():
+        if not seed.well_formed() or value.startswith('-'):
             return _error(f'malformed {pb["input"]}: {value}', 400)
         _opsec_guard()
     except ValueError as e:
         return _error(str(e), 400)
     from core.transforms import Machine, Runner
     machine = Machine(name=pb['name'], steps=tuple(pb['steps']))
-    with _almacen_lock:
-        _request_hygiene()
-        if _PROXIES['pool']:
-            _rotate_proxy()
-        seed = _store.add(seed)
-        produced = Runner(_store).run_machine(machine, seed)
-        _record_footprint(f"playbook:{pb['name']}", pb['input'], value)
-        if _ws_activo:
+    _request_hygiene()
+    if _PROXIES['pool']:
+        _rotate_proxy()
+    _record_footprint(f"playbook:{pb['name']}", pb['input'], value)
+    # red fuera del lock (Store aislado), igual que _run_transform_internal
+    store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd))
+    if ws:
+        with _almacen_lock:
             try:
-                _gestor.save(_ws_activo, _store)
-                _gestor.record(_ws_activo, f"playbook:{pb['name']}", value, len(produced))
+                _gestor.save(ws, store)
+                _gestor.record(ws, f"playbook:{pb['name']}", value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
     return jsonify({'playbook': pb['name'], 'produced': len(produced),
-                    'total_entities': len(_store), 'workspace': _ws_activo})
+                    'total_entities': len(store), 'workspace': ws})
 
 def _guess_type(v):
     v = v.strip()
@@ -3701,23 +3753,23 @@ def _webhook_execute(token):
     value = (d.get('value') or d.get('target') or '').strip()
     try:
         seed = Entity(pb['input'], value)
-        if not seed.well_formed():
+        if not seed.well_formed() or value.startswith('-'):
             return _error(f'malformed {pb["input"]}: {value}', 400)
         _opsec_guard()
     except ValueError as e:
         return _error(str(e), 400)
     from core.transforms import Machine, Runner
-    with _almacen_lock:
-        seed = _store.add(seed)
-        produced = Runner(_store).run_machine(Machine(name=pb['name'], steps=tuple(pb['steps'])), seed)
-        if _ws_activo:
+    machine = Machine(name=pb['name'], steps=tuple(pb['steps']))
+    store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd))
+    if ws:
+        with _almacen_lock:
             try:
-                _gestor.save(_ws_activo, _store)
-                _gestor.record(_ws_activo, f"webhook:{pb['name']}", value, len(produced))
+                _gestor.save(ws, store)
+                _gestor.record(ws, f"webhook:{pb['name']}", value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
     return jsonify({'ok': True, 'playbook': pb['name'], 'produced': len(produced),
-                    'total_entities': len(_store)})
+                    'total_entities': len(store)})
 
 @app.route('/api/v2/webhook/run', methods=['POST'])
 def api_v2_webhook_run_hdr():
