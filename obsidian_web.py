@@ -256,7 +256,10 @@ def _ws_origin_ok():
 
 @app.before_request
 def _require_auth():
-    if request.path in _PUBLIC_PATHS or request.path.startswith(_PUBLIC_PREFIXES):
+    # /static/ es publico (assets del login), pero ela/ y screenshots/ son evidencia del
+    # caso con nombres derivados del objetivo: esas piden login
+    privado = request.path.startswith(('/static/ela/', '/static/screenshots/'))
+    if not privado and (request.path in _PUBLIC_PATHS or request.path.startswith(_PUBLIC_PREFIXES)):
         return
     # 'epoch' ausente = cookie emitida antes de este cambio (o tests); se acepta
     if session.get('auth') and session.get('epoch', _epoch()) == _epoch():
@@ -449,6 +452,8 @@ def _check_tool(out):
         raise RuntimeError(f'tool failed -- NO se corrio bien: {head[:200]}')
     return out
 
+_FETCH_MAX = 25 * 2**20
+
 def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True):
     """GET that closes SSRF: validates that EVERY hop points to a public IP. It
     follows redirects manually and revalidates each one (a public site can
@@ -467,10 +472,20 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True):
         p = urlparse(url)
         port = p.port or (443 if p.scheme == 'https' else 80)
         with pin_host(p.hostname, port, ip):
-            r = SESSION.get(url, timeout=timeout, stream=stream, allow_redirects=False, verify=verify)
+            r = SESSION.get(url, timeout=timeout, stream=True, allow_redirects=False, verify=verify)
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('Location'):
+            r.close()
             url = urljoin(url, r.headers['Location'])
             continue
+        if not stream:   # tope: un objetivo hostil mandaba 80 MB y se cargaban enteros
+            with pin_host(p.hostname, port, ip):
+                datos = b''
+                for trozo in r.iter_content(65536):
+                    datos += trozo
+                    if len(datos) > _FETCH_MAX:
+                        r.close()
+                        raise ValueError(f'response too large (> {_FETCH_MAX // 2**20} MB)')
+            r._content = datos
         return r
     raise ValueError('Too many redirects')
 
@@ -2041,7 +2056,8 @@ def manifest():
 
 @app.route('/icon-<size>.png')
 def icon(size):
-    sz = int(size.replace('x','').split('.')[0]) if size[0].isdigit() else 192
+    # ruta publica: sin tope, /icon-99999.png pedia un PNG gigante a rsvg-convert
+    sz = int(size) if size.isdigit() and 16 <= int(size) <= 1024 else 192
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{sz}" height="{sz}" viewBox="0 0 100 100">
   <rect width="100" height="100" fill="#0a0a0e"/>
   <polygon points="50,10 90,30 90,70 50,90 10,70 10,30" fill="#16161c" stroke="#d99a4e" stroke-width="3"/>
@@ -3191,6 +3207,7 @@ _OPSEC = {'anonimo': False}
 def _set_anonimo(on):
     _OPSEC['anonimo'] = bool(on)
     SESSION.proxies = {'http': TOR_PROXY, 'https': TOR_PROXY} if on else {}
+    SESSION.cookies.clear()   # cookies de la IP real no deben viajar por Tor (y al reves)
 
 _FOOTPRINT = []
 
@@ -3297,6 +3314,7 @@ def _rotate_proxy():
     p = pool[_PROXIES['i'] % len(pool)]
     _PROXIES['i'] += 1
     SESSION.proxies = {'http': p, 'https': p}
+    SESSION.cookies.clear()   # una cookie compartida enlazaria las salidas del pool
     return p
 
 @app.route('/api/v2/opsec/proxies', methods=['GET', 'POST', 'DELETE'])
@@ -3335,6 +3353,7 @@ def _apply_opsec_profile(ws):
     """Isolates the case with its own network identity: applies the workspace's
     OPSEC profile (persona, proxies, anonymous, hygiene, jitter)."""
     p = _read_profiles().get(ws, {})
+    SESSION.cookies.clear()   # cada caso con su identidad: sin cookies del caso anterior
     _OPSEC_HIGIENE['on'] = bool(p.get('higiene'))
     _OPSEC_JITTER['min'] = float(p.get('jitter_min', 0) or 0)
     _OPSEC_JITTER['max'] = float(p.get('jitter_max', 0) or 0)

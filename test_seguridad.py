@@ -471,3 +471,25 @@ def test_login_secuencial_bloquea_al_quinto():
     codigos = [c.post('/login', data={'password': 'mal'}).status_code for _ in range(7)]
     assert codigos[:5] == [401] * 5 and codigos[5:] == [429, 429]
     ob._login_attempts.clear()
+
+
+def test_fetch_seguro_corta_respuestas_gigantes(monkeypatch):
+    import obsidian_web as ob, pytest
+    class R:
+        status_code = 200; headers = {}
+        def iter_content(self, n):
+            while True:
+                yield b'x' * n
+        def close(self): pass
+    monkeypatch.setattr(ob, '_public_ip', lambda u: '93.184.216.34')
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
+    with pytest.raises(ValueError, match='too large'):
+        ob._fetch_seguro('https://example.com/')
+
+
+def test_static_evidencia_pide_login_y_icono_acotado():
+    import obsidian_web as ob
+    c = ob.app.test_client()
+    assert c.get('/static/ela/x.png').status_code in (302, 401)
+    assert c.get('/static/screenshots/x.png').status_code in (302, 401)
+    assert c.get('/icon-abc.png').status_code != 500

@@ -102,3 +102,14 @@ def test_killswitch_bloquea_herramientas_directas_no_las_offline(monkeypatch):
         assert st == 'error' and 'kill-switch' in err
     finally:
         _reset()
+
+
+def test_cambio_de_identidad_limpia_cookies():
+    _reset()
+    ob.SESSION.cookies.set('rastreo', 'x', domain='example.com')
+    ob._set_anonimo(False)
+    assert len(ob.SESSION.cookies) == 0
+    ob.SESSION.cookies.set('rastreo', 'x', domain='example.com')
+    ob._apply_opsec_profile('cualquiera')
+    assert len(ob.SESSION.cookies) == 0
+    _reset()
