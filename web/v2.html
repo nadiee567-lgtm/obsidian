@@ -654,9 +654,26 @@ async function insights(silencioso){
   sec('HUBS (most connected)',d.hubs,x=>filaEnt(x,x.grado+' links'));
   sec('NEXT MOVES (never pivoted, has modules)',d.sin_explorar,x=>{
     const r=filaEnt(x,x.modulos+' modules');
-    r.onclick=()=>{ irA(x.id); setStatus('right-click the node to run its modules'); }; return r; });
+    const b=el('button','tagbtn'); b.textContent='▶ recon'; b.style.marginLeft='.4rem';
+    b.onclick=ev=>{ ev.stopPropagation(); reconNodo(x.type,x.value); }; r.appendChild(b); return r; });
   if(d.total_islas>1) sec('ISLANDS (disconnected groups)',d.islas,x=>filaEnt(x.ejemplo,x.tamano+' nodes'));
   if(!silencioso) setStatus('insights: '+d.convergencias.length+' convergences, '+d.sin_explorar.length+' unexplored');
+}
+
+async function reconNodo(type,value){
+  let job; try{ job=(await(await fetch('/api/v2/recon_async',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({type,value})})).json()).job_id; }catch(e){ setStatus('recon failed: '+e.message,'err'); return; }
+  if(!job){ setStatus('recon not started','err'); return; }
+  setStatus('recon '+value+' …','run');
+  const es=new EventSource('/api/v2/task/'+job+'/stream'); let fallos=0, ultimo=0;
+  es.onmessage=async m=>{ const ev=JSON.parse(m.data);
+    if(ev.type==='inicio') setStatus('recon '+value+': 0/'+ev.total,'run');
+    if(ev.type==='progreso'){ if(ev.status==='error') fallos++;
+      setStatus('recon '+value+': '+ev.hechas+'/'+ev.total+' · '+ev.entities+' entities'+(fallos?' · '+fallos+' failed':''),'run');
+      if(Date.now()-ultimo>1500){ ultimo=Date.now(); pintarGrafo(); } }   // repintar sin ahogar el navegador
+    if(ev.type==='fin'){ es.close(); await pintarGrafo();
+      setStatus('recon '+value+' done'+(fallos?' · '+fallos+' module(s) failed':''), fallos?'err':''); } };
+  es.onerror=()=>{ es.close(); pintarGrafo(); };
 }
 async function caminoSel(){
   const sel=network.getSelectedNodes();
@@ -702,6 +719,8 @@ function mostrarDetalle(id){
   const ta=el('textarea','nota'); ta.placeholder='analyst note…'; ta.value=e.properties.nota||'';
   ta.onchange=()=>guardarNota(e.id,ta.value); d.appendChild(ta);
   // MÓDULOS: transforms aplicables a este nodo, visibles y a un click
+  const rb=el('button','modbtn'); rb.textContent='▶ recon (all keyless modules)'; rb.style.margin='.5rem 0';
+  rb.onclick=()=>reconNodo(e.type,e.value); d.appendChild(rb);
   const modBox=el('div','modbox');
   const mt=el('div','modtit'); mt.textContent='MODULES · '+e.type; modBox.appendChild(mt);
   d.appendChild(modBox);

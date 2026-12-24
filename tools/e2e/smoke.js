@@ -55,6 +55,10 @@ async function login(ctx) {
   check(/select exactly 2/.test(await p.innerText('#status')), 'path: pide 2 nodos si no hay seleccion');
   await p.click('#grafo'); await p.keyboard.press('/');
   check(await p.evaluate(() => document.activeElement.id) === 'buscar', 'atajo / enfoca la busqueda');
+  await p.evaluate(() => reconNodo('ip', '127.0.0.1'));   // IP local: solo ports/deep_scan/ptr
+  await p.waitForFunction(() => /recon 127\.0\.0\.1 done/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
+  const st = await p.innerText('#status');
+  check(/done/.test(st) && (await p.innerText('#filtros')).includes('port'), `recon 1-click con progreso en vivo (${st})`);
 
   await p.click('#btnMap'); await p.waitForTimeout(4000);
   for (const r of await p.$$('.wmlay')) { if (!(await r.getAttribute('class')).includes(' on')) { await r.click(); await p.waitForTimeout(250); } }
