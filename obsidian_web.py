@@ -3023,7 +3023,8 @@ def api_v2_graph():
     return jsonify(_store.to_dict())
 
 def _n_modulos(e):
-    return len(REGISTRO.para_recon(e.type, e.value))   # lo que correria '▶ recon'
+    hechos = set(e.properties.get('explorado') or ())   # lo que '▶ recon' aun no corrio
+    return sum(t.name not in hechos for t in REGISTRO.para_recon(e.type, e.value))
 
 @app.route('/api/v2/grafo/insights')
 def api_v2_graph_insights():

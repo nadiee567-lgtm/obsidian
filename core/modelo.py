@@ -291,6 +291,9 @@ class Entity:
         for k, v in other.properties.items():
             if v in (None, '', [], {}):
                 continue
+            if k == 'explorado':   # transforms ya corridos: union, no "gana uno"
+                self.properties[k] = sorted(set(self.properties.get(k) or ()) | set(v))
+                continue
             cur = self.properties.get(k)
             if cur in (None, '', [], {}) or other_wins:
                 self.properties[k] = v

@@ -85,7 +85,9 @@ def sin_explorar(store, modulos, n=15):
     ady = _vecinos(store)
     out = []
     for e in store.entities:
-        if e.id in usados or e.tags & {'discarded', 'false-positive'}:
+        # con 'explorado' manda modulos(e) (lo pendiente); casos viejos: provenance
+        viejo = e.id in usados and not e.properties.get('explorado')
+        if viejo or e.tags & {'discarded', 'false-positive'}:
             continue
         m = modulos(e)
         if m:

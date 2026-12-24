@@ -193,6 +193,9 @@ def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
     else:
         if not ctx.emitidas:
             ctx.status = 'empty'
+        # deja rastro aunque no saliera nada: NEXT MOVES no vuelve a sugerirlo
+        hechos = set(entity.properties.get('explorado') or ())
+        entity.properties['explorado'] = sorted(hechos | {t.name})
     return ctx
 
 
