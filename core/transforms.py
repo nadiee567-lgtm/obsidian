@@ -196,7 +196,8 @@ def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
             t.fn(entity, ctx)
     except Exception as e:
         ctx.status = 'error'
-        ctx.error = f"{e.__class__.__name__}: {e}"
+        from core.registro import redactar
+        ctx.error = redactar(f"{e.__class__.__name__}: {e}")   # la URL del error traia la key
         log.warning("transform %s fallo sobre %s=%s: %s",
                     t.name, entity.type, entity.value, ctx.error)
     else:

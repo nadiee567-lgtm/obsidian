@@ -311,3 +311,13 @@ def test_cert_vencido_en_subdominio():
     s = Store()
     s.create('subdomain', 'a.x.com', properties={'cert_expires': 'Jan 15 12:00:00 2020 GMT'})
     assert [h.rule for h in correlacion.correlate(s, [])] == ['cert-expired']
+
+
+def test_error_de_transform_no_filtra_api_key():
+    from core.modelo import Store
+    from core.transforms import Transform, run_with_status
+    def falla(e, ctx):
+        raise RuntimeError('GET https://api.ejemplo.com/q?ip=1.1.1.1&key=SUPERSECRETO 401')
+    s = Store(); d = s.create('domain', 'example.com')
+    _, st, err = run_with_status(Transform('fuga_prueba', 'domain', (), falla), d, s)
+    assert st == 'error' and 'SUPERSECRETO' not in err and 'key=***' in err
