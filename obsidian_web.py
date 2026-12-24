@@ -201,6 +201,22 @@ def _auth():
         _AUTH = _load_or_create_auth()
     return _AUTH
 _login_attempts = {}
+_login_lock = threading.Lock()
+_EPOCH_FILE = os.path.join(CONFIG_DIR, 'session_epoch')
+
+
+def _epoch(nuevo=False):
+    """Version de sesion: cambia al hacer logout o al cambiar la contrasena (va atada al
+    hash), asi una cookie copiada deja de servir. Antes valia 7 dias pasara lo que pasara."""
+    if nuevo or not os.path.exists(_EPOCH_FILE):
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        fd = os.open(_EPOCH_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(secrets.token_hex(8))
+    with open(_EPOCH_FILE) as f:
+        return f.read().strip() + _auth()['hash'][:8]
+
+
 _LOCK_THRESHOLD = 5
 _LOCK_SECONDS   = 300
 _PUBLIC_PATHS   = {'/login', '/manifest.json', '/sw.js', '/cert.pem'}
@@ -242,7 +258,8 @@ def _ws_origin_ok():
 def _require_auth():
     if request.path in _PUBLIC_PATHS or request.path.startswith(_PUBLIC_PREFIXES):
         return
-    if session.get('auth'):
+    # 'epoch' ausente = cookie emitida antes de este cambio (o tests); se acepta
+    if session.get('auth') and session.get('epoch', _epoch()) == _epoch():
         return
     if request.path.startswith('/api/'):
         return jsonify({'error': 'Not authenticated'}), 401
@@ -285,22 +302,30 @@ def _prune_login_attempts(now):
     atacante distribuido con muchas IPs). Quita entradas ya ociosas (sin bloqueo
     activo y mas viejas que la ventana de bloqueo) y, como tope duro, si el dict
     sigue enorme deja solo las entradas con bloqueo vivo."""
-    for ip in [ip for ip, (_i, hasta) in _login_attempts.items()
-               if now >= hasta and now - hasta > _LOCK_SECONDS]:
+    # v = [intentos, bloqueado_hasta, ultimo_intento]. Antes se media solo contra
+    # bloqueado_hasta, que vale 0 sin bloqueo: cada intento fallido se podaba en el
+    # siguiente request, el contador nunca llegaba a 5 y el bloqueo NUNCA se activaba.
+    for ip in [ip for ip, v in _login_attempts.items()
+               if now >= v[1] and now - max(v[1], v[-1]) > _LOCK_SECONDS]:
         _login_attempts.pop(ip, None)
     if len(_login_attempts) > 2048:
-        for ip in [ip for ip, (_i, hasta) in _login_attempts.items() if now >= hasta]:
+        for ip in [ip for ip, v in _login_attempts.items() if now >= v[1]]:
             _login_attempts.pop(ip, None)
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     ip = request.remote_addr
     now = time.time()
-    _prune_login_attempts(now)
-    intentos, bloqueado_hasta = _login_attempts.get(ip, [0, 0])
-    if now < bloqueado_hasta:
-        err = f'<div class="err">Too many attempts. Wait {int(bloqueado_hasta - now)}s.</div>'
-        return _LOGIN_HTML.format(error_html=err), 429
+    with _login_lock:
+        _prune_login_attempts(now)
+        intentos, bloqueado_hasta = _login_attempts.get(ip, [0, 0])[:2]
+        if now < bloqueado_hasta:
+            err = f'<div class="err">Too many attempts. Wait {int(bloqueado_hasta - now)}s.</div>'
+            return _LOGIN_HTML.format(error_html=err), 429
+        if request.method == 'POST':
+            # el intento se cuenta ANTES de hashear: 60 en paralelo ya no pasan todos
+            intentos += 1
+            _login_attempts[ip] = [intentos, now + _LOCK_SECONDS if intentos >= _LOCK_THRESHOLD else 0, now]
     if request.method == 'POST':
         pw = request.form.get('password', '')
         salt = bytes.fromhex(_auth()['salt'])
@@ -308,20 +333,20 @@ def login():
             dest = session.get('next', '/')
             session.clear()
             session['auth'] = True
+            session['epoch'] = _epoch()
             session.permanent = True
-            _login_attempts.pop(ip, None)
+            with _login_lock:
+                _login_attempts.pop(ip, None)
             if not dest.startswith('/') or dest.startswith('//'):
                 dest = '/'
             return redirect(dest)
-        intentos += 1
-        bloqueado_hasta = now + _LOCK_SECONDS if intentos >= _LOCK_THRESHOLD else 0
-        _login_attempts[ip] = [intentos, bloqueado_hasta]
         return _LOGIN_HTML.format(error_html='<div class="err">Incorrect password</div>'), 401
     return _LOGIN_HTML.format(error_html='')
 
 @app.route('/logout')
 def logout():
     session.clear()
+    _epoch(nuevo=True)   # invalida tambien copias de la cookie
     return redirect('/login')
 
 
@@ -339,9 +364,14 @@ SESSION.headers.update({'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:125.0)
 try:
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry
-    _RETRY = Retry(total=3, connect=2, read=2, backoff_factor=0.6,
-                   status_forcelist=(429, 500, 502, 503, 504),
-                   respect_retry_after_header=True, raise_on_status=False)
+    class _RetryAcotado(Retry):
+        # Retry-After lo fija el servidor: sin tope, un "3600" dormia el hilo una hora
+        def get_retry_after(self, response):
+            seg = super().get_retry_after(response)
+            return min(seg, 10) if seg else seg
+    _RETRY = _RetryAcotado(total=3, connect=2, read=2, backoff_factor=0.6,
+                           status_forcelist=(429, 500, 502, 503, 504),
+                           respect_retry_after_header=True, raise_on_status=False)
     _RETRY_ADAPTER = HTTPAdapter(max_retries=_RETRY)
     SESSION.mount('http://', _RETRY_ADAPTER)
     SESSION.mount('https://', _RETRY_ADAPTER)

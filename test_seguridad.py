@@ -435,3 +435,39 @@ def test_recon_rechaza_valores_que_parecen_flags(monkeypatch):
             r = c.post(url, json={'type': t, 'value': v})
             assert r.status_code == 400, (url, t, v, r.status_code)
     assert llamadas == []
+
+
+def test_login_en_paralelo_respeta_el_bloqueo(monkeypatch):
+    """60 contrasenas en paralelo daban 60x401 y el contador quedaba en 1."""
+    import obsidian_web as ob
+    from concurrent.futures import ThreadPoolExecutor
+    ob._login_attempts.clear()
+    orig = ob._hash_password
+    monkeypatch.setattr(ob, '_hash_password', lambda pw, salt: (__import__('time').sleep(0.05), orig(pw, salt))[1])
+    def uno(_):
+        return ob.app.test_client().post('/login', data={'password': 'mal'}).status_code
+    with ThreadPoolExecutor(20) as ex:
+        codigos = list(ex.map(uno, range(30)))
+    assert codigos.count(401) <= ob._LOCK_THRESHOLD and 429 in codigos
+    ob._login_attempts.clear()
+
+
+def test_logout_invalida_cookie_copiada():
+    import obsidian_web as ob
+    c = ob.app.test_client()
+    with c.session_transaction() as s:
+        s['auth'] = True
+        s['epoch'] = ob._epoch()
+    assert c.get('/api/v2/workspaces').status_code == 200
+    ob._epoch(nuevo=True)                     # = lo que hace /logout
+    assert c.get('/api/v2/workspaces').status_code == 401
+
+
+def test_login_secuencial_bloquea_al_quinto():
+    """La poda borraba cada intento sin bloqueo: el lockout nunca se activaba."""
+    import obsidian_web as ob
+    ob._login_attempts.clear()
+    c = ob.app.test_client()
+    codigos = [c.post('/login', data={'password': 'mal'}).status_code for _ in range(7)]
+    assert codigos[:5] == [401] * 5 and codigos[5:] == [429, 429]
+    ob._login_attempts.clear()
