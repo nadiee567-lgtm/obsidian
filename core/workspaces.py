@@ -8,12 +8,26 @@ Security: names go through _case_slug (anti path traversal) and every path is
 verified to be contained in the workspaces directory. PURE module (no Flask)."""
 import os
 import glob
-import shutil
+import sqlite3
 import datetime
 
 from core.modelo import Store
 from core.persistencia import save_store, load_store, record_event, read_history
 from core.validacion import _case_slug
+
+
+def _copiar_db(origen, destino):
+    """Copia con la API de backup de SQLite: copiar el archivo a pelo mientras un
+    autosave escribe daba snapshots corruptos."""
+    src = sqlite3.connect(origen)
+    try:
+        dst = sqlite3.connect(destino)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
 
 
 class Manager:
@@ -104,7 +118,14 @@ class Manager:
         if not r or not os.path.exists(r) or not d:
             raise KeyError('workspace not found')
         snap_id = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-        shutil.copy2(r, os.path.join(d, snap_id + '.db'))
+        ruta = os.path.join(d, snap_id + '.db')
+        try:
+            _copiar_db(r, ruta + '.tmp')   # a medias (disco lleno) nunca se lista como snapshot
+            os.replace(ruta + '.tmp', ruta)
+        except BaseException:
+            if os.path.exists(ruta + '.tmp'):
+                os.remove(ruta + '.tmp')
+            raise
         return snap_id
 
     def list_snapshots(self, name):
@@ -134,4 +155,4 @@ class Manager:
             raise KeyError('snapshot not found')
         if os.path.exists(r):
             self.snapshot(name)
-        shutil.copy2(source, r)
+        _copiar_db(source, r)

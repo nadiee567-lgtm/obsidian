@@ -10,7 +10,10 @@ The job receives an `emit(event)` to publish progress. When it finishes an event
 from __future__ import annotations
 import queue
 import threading
+import time
 import uuid
+
+_TTL = 3600   # s que se conserva una tarea terminada (resultado + eventos en RAM)
 
 
 class TaskManager:
@@ -23,6 +26,10 @@ class TaskManager:
         tid = uuid.uuid4().hex[:12]
         est = {'id': tid, 'estado': 'corriendo', 'eventos': queue.Queue(), 'result': None}
         with self._lock:
+            limite = time.monotonic() - _TTL
+            for viejo in [k for k, t in self._tareas.items()
+                          if t.get('terminada', limite) < limite]:
+                del self._tareas[viejo]
             self._tareas[tid] = est
 
         def _run():
@@ -33,6 +40,7 @@ class TaskManager:
                 est['estado'] = 'error'
                 est['result'] = {'error': str(e)}
             finally:
+                est['terminada'] = time.monotonic()
                 est['eventos'].put({'type': 'fin', 'estado': est['estado']})
 
         threading.Thread(target=_run, daemon=True).start()
@@ -43,13 +51,16 @@ class TaskManager:
             return self._tareas.get(tid)
 
     def stream(self, tid: str):
-        """Yields the task's events until 'fin' (blocking). Single consumer."""
+        """Yields the task's events until 'fin' (blocking). Single consumer: a
+        second one (reconnect, another tab) gets whatever is left and always 'fin'."""
         est = self.estado(tid)
         if not est:
             return
         q = est['eventos']
         while True:
             ev = q.get()
-            yield ev
             if ev.get('type') == 'fin':
+                q.put(ev)   # se queda en la cola: el siguiente consumidor no se cuelga
+                yield ev
                 break
+            yield ev

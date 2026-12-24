@@ -9,7 +9,10 @@ SpiderFoot-style). The user YAML rule loader is separate (step 63).
 PURE module: takes a Store, no Flask, no network."""
 from __future__ import annotations
 import datetime
+import logging
 from dataclasses import dataclass, field, asdict
+
+log = logging.getLogger("obsidian.correlacion")
 
 SEVERITIES = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}
 _WEIGHT = {'critical': 40, 'high': 20, 'medium': 8, 'low': 3}
@@ -59,11 +62,15 @@ def load_yaml_rules(text: str) -> int:
     import yaml
     try:
         data = yaml.safe_load(text) or []
-    except Exception:
+    except Exception as e:
+        log.warning("reglas YAML ilegibles, no se carga ninguna: %s", e)
         return 0
     specs = []
     for s in (data if isinstance(data, list) else []):
         if isinstance(s, dict) and s.get('name'):
+            if not isinstance(s.get('when') or {}, dict) or not isinstance(s.get('severity', ''), str):
+                log.warning("regla YAML %r omitida: 'when' debe ser un mapa y 'severity' texto", s['name'])
+                continue
             if s.get('severity', 'medium') not in SEVERITIES:
                 s['severity'] = 'medium'
             specs.append(s)
@@ -74,13 +81,16 @@ def load_yaml_rules(text: str) -> int:
 def _evaluate_yaml(store, reglas) -> list:
     out = []
     for spec in reglas:
-        when = spec.get('when', {}) or {}
-        type = when.get('type')
-        ents = store.of_type(type) if type else store.entities
-        for e in ents:
-            if _yaml_matches(e, when):
-                msg = str(spec.get('message', spec['name'])).replace('{value}', e.value)
-                out.append(Finding(spec['name'], spec.get('severity', 'medium'), msg, [e.id]))
+        try:
+            when = spec.get('when', {}) or {}
+            type = when.get('type')
+            ents = store.of_type(type) if type else store.entities
+            for e in ents:
+                if _yaml_matches(e, when):
+                    msg = str(spec.get('message', spec['name'])).replace('{value}', e.value)
+                    out.append(Finding(spec['name'], spec.get('severity', 'medium'), msg, [e.id]))
+        except Exception as ex:   # una regla mala no apaga a las demas
+            log.warning("regla YAML omitida (%s: %s): %r", ex.__class__.__name__, ex, spec)
     return out
 
 
@@ -100,12 +110,9 @@ def correlate(store, yaml_rules=None) -> list:
     for fn in _RULES:
         try:
             out.extend(fn(store) or [])
-        except Exception:
-            pass
-    try:
-        out.extend(_evaluate_yaml(store, reglas))
-    except Exception:
-        pass
+        except Exception as e:
+            log.warning("regla %s fallo: %s: %s", fn.__name__, e.__class__.__name__, e)
+    out.extend(_evaluate_yaml(store, reglas))
     idx = {e.id: e for e in store.entities}
     def suppressed(h):
         ids = [eid for eid in h.entities if eid in idx]
@@ -169,7 +176,7 @@ def _parse_cert_notafter(s):
 def r_cert_expired(store):
     """Expired TLS certificate on a domain (step 61)."""
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    for d in store.of_type('domain'):
+    for d in store.of_type('domain') + store.of_type('subdomain'):
         exp = d.properties.get('cert_expires')
         if not exp:
             continue

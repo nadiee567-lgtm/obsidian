@@ -44,13 +44,15 @@ CREATE INDEX IF NOT EXISTS idx_ent_value ON entities(value);
 CREATE INDEX IF NOT EXISTS idx_rel_source ON relations(source);
 """
 
-_TABLE_RENAME = {'entidades': 'entities', 'relaciones': 'relations', 'history': 'history'}
+# Las CLAVES son los nombres legacy en espanol: NO traducirlas (un renombrado masivo
+# lo hizo y las filas 'dominio'/'usuario'/'objetivo' se borraban al migrar).
+_TABLE_RENAME = {'entidades': 'entities', 'relaciones': 'relations', 'historial': 'history'}
 _COLUMN_RENAME = {
     'entities': {'tipo': 'type', 'valor': 'value', 'propiedades': 'properties',
                  'origenes': 'sources', 'procedencia': 'provenance',
                  'confianza': 'confidence', 'creada': 'created'},
     'relations': {'origen': 'source', 'destino': 'target', 'etiqueta': 'label'},
-    'history': {'input': 'input', 'outputs': 'outputs'},
+    'history': {'entrada': 'input', 'salidas': 'outputs'},
 }
 
 
@@ -73,10 +75,10 @@ def _migrate_schema(con) -> None:
 
 
 _TYPE_VALUE_RENAME = {
-    'domain': 'domain', 'subdominio': 'subdomain', 'username': 'user',
+    'dominio': 'domain', 'subdominio': 'subdomain', 'usuario': 'user', 'username': 'user',
     'telefono': 'phone', 'plataforma': 'platform', 'credencial': 'credential',
     'archivo': 'file', 'imagen': 'image', 'puerto': 'port', 'pais': 'country',
-    'persona': 'person', 'target': 'target',
+    'persona': 'person', 'objetivo': 'target',
 }
 
 
@@ -99,12 +101,13 @@ def _migrate_type_values(con) -> None:
         tipos = {r[0] for r in con.execute("SELECT DISTINCT type FROM entities")}
     except sqlite3.OperationalError:
         return
-    # solo los que CAMBIAN: 'domain'->'domain' no es legacy (antes reescribia toda la BD en cada connect)
-    if not (tipos & {k for k, v in _TYPE_VALUE_RENAME.items() if k != v}):
+    if not (tipos & set(_TYPE_VALUE_RENAME)):
         return
     rows = con.execute(
-        "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities"
+        "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities "
+        "ORDER BY created"   # lo mas nuevo se fusiona al final: a igual confianza, gana
     ).fetchall()
+    rechazadas = []   # filas que el modelo no acepta: se conservan tal cual
     idmap = {}        # old (raw) id -> new (normalized) id
     por_id = {}       # new id -> Entity, merging collisions
     for (eid, type_, value, props, srcs, tags, prov, conf, created) in rows:
@@ -119,10 +122,11 @@ def _migrate_type_values(con) -> None:
                 confidence=conf if conf is not None else 1.0,
             )
             e.created = created or e.created
-        except ValueError as ex:
-            # value the model rejects (empty after normalize, malformed): it would
-            # crash load_store anyway. Drop it, but LOUDLY -- no silent data loss.
-            log.warning("migracion: fila descartada type=%r value=%r: %s", type_, value, ex)
+        except (ValueError, TypeError) as ex:
+            # value the model rejects (empty after normalize, malformed): load_store
+            # skips it, but the row stays in the file -- a migration never deletes data.
+            log.warning("migracion: fila no migrable type=%r value=%r: %s", type_, value, ex)
+            rechazadas.append((eid, ntype, value, props, srcs, tags, prov, conf, created))
             continue
         idmap[eid] = e.id
         if e.id in por_id:
@@ -147,6 +151,10 @@ def _migrate_type_values(con) -> None:
               json.dumps(sorted(e.tags)),
               json.dumps(e.provenance, default=str),
               e.confidence, e.created) for e in por_id.values()])
+        con.executemany(
+            "INSERT OR IGNORE INTO entities "
+            "(id,type,value,properties,sources,tags,provenance,confidence,created) "
+            "VALUES (?,?,?,?,?,?,?,?,?)", rechazadas)
         con.execute("DELETE FROM relations")
         con.executemany(
             "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
@@ -157,7 +165,8 @@ def _migrate_type_values(con) -> None:
 # DBs get their ids recomputed and their relation endpoints remapped exactly once.
 #   2 -> normalize() extended (user/phone/email-host/IDN/repeated-www), 2026-11.
 #   3 -> normalize('url'): scheme/host lower-cased + default port dropped, 2026-11.
-_SCHEMA_USER_VERSION = 3
+#   4 -> normalize() idempotent ('@ bob'), www.com kept, IPv4-mapped IPv6, 2026-12.
+_SCHEMA_USER_VERSION = 4
 
 
 def _migrate_normalize_ids(con) -> None:
@@ -172,10 +181,12 @@ def _migrate_normalize_ids(con) -> None:
         if con.execute("PRAGMA user_version").fetchone()[0] >= _SCHEMA_USER_VERSION:
             return
         rows = con.execute(
-            "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities"
+            "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities "
+            "ORDER BY created"   # lo mas nuevo se fusiona al final: a igual confianza, gana
         ).fetchall()
     except sqlite3.OperationalError:
         return
+    rechazadas = []   # filas que el modelo no acepta: se conservan tal cual
     idmap = {}        # old id -> id under the new normalize()
     por_id = {}       # new id -> Entity, merging collisions
     changed = False
@@ -190,11 +201,11 @@ def _migrate_normalize_ids(con) -> None:
                 confidence=conf if conf is not None else 1.0,
             )
             e.created = created or e.created
-        except ValueError as ex:
-            # value the model now rejects (empty after normalize): it would crash
-            # load_store anyway. Drop it, but LOUDLY -- no silent data loss.
-            log.warning("migracion normalize: fila descartada type=%r value=%r: %s", type_, value, ex)
-            changed = True
+        except (ValueError, TypeError) as ex:
+            # value the model now rejects (empty after normalize): load_store skips
+            # it, but the row stays in the file -- a migration never deletes data.
+            log.warning("migracion normalize: fila no migrable type=%r value=%r: %s", type_, value, ex)
+            rechazadas.append((eid, type_, value, props, srcs, tags, prov, conf, created))
             continue
         idmap[eid] = e.id
         if e.id != eid:
@@ -225,6 +236,10 @@ def _migrate_normalize_ids(con) -> None:
               json.dumps(sorted(e.tags)),
               json.dumps(e.provenance, default=str),
               e.confidence, e.created) for e in por_id.values()])
+        con.executemany(
+            "INSERT OR IGNORE INTO entities "
+            "(id,type,value,properties,sources,tags,provenance,confidence,created) "
+            "VALUES (?,?,?,?,?,?,?,?,?)", rechazadas)
         con.execute("DELETE FROM relations")
         con.executemany(
             "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
@@ -270,14 +285,18 @@ def load_store(db_path: str) -> Store:
         "SELECT type,value,properties,sources,tags,provenance,confidence,created FROM entities"
     ):
         type_, value, props, orig, tags, proc, conf, created = row
-        e = Entity(
-            type=type_, value=value,
-            properties=json.loads(props or '{}'),
-            sources=set(json.loads(orig or '[]')),
-            provenance=json.loads(proc or '[]'),
-            tags=set(json.loads(tags or '[]')),
-            confidence=conf if conf is not None else 1.0,
-        )
+        try:
+            e = Entity(
+                type=type_, value=value,
+                properties=json.loads(props or '{}'),
+                sources=set(json.loads(orig or '[]')),
+                provenance=json.loads(proc or '[]'),
+                tags=set(json.loads(tags or '[]')),
+                confidence=conf if conf is not None else 1.0,
+            )
+        except (ValueError, TypeError) as ex:   # una fila danada no impide abrir el caso
+            log.warning("carga: fila omitida type=%r value=%r: %s", type_, value, ex)
+            continue
         e.created = created or e.created
         store.add(e)
     for row in con.execute("SELECT source,target,label FROM relations"):

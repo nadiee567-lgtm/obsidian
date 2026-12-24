@@ -58,7 +58,15 @@ def valid_type(type: str) -> bool:
     return type in TYPES
 
 
-_WWW_RE = re.compile(r'^(?:www\.)+')
+def _strip_www(h: str) -> str:
+    """Quita 'www.' repetidos, salvo que lo que quede no sea un host registrable:
+    'www.com' y 'www.gov.uk' son dominios reales, no 'com' ni 'gov.uk'."""
+    while h.startswith('www.'):
+        rest = h[4:].lstrip()
+        if '.' not in rest or rest in _MULTI_SUFFIX:
+            break
+        h = rest
+    return h
 
 
 def _norm_host(h: str) -> str:
@@ -84,13 +92,28 @@ def normalize(type: str, value: str) -> str:
 
     person/org/etc. are left as-is on purpose: their value is also the displayed
     label, so casefolding would lower-case names, and free-text dedup is unreliable
-    anyway -- only types with a well-defined canonical form are folded."""
-    v = (value or '').strip()
+    anyway -- only types with a well-defined canonical form are folded.
+
+    IDEMPOTENT: quitar un '@', '/' o punto puede dejar expuesto otro caracter a
+    quitar ('@ bob' -> ' bob'), asi que se repite hasta que no cambia. Si no, el id
+    cambiaria al recargar el caso y sus relaciones quedarian colgando."""
+    v = value or ''
+    for _ in range(50):   # un valor ya canonico cuesta una sola pasada
+        n = _normalize_once(type, v)
+        if n == v:
+            break
+        v = n
+    return v
+
+
+def _normalize_once(type: str, value: str) -> str:
+    v = value.strip()
     if type in ('domain', 'subdomain'):
-        v = _WWW_RE.sub('', _norm_host(v))
+        v = _strip_www(_norm_host(v))
     elif type == 'ip':
         try:
-            v = str(ipaddress.ip_address(v))
+            ip = ipaddress.ip_address(v)
+            v = str(getattr(ip, 'ipv4_mapped', None) or ip)   # ::ffff:1.2.3.4 = 1.2.3.4
         except ValueError:
             pass
     elif type == 'email':
@@ -247,6 +270,19 @@ class Entity:
             self.tags = set(self.tags)
         self.id = self._compute_id()
 
+    # indice de `provenance` para no recorrer la lista en cada alta (era O(n^2) en
+    # hubs con miles de origenes). Sin anotar = no es campo: no sale en to_dict.
+    _prov_vistas = None
+    _prov_n = -1
+
+    def _add_provenance(self, item) -> None:
+        if self._prov_n != len(self.provenance):   # lista cargada o tocada por fuera
+            self._prov_vistas = {repr(p) for p in self.provenance}
+        if repr(item) not in self._prov_vistas:
+            self._prov_vistas.add(repr(item))
+            self.provenance.append(item)
+        self._prov_n = len(self.provenance)
+
     def tag(self, *tags) -> None:
         self.tags.update(tags)
 
@@ -256,9 +292,7 @@ class Entity:
     def note_provenance(self, transform, input_id=None) -> None:
         """Records which transform (and on which input entity) created it."""
         self.sources.add(transform)
-        input = {'transform': transform, 'input': input_id}
-        if input not in self.provenance:
-            self.provenance.append(input)
+        self._add_provenance({'transform': transform, 'input': input_id})
 
     def _compute_id(self) -> str:
         return entity_id(self.type, self.value)   # value normalized in __post_init__
@@ -278,16 +312,16 @@ class Entity:
         Property merge is confidence-aware (core #11): a value fills an empty/missing
         slot, but when BOTH sides have a (different) non-empty value for a key, the
         higher-confidence source wins -- a lower-quality source can no longer silently
-        clobber a good value. At equal confidence the incumbent value is kept (stable,
-        deterministic), instead of the old blind last-writer-wins."""
+        clobber a good value. At equal confidence the NEWER value (other) wins: a
+        re-recon must refresh a renewed cert or a changed http_status, and the monitor
+        must see it. 'nota' is the analyst's text: a merge never overwrites it."""
         if other.id != self.id:
             raise ValueError("cannot merge entities of different id")
         self.sources |= other.sources
         self.tags |= other.tags
         for p in other.provenance:
-            if p not in self.provenance:
-                self.provenance.append(p)
-        other_wins = other.confidence > self.confidence
+            self._add_provenance(p)
+        other_wins = other.confidence >= self.confidence
         for k, v in other.properties.items():
             if v in (None, '', [], {}):
                 continue
@@ -295,7 +329,7 @@ class Entity:
                 self.properties[k] = sorted(set(self.properties.get(k) or ()) | set(v))
                 continue
             cur = self.properties.get(k)
-            if cur in (None, '', [], {}) or other_wins:
+            if cur in (None, '', [], {}) or (other_wins and k != 'nota'):
                 self.properties[k] = v
         self.confidence = max(self.confidence, other.confidence)
         self.created = _min_created(self.created, other.created)

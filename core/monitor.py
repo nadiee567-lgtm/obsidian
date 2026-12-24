@@ -14,8 +14,19 @@ So tests inject fake functions and never touch the network. The thread only wrap
 `cycle()`, which is pure except for the callbacks."""
 from __future__ import annotations
 import datetime
+import logging
 import threading
 from dataclasses import dataclass, field
+
+log = logging.getLogger("obsidian.monitor")
+
+# contabilidad interna y texto del analista: no son cambios del objetivo
+_IGNORADAS = {'explorado', 'nota'}
+
+
+def _estable(v) -> str:
+    """str() comparable: el orden de una lista (dig devuelve los TXT como quiere) no es un cambio."""
+    return str(sorted(v, key=str)) if isinstance(v, (list, tuple, set)) else str(v)
 
 
 def snapshot(store) -> dict:
@@ -25,7 +36,8 @@ def snapshot(store) -> dict:
         ents[e.id] = {
             'type': e.type,
             'value': e.value,
-            'props': {k: str(v) for k, v in (e.properties or {}).items()},
+            'props': {k: _estable(v) for k, v in (e.properties or {}).items()
+                      if k not in _IGNORADAS},
             'tags': sorted(e.tags),
         }
     return {'ents': ents, 'rels': {r.id for r in store.relations}}
@@ -104,11 +116,18 @@ class Monitor:
 
     def cycle(self) -> Changes:
         """One cycle: snapshot, refresh, snapshot, diff, alert. Never raises (isolates failures)."""
+        try:
+            return self._cycle()
+        except Exception:
+            log.exception("monitor: ciclo fallido, se reintenta en el siguiente")
+            return Changes()
+
+    def _cycle(self) -> Changes:
         before = self.snapshot_fn()
         try:
             self.refrescar_fn()
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("monitor: refresco fallido: %s: %s", e.__class__.__name__, e)
         after = self.snapshot_fn()
         changes = diff(before, after)
         self.last_cycle = _ahora()
@@ -120,8 +139,8 @@ class Monitor:
             if self.on_alerta:
                 try:
                     self.on_alerta(changes)
-                except Exception:
-                    pass
+                except Exception as e:
+                    log.warning("monitor: aviso fallido: %s: %s", e.__class__.__name__, e)
         return changes
 
     def _loop(self):

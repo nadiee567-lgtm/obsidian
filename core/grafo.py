@@ -16,7 +16,8 @@ from collections import defaultdict, deque
 def _vecinos(store):
     ady = defaultdict(set)
     for r in store.relations:
-        if r.source != r.target:
+        # un extremo que no esta en el store (fila danada, caso viejo) no es un nodo
+        if r.source != r.target and store.get(r.source) and store.get(r.target):
             ady[r.source].add(r.target)
             ady[r.target].add(r.source)
     return ady
