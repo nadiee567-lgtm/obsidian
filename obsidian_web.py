@@ -3022,8 +3022,8 @@ def api_v2_graph():
         return jsonify(migrate_case(case).to_dict())
     return jsonify(_store.to_dict())
 
-def _n_modulos(type):
-    return len([t for t in REGISTRO.applicable(type) if not t.third_party])
+def _n_modulos(e):
+    return len(REGISTRO.para_recon(e.type, e.value))   # lo que correria '▶ recon'
 
 @app.route('/api/v2/grafo/insights')
 def api_v2_graph_insights():

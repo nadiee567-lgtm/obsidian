@@ -27,7 +27,7 @@ def test_camino_cruza_la_ip():
 
 def test_sin_explorar_omite_usados_y_sin_modulos():
     s, a, b, ip, em, sola = _caso()
-    ids = {x['id'] for x in grafo.sin_explorar(s, lambda t: 0 if t == 'email' else 3)}
+    ids = {x['id'] for x in grafo.sin_explorar(s, lambda e: 0 if e.type == 'email' else 3)}
     assert a.id not in ids          # ya se uso como input
     assert em.id not in ids         # sin modulos
     assert {b.id, ip.id, sola.id} <= ids
@@ -35,7 +35,7 @@ def test_sin_explorar_omite_usados_y_sin_modulos():
 
 def test_islas_y_hubs():
     s, a, b, ip, em, sola = _caso()
-    i = grafo.insights(s, lambda t: 1)
+    i = grafo.insights(s, lambda e: 1)
     assert i['total_islas'] == 2 and i['islas'][0]['tamano'] == 4
     assert {h['id'] for h in i['hubs']} == {a.id, ip.id}
 
@@ -45,7 +45,7 @@ def test_sin_explorar_intercala_tipos():
     for i in range(30):
         s.create('subdomain', f's{i}.a.com')
     s.create('email', 'x@a.com')
-    tipos = [x['type'] for x in grafo.sin_explorar(s, lambda t: 1, n=5)]
+    tipos = [x['type'] for x in grafo.sin_explorar(s, lambda e: 1, n=5)]
     assert 'email' in tipos and len(tipos) == 5
 
 

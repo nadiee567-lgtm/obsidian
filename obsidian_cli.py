@@ -126,7 +126,7 @@ def cmd_insights(a):
     store = _store(a.workspace)
     if not len(store):
         return _err("empty or nonexistent workspace")
-    d = grafo.insights(store, lambda t: len([x for x in REGISTRO.applicable(t) if not x.third_party]))
+    d = grafo.insights(store, lambda e: len(REGISTRO.para_recon(e.type, e.value)))
     print(f"CONVERGENCE · {len(d['convergencias'])}  (same datum reached from 2+ entities)")
     for c in d['convergencias']:
         print(f"  {c['type']:<10} {c['value']}  <- " + ', '.join(p['value'] for p in c['desde']))

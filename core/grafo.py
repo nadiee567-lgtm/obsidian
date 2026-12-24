@@ -78,8 +78,8 @@ def camino(store, a, b):
     return []
 
 
-def sin_explorar(store, modulos_por_tipo, n=15):
-    """modulos_por_tipo(type) -> cuantos transforms aplican. Ordena por grado
+def sin_explorar(store, modulos, n=15):
+    """modulos(entity) -> cuantos transforms correria un recon sobre ella. Ordena por grado
     (lo mas conectado primero: pivotar ahi rinde mas)."""
     usados = {p.get('input') for e in store.entities for p in e.provenance}
     ady = _vecinos(store)
@@ -87,7 +87,7 @@ def sin_explorar(store, modulos_por_tipo, n=15):
     for e in store.entities:
         if e.id in usados or e.tags & {'discarded', 'false-positive'}:
             continue
-        m = modulos_por_tipo(e.type)
+        m = modulos(e)
         if m:
             out.append({**_mini(e), 'modulos': m, 'grado': len(ady[e.id])})
     out.sort(key=lambda x: (-x['grado'], x['type'], x['value']))
@@ -123,12 +123,12 @@ def islas(store):
     return sorted(comps, key=len, reverse=True)
 
 
-def insights(store, modulos_por_tipo):
+def insights(store, modulos):
     comps = islas(store)
     return {
         'convergencias': convergencias(store)[:20],
         'hubs': hubs(store),
-        'sin_explorar': sin_explorar(store, modulos_por_tipo),
+        'sin_explorar': sin_explorar(store, modulos),
         'islas': [{'tamano': len(c), 'ejemplo': _mini(store.get(c[0]))} for c in comps[:10]],
         'total_islas': len(comps),
     }
