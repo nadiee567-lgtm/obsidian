@@ -39,6 +39,8 @@
   button:hover{border-color:var(--blue)}
   button.primary{background:var(--blue);color:#0b0d12;border-color:var(--blue);font-weight:700}
   button:disabled{opacity:.4;cursor:not-allowed}
+  /* controles que eran <span>/<div>: ahora <button>, sin el aspecto de boton generico */
+  .chip,.wm23,.wmlay,.wmtv,.nctry,#wmClose,#wmLayHd{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left}
   #status{font-family:var(--mono);font-size:.75rem;color:var(--green);min-height:1.05rem;margin:.5rem 0}
   #status.err{color:var(--red)} #status.run{color:var(--amber)}
 
@@ -217,8 +219,8 @@
     .docksep{display:none}
     body{padding-bottom:140px}   /* que el dock fijo no tape el final de la pagina */}
   @media (prefers-reduced-motion: reduce){*,*::before,*::after{transition:none !important;animation:none !important;scroll-behavior:auto !important}}
-  #mapwrap{position:fixed;inset:0;z-index:98;background:#0a0e12;overflow:hidden;transform:translateX(-100%);transition:transform .28s ease;font-family:var(--mono)}
-  #mapwrap.open{transform:translateX(0)}
+  #mapwrap{position:fixed;inset:0;z-index:98;background:#0a0e12;overflow:hidden;transform:translateX(-100%);visibility:hidden;transition:transform .28s ease,visibility 0s .28s;font-family:var(--mono)}
+  #mapwrap.open{transform:translateX(0);visibility:visible;transition:transform .28s ease}
   #mapcanvas{position:absolute;top:34px;left:0;right:340px;bottom:0}
   /* top sub-header (GLOBAL SITUATION | clock | 2D/3D | close) */
   #wmTop{position:absolute;top:0;left:0;right:0;height:34px;z-index:5;display:flex;align-items:center;gap:.7rem;padding:0 .8rem;background:#0d1218;border-bottom:1px solid var(--line);font-size:.7rem}
@@ -227,16 +229,13 @@
   #wmTop .spacer{margin-left:auto}
   .wm23{border:1px solid var(--line);border-radius:4px;padding:.1rem .5rem;cursor:pointer;color:var(--muted)}
   .wm23.on{color:#06131f;background:var(--green);border-color:var(--green);font-weight:bold}
-  #wmClose{cursor:pointer;color:var(--muted);padding:.1rem .4rem}#wmClose:hover{color:var(--red)}
+  #wmClose{white-space:nowrap;cursor:pointer;color:var(--muted);padding:.1rem .4rem}#wmClose:hover{color:var(--red)}
   /* time range */
-  #wmTime{position:absolute;top:44px;left:12px;z-index:4;display:flex;gap:2px;background:#0d1218cc;border:1px solid var(--line);border-radius:5px;overflow:hidden}
-  #wmTime span{padding:.2rem .55rem;cursor:pointer;color:var(--muted);font-size:.66rem}
-  #wmTime span.on{background:var(--green);color:#06131f;font-weight:bold}
   /* left LAYERS panel */
   #wmLayers{position:absolute;left:12px;bottom:12px;width:220px;max-height:62vh;z-index:4;background:#0d1218ee;border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
-  #wmLayers .hd{padding:.4rem .6rem;border-bottom:1px solid var(--line);color:var(--text);font-weight:bold;font-size:.68rem;letter-spacing:.08em;display:flex;justify-content:space-between;cursor:pointer}
+  #wmLayers .hd{width:100%;padding:.4rem .6rem;border-bottom:1px solid var(--line);color:var(--text);font-weight:bold;font-size:.68rem;letter-spacing:.08em;display:flex;justify-content:space-between;cursor:pointer}
   #wmLayerList{overflow:auto}
-  .wmlay{display:flex;align-items:center;gap:.5rem;padding:.3rem .6rem;cursor:pointer;font-size:.68rem;color:var(--muted);border-bottom:1px solid rgba(255,255,255,.03)}
+  .wmlay{width:100%;display:flex;align-items:center;gap:.5rem;padding:.3rem .6rem;cursor:pointer;font-size:.68rem;color:var(--muted);border-bottom:1px solid rgba(255,255,255,.03)}
   .wmlay:hover{background:rgba(255,255,255,.04)}
   .wmlay .bx{width:12px;height:12px;border:1px solid var(--line);border-radius:3px;flex:0 0 12px;display:grid;place-items:center;font-size:.6rem}
   .wmlay.on{color:var(--text)} .wmlay.on .bx{background:var(--green);border-color:var(--green);color:#06131f}
@@ -279,8 +278,8 @@
   /* Tools slide-over */
   #toolsHandle{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:60;background:var(--panel2);border:1px solid var(--line);border-right:none;color:var(--muted);font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;padding:1rem .35rem;cursor:pointer;writing-mode:vertical-rl}
   #toolsHandle:hover{color:var(--text);border-color:var(--blue)}
-  #toolsView{position:fixed;inset:0;z-index:55;background:var(--bg);transform:translateX(100%);transition:transform .28s ease;overflow-y:auto;padding:1.1rem 1.1rem 3rem}
-  #toolsView.open{transform:translateX(0)}
+  #toolsView{position:fixed;inset:0;z-index:55;background:var(--bg);transform:translateX(100%);visibility:hidden;transition:transform .28s ease,visibility 0s .28s;overflow-y:auto;padding:1.1rem 1.1rem 3rem}
+  #toolsView.open{transform:translateX(0);visibility:visible;transition:transform .28s ease}
   .tvhead{display:flex;align-items:center;gap:.8rem;max-width:1000px;margin:0 auto 1rem}
   .tvback{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:.78rem;padding:.4rem .8rem;cursor:pointer}
   .tvback:hover{border-color:var(--blue)}
@@ -329,16 +328,13 @@
       <span class="wmt">◉ GLOBAL SITUATION</span>
       <span id="wmClock">--</span>
       <span class="spacer"></span>
-      <span class="wm23 on" id="wm2d">2D</span><span class="wm23" id="wm3d">3D</span>
-      <span id="wmClose">✕ close</span>
-    </div>
-    <div id="wmTime">
-      <span data-t="6h">6h</span><span data-t="24h">24h</span><span data-t="48h">48h</span><span data-t="7d" class="on">7d</span><span data-t="all">all</span>
+      <button type="button" class="wm23 on" id="wm2d" aria-pressed="true">2D</button><button type="button" class="wm23" id="wm3d" aria-pressed="false">3D</button>
+      <button type="button" id="wmClose">✕ close</button>
     </div>
     <div id="mapcanvas"></div>
     <div id="wmZoom"><button id="wmZin">+</button><button id="wmZout">−</button><button id="wmZhome">⌂</button></div>
     <div id="wmLayers">
-      <div class="hd" id="wmLayHd">LAYERS <span>▾</span></div>
+      <button type="button" class="hd" id="wmLayHd">LAYERS <span>▾</span></button>
       <div id="wmLayerList"></div>
     </div>
     <div id="wmLegend">
@@ -420,7 +416,7 @@
         <div id="iaResumen"></div>
         <div class="iabtns">
           <button onclick="iaCaso('escenario')">scenario</button>
-          <button onclick="iaCaso('superficie')">surface</button>
+          <button onclick="iaCaso('surface')">surface</button>
           <button onclick="iaCaso('analizar')">analyze</button>
           <button onclick="iaCaso('geoloc')">geoloc</button>
         </div>
@@ -440,7 +436,7 @@
 </div>
 
 <div id="mapHandle">&#8592; 🌍 MAP</div>
-<div id="toolsHandle">TOOLS &#8594;</div>
+<button type="button" id="toolsHandle">TOOLS &#8594;</button>
 <div id="toolsView">
   <div class="tvhead">
     <button class="tvback" id="tvBack">&#8592; graph</button>
@@ -586,27 +582,48 @@ function setStatus(msg,cls){ const s=$('#status'); s.textContent=msg; s.classNam
 function safeUrl(u){ try{ const x=new URL(String(u),location.href); return (x.protocol==='https:'||x.protocol==='http:')?x.href:''; }catch(_){ return ''; } }
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
-async function pintarGrafo(){
-  const g=await(await fetch('/api/v2/grafo')).json();
+// pide JSON al server; si la respuesta no es OK lanza Error con el texto del server (un fallo nunca pasa por exito)
+async function api(url,opts){
+  const r=await fetch(url,opts); let d=null; try{ d=await r.json(); }catch(_){}
+  if(!r.ok) throw new Error((d&&d.error)||'HTTP '+r.status);
+  if(!d) throw new Error('invalid response from server');
+  return d;
+}
+const jsonOpts=(body,method='POST')=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+
+let _pgPedido=0,_pgPintado=0;   // una respuesta vieja que llega tarde no pisa a una mas nueva ya pintada
+let _detalle={id:null,firma:''};
+const firmaEnt=e=>JSON.stringify(e,(k,v)=>k==='nota'?undefined:v);   // sin la nota: guardarla no debe re-dibujar el panel
+async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dicho en el status)
+  const turno=++_pgPedido; let g;
+  try{ g=await api('/api/v2/grafo'); }
+  catch(e){ if(turno>_pgPintado) setStatus('graph not loaded: '+e.message,'err'); return false; }
+  if(turno<_pgPintado) return true;
+  _pgPintado=turno;
+  if($('#status').textContent.startsWith('graph not loaded')) setStatus('');
   entMap={}; g.entities.forEach(e=>entMap[e.id]=e);
   const idsAhora=new Set(g.entities.map(e=>e.id));
-  nodes.get().forEach(n=>{ if(!idsAhora.has(n.id)) nodes.remove(n.id); });
-  g.entities.forEach(e=>{
+  // en lote: vis reprocesa el grafo entero en cada llamada (1 por nodo congelaba el navegador)
+  const grado={}; g.relations.forEach(r=>{ grado[r.source]=(grado[r.source]||0)+1; grado[r.target]=(grado[r.target]||0)+1; });
+  nodes.remove(nodes.getIds().filter(id=>!idsAhora.has(id)));
+  nodes.update(g.entities.map(e=>{
     const nodo={id:e.id,label:e.value.length>26?e.value.slice(0,26)+'…':e.value,
       color:{background:COLOR[e.type]||'#8b8b98',border:'#0b0d12'},shape:SHAPE[e.type]||'dot',
-      title:e.type+': '+e.value};
+      title:e.type+': '+e.value,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0))};   // mas conexiones = mas grande
     if(e.tags&&e.tags.length) nodo.color.border=SEVCOLOR.critical;   // highlight entities that have tags
     nodo.hidden=tiposOcultos.has(e.type);
-    nodes.update(nodo);
-  });
+    return nodo;
+  }));
   const idsRel=new Set(g.relations.map(r=>r.id));
-  edges.get().forEach(x=>{ if(!idsRel.has(x.id)) edges.remove(x.id); });
-  g.relations.forEach(r=>edges.update({id:r.id,from:r.source,to:r.target,label:r.label}));
-  const grado={}; g.relations.forEach(r=>{ grado[r.source]=(grado[r.source]||0)+1; grado[r.target]=(grado[r.target]||0)+1; });
-  nodes.update(g.entities.map(e=>({id:e.id,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0))})));   // mas conexiones = mas grande
+  edges.remove(edges.getIds().filter(id=>!idsRel.has(id)));
+  edges.update(g.relations.map(r=>({id:r.id,from:r.source,to:r.target,label:r.label})));
   reconstruirFiltros(g);
   pintarHallazgos();
   if($('#cardInsights').style.display!=='none') insights(true);
+  // el detalle abierto se refresca si su entidad cambio (rdap/ssl escriben propiedades sin crear nodos)
+  const abierta=entMap[_detalle.id], foco=document.activeElement;
+  if(abierta&&firmaEnt(abierta)!==_detalle.firma&&!(foco&&foco.classList.contains('nota'))) mostrarDetalle(abierta.id);
+  return true;
 }
 
 function reconstruirFiltros(g){
@@ -614,14 +631,16 @@ function reconstruirFiltros(g){
   const cont=$('#filtros'); cont.textContent='';
   tipos.forEach(t=>{
     const n=g.entities.filter(e=>e.type===t).length;
-    const chip=el('span','chip'+(tiposOcultos.has(t)?' off':''));
+    const chip=el('button','chip'+(tiposOcultos.has(t)?' off':'')); chip.type='button';
+    chip.setAttribute('aria-pressed',!tiposOcultos.has(t));
     chip.innerHTML='<i style="background:'+(COLOR[t]||'#8b8b98')+'"></i>'+esc(t)+' ('+n+')';
-    chip.onclick=()=>{ tiposOcultos.has(t)?tiposOcultos.delete(t):tiposOcultos.add(t); aplicarFiltro(); reconstruirFiltros(g); };
+    chip.onclick=()=>{ const oculto=!tiposOcultos.has(t); oculto?tiposOcultos.add(t):tiposOcultos.delete(t);
+      chip.classList.toggle('off',oculto); chip.setAttribute('aria-pressed',!oculto); aplicarFiltro(); };
     cont.appendChild(chip);
   });
 }
 function aplicarFiltro(){
-  nodes.get().forEach(n=>{ const e=entMap[n.id]; if(e) nodes.update({id:n.id,hidden:tiposOcultos.has(e.type)}); });
+  nodes.update(nodes.getIds().filter(id=>entMap[id]).map(id=>({id,hidden:tiposOcultos.has(entMap[id].type)})));
 }
 function buscarNodo(){
   const q=$('#buscar').value.trim().toLowerCase(); if(!q) return;
@@ -642,7 +661,7 @@ function filaEnt(x,extra){
 }
 async function insights(silencioso){
   const box=$('#insights'); $('#cardInsights').style.display=''; box.textContent='…';
-  let d; try{ d=await(await fetch('/api/v2/grafo/insights')).json(); }catch(e){ box.textContent='error: '+e.message; return; }
+  let d; try{ d=await api('/api/v2/grafo/insights'); }catch(e){ box.textContent='error: '+e.message; return; }
   box.textContent='';
   const sec=(tit,lista,fn)=>{ const h=el('div','modtit'); h.textContent=tit+' · '+lista.length; box.appendChild(h);
     if(!lista.length){ const v=el('div','vacio'); v.textContent='—'; box.appendChild(v); }
@@ -661,8 +680,8 @@ async function insights(silencioso){
 }
 
 async function reconNodo(type,value){
-  let job; try{ job=(await(await fetch('/api/v2/recon_async',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({type,value})})).json()).job_id; }catch(e){ setStatus('recon failed: '+e.message,'err'); return; }
+  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value}))).job_id; }
+  catch(e){ setStatus('recon not started: '+e.message,'err'); return; }
   if(!job){ setStatus('recon not started','err'); return; }
   setStatus('recon '+value+' …','run');
   const es=new EventSource('/api/v2/task/'+job+'/stream'); let fallos=0, ultimo=0;
@@ -671,14 +690,19 @@ async function reconNodo(type,value){
     if(ev.type==='progreso'){ if(ev.status==='error') fallos++;
       setStatus('recon '+value+': '+ev.hechas+'/'+ev.total+' · '+ev.entities+' entities'+(fallos?' · '+fallos+' failed':''),'run');
       if(Date.now()-ultimo>1500){ ultimo=Date.now(); pintarGrafo(); } }   // repintar sin ahogar el navegador
-    if(ev.type==='fin'){ es.close(); await pintarGrafo();
-      setStatus('recon '+value+' done'+(fallos?' · '+fallos+' module(s) failed':''), fallos?'err':''); } };
-  es.onerror=()=>{ es.close(); pintarGrafo(); };
+    if(ev.type==='fin'){ es.close(); const pintado=await pintarGrafo();
+      if(ev.estado==='error'){   // el texto del error vive en el resultado de la tarea
+        let m=''; try{ m=((await api('/api/v2/task/'+job)).result||{}).error||''; }catch(_){}
+        setStatus('recon '+value+' failed'+(m?': '+m:''),'err'); }
+      else if(pintado) setStatus('recon '+value+' done'+(fallos?' · '+fallos+' module(s) failed':''), fallos?'err':''); } };
+  es.onerror=async()=>{ es.close(); await pintarGrafo();
+    setStatus('recon '+value+': connection lost, it may still be running on the server','err'); };
 }
 async function caminoSel(){
   const sel=network.getSelectedNodes();
   if(sel.length!==2){ setStatus('select exactly 2 nodes (ctrl+click), then ⇢ path','err'); return; }
-  const d=await(await fetch('/api/v2/grafo/camino?a='+encodeURIComponent(sel[0])+'&b='+encodeURIComponent(sel[1]))).json();
+  let d; try{ d=await api('/api/v2/grafo/camino?a='+encodeURIComponent(sel[0])+'&b='+encodeURIComponent(sel[1])); }
+  catch(e){ setStatus('path: '+e.message,'err'); return; }
   if(!d.camino.length){ setStatus('those 2 nodes are not connected','err'); return; }
   const ids=d.camino.map(x=>x.id); network.selectNodes(ids); network.fit({nodes:ids,animation:true});
   setStatus('path ('+(ids.length-1)+' hops): '+d.camino.map(x=>x.value).join(' → '));
@@ -688,6 +712,7 @@ function reacomodar(){ network.setOptions({physics:{enabled:true}}); network.sta
 
 function mostrarDetalle(id){
   const e=entMap[id]; if(!e) return;
+  _detalle={id,firma:firmaEnt(e)};
   const d=$('#detalle'); d.textContent='';
   const t=el('div','type'); t.style.setProperty('--tc',COLOR[e.type]); t.textContent=e.type; d.appendChild(t);
   const v=el('div','v'); v.textContent=e.value; d.appendChild(v);
@@ -728,9 +753,12 @@ function mostrarDetalle(id){
   const h=el('div','hint'); h.textContent='↳ click a module to run it (or right-click the node)'; d.appendChild(h);
 }
 const _transformsCache={};
+async function transformsDe(type){   // solo se cachea si el server respondio bien
+  return _transformsCache[type]||(_transformsCache[type]=(await api('/api/v2/transforms/'+type)).transforms||[]);
+}
 async function cargarModulos(type, value, cont){
-  let lista=_transformsCache[type];
-  if(!lista){ try{ lista=(await (await fetch('/api/v2/transforms/'+type)).json()).transforms||[]; _transformsCache[type]=lista; }catch(_){ lista=[]; } }
+  let lista; try{ lista=await transformsDe(type); }
+  catch(e){ const x=el('div','vacio'); x.textContent='modules not loaded: '+e.message; cont.appendChild(x); return; }
   if(!lista.length){ const x=el('div','vacio'); x.textContent='(no modules for this type)'; cont.appendChild(x); return; }
   const grid=el('div','modgrid');
   lista.forEach(t=>{
@@ -751,12 +779,12 @@ function cadenaIds(id){   // walk backward through provenance to the seed
   return chain;
 }
 async function toggleTag(id,tag){
-  await fetch('/api/v2/entity/tag',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,tag})});
+  try{ await api('/api/v2/entity/tag',jsonOpts({id,tag})); }catch(e){ setStatus('tag not saved: '+e.message,'err'); return; }
   await pintarGrafo(); mostrarDetalle(id);
 }
 async function guardarNota(id,nota){
-  await fetch('/api/v2/entity/note',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,nota})});
-  await pintarGrafo(); setStatus('note saved');
+  try{ await api('/api/v2/entity/note',jsonOpts({id,nota})); }catch(e){ setStatus('note NOT saved: '+e.message,'err'); return; }
+  if(await pintarGrafo()) setStatus('note saved');
 }
 
 async function menuTransforms(ids,ev){
@@ -765,9 +793,10 @@ async function menuTransforms(ids,ev){
   const mismos=ids.filter(i=>entMap[i]&&entMap[i].type===type);   // paso 86: solo del mismo type
   const ctx=$('#ctx'); ctx.textContent='';
   const tit=el('div','titulo'); tit.textContent='transforms · '+type+(mismos.length>1?' ('+mismos.length+' nodos)':''); ctx.appendChild(tit);
-  const d=await(await fetch('/api/v2/transforms/'+type)).json();
-  if(!d.transforms.length){ const b=el('button'); b.textContent='(no transforms)'; b.disabled=true; ctx.appendChild(b); }
-  d.transforms.forEach(t=>{
+  let lista; try{ lista=await transformsDe(type); }
+  catch(e){ ocultarCtx(); setStatus('transforms not loaded: '+e.message,'err'); return; }
+  if(!lista.length){ const b=el('button'); b.textContent='(no transforms)'; b.disabled=true; ctx.appendChild(b); }
+  lista.forEach(t=>{
     const b=el('button');
     b.innerHTML=esc(t.name)+(t.requires_key?' <span class="key"></span>':'');
     b.title=t.description||'';
@@ -775,17 +804,22 @@ async function menuTransforms(ids,ev){
     ctx.appendChild(b);
   });
   ctx.style.left=Math.min(ev.clientX,innerWidth-210)+'px';
-  ctx.style.top=Math.min(ev.clientY,innerHeight-40-d.transforms.length*30)+'px';
+  ctx.style.top=Math.min(ev.clientY,innerHeight-40-lista.length*30)+'px';
   ctx.style.display='block';
+}
+// /run responde 200 aunque la fuente falle (status:'error'): aqui eso tambien es un error
+async function correrTransform(type,value,transform){
+  const d=await api('/api/v2/run',jsonOpts({type,value,transform}));
+  if(d.status==='error') throw new Error(d.error||'the source did not respond');
+  return d;
 }
 async function correrEn(ids,name){
   setStatus('running '+name+' en '+ids.length+' nodo(s)…','run');
-  let ok=0;
+  let ok=0, fallo='';
   for(const i of ids){ const e=entMap[i]; if(!e) continue;
-    try{ const r=await fetch('/api/v2/run',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({type:e.type,value:e.value,transform:name})}); if(r.ok)ok++; }catch(_){}
+    try{ await correrTransform(e.type,e.value,name); ok++; }catch(x){ fallo=x.message; }
   }
-  setStatus('✓ '+name+' en '+ok+'/'+ids.length+' nodo(s)'); await pintarGrafo();
+  setStatus((fallo?'⚠ ':'✓ ')+name+' en '+ok+'/'+ids.length+' nodo(s)'+(fallo?' · '+fallo:''),fallo?'err':''); await pintarGrafo();
 }
 function ocultarCtx(){ $('#ctx').style.display='none'; }
 document.addEventListener('click',e=>{ if(!$('#ctx').contains(e.target)) ocultarCtx(); });
@@ -800,7 +834,7 @@ async function correr(type,value,name,requiereKey){
     const n=d.produced?d.produced.length:0;
     if(d.status==='error'){ setStatus('⚠ '+name+' falló: '+(d.error||'la fuente no respondió')+' — NO es que el objetivo esté limpio','err'); }
     else if(n===0 && requiereKey){ setStatus(''+name+' returned nothing — needs an API key. Open it in API keys (top). Without a key, use the modules without (free).','err'); }
-    else if(n===0){ setStatus('○ '+name+': objetivo limpio, 0 resultados (total '+d.total_entities+')'); }
+    else if(n===0){ setStatus('○ '+name+': 0 new entities (total '+d.total_entities+'); any new data is in the detail panel'); }
     else setStatus('✓ '+name+': +'+n+' entities (total '+d.total_entities+')');
     await pintarGrafo();
   }catch(e){ setStatus('error: '+e.message,'err'); }
@@ -814,12 +848,12 @@ async function agregar(){
   const d=await r.json();
   if(!r.ok){ setStatus('error: '+(d.error||r.status),'err'); return; }
   $('#value').value=''; setStatus('node added. Right-click it to run transforms.');
-  await pintarGrafo(); if(d.id){ network.selectNodes([d.id]); mostrarDetalle(d.id); }
+  await pintarGrafo(); if(d.id&&entMap[d.id]){ network.selectNodes([d.id]); mostrarDetalle(d.id); }
 }
 
 // ── hallazgos + IA (paneles) ──
 async function pintarHallazgos(){
-  const d=await(await fetch('/api/v2/findings')).json();
+  let d; try{ d=await api('/api/v2/findings'); }catch(e){ $('#hallazgos').textContent='findings not loaded: '+e.message; return; }
   $('#nHall').textContent=d.findings.length;
   const b=$('#scoreBadge'); b.textContent='risk '+d.score+'/100';
   b.style.background=d.score>=60?'#f7768e':d.score>=25?'#e0af68':'#232735';
@@ -837,15 +871,16 @@ async function analizarIA(){
   const btn=$('#btnIA'),out=$('#iaResumen'); btn.disabled=true; btn.textContent='…';
   out.innerHTML='<div class="iaresumen">Ollama analyzing…</div>';
   try{ const d=await(await fetch('/api/v2/findings/ia',{method:'POST'})).json();
-    out.textContent=''; const x=el('div','iaresumen'); x.textContent=d.resumen||d.error||''; out.appendChild(x); }
+    out.textContent=''; const x=el('div','iaresumen'); x.textContent=d.summary||d.error||'no response'; out.appendChild(x); }
   catch(e){ out.textContent='Error: '+e.message; }
   btn.disabled=false; btn.textContent='AI';
 }
 async function segundoEscudo(){
   const btn=$('#btnEscudo'),out=$('#iaResumen'); btn.disabled=true; btn.textContent='…';
   out.innerHTML='<div class="iaresumen">2nd shield reviewing…</div>';
-  try{ const d=await(await fetch('/api/v2/findings/verify',{method:'POST'})).json();
-    out.textContent=''; (d.revisiones||[]).forEach(r=>{
+  try{ const d=await api('/api/v2/findings/verify',{method:'POST'});
+    out.textContent=''; if(!(d.revisiones||[]).length) out.innerHTML='<div class="iaresumen">No findings to verify yet.</div>';
+    (d.revisiones||[]).forEach(r=>{
       const x=el('div','iaresumen'); const hb=el('b'); hb.style.color='var(--cyan)'; hb.textContent=r.hallazgo||'';
       x.appendChild(hb); x.appendChild(document.createTextNode('\n'+(r.reason||''))); out.appendChild(x); }); }
   catch(e){ out.textContent='Error: '+e.message; }
@@ -854,13 +889,13 @@ async function segundoEscudo(){
 
 // ── workspaces ──
 async function cargarWorkspaces(){
-  const d=await(await fetch('/api/v2/workspaces')).json();
+  let d; try{ d=await api('/api/v2/workspaces'); }catch(e){ setStatus('workspaces not loaded: '+e.message,'err'); return; }
   const sel=$('#wsSel'); sel.textContent='';
   d.workspaces.forEach(w=>{const o=el('option');o.value=w;o.textContent=w;sel.appendChild(o);});
   $('#wsActivo').textContent=d.active||'none (ephemeral)'; if(d.active)sel.value=d.active;
 }
 async function abrirWs(){ const n=$('#wsSel').value; if(!n)return;
-  await fetch('/api/v2/workspaces/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})});
+  try{ await api('/api/v2/workspaces/open',jsonOpts({name:n})); }catch(e){ setStatus('workspace not opened: '+e.message,'err'); return; }
   setStatus('workspace opened: '+n); await cargarWorkspaces(); await pintarGrafo(); }
 async function crearWs(){ const n=$('#wsNuevo').value.trim(); if(!n){setStatus('enter a name','err');return;}
   const r=await fetch('/api/v2/workspaces',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})});
@@ -874,6 +909,19 @@ $('#wsNuevo').addEventListener('keydown',e=>{ if(e.key==='Enter')crearWs(); });
 $('#btnIA').onclick=analizarIA; $('#btnEscudo').onclick=segundoEscudo;
 $('#buscar').addEventListener('keydown',e=>{ if(e.key==='Enter')buscarNodo(); });
 // atajos del grafo (solo si no estas escribiendo): / buscar · i insights · p camino · f encuadrar · Esc limpiar
+// Esc cierra lo que este encima: menu contextual, mapa, panel flotante, vista Tools (y devuelve el foco a su boton)
+function cerrarArriba(){
+  if($('#ctx').style.display==='block'){ ocultarCtx(); return true; }
+  if($('#mapwrap').classList.contains('open')){ $('#wmClose').click(); return true; }
+  const z=id=>Number(getComputedStyle($('#'+id)).zIndex)||0;
+  const id=[...DRAG_PANELS,'timeline'].filter(x=>getComputedStyle($('#'+x)).display!=='none').sort((a,b)=>z(a)-z(b)).pop();
+  if(id){ $('#'+id+' .cerrar').click(); const b=$('#btn'+id[0].toUpperCase()+id.slice(1)); if(b) b.focus(); return true; }
+  if(_tv.classList.contains('open')){ closeTools(); return true; }
+  return false;
+}
+document.addEventListener('keydown',e=>{   // en un <textarea> no: vim en la terminal usa Esc y se perderia lo pegado
+  if(e.key==='Escape'&&e.target.tagName!=='TEXTAREA'&&cerrarArriba()){ e.preventDefault(); e.stopImmediatePropagation(); }
+});
 document.addEventListener('keydown',e=>{
   const t=e.target; if(e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable) return;
   const k={'/':()=>$('#buscar').focus(),'i':()=>insights(),'p':caminoSel,'f':()=>network.fit({animation:true}),
@@ -947,7 +995,7 @@ function renderWebhook(wh){
     const s=el('span','pbd'); s.textContent='no token yet — generate one to enable the webhook'; box.appendChild(s);
   }
   const b=el('button','modbtn'); b.textContent=wh.configured||wh.token?'regenerate token':'generate token';
-  b.onclick=async()=>{ try{ const d=await(await fetch('/api/v2/webhook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})})).json();
+  b.onclick=async()=>{ try{ const d=await api('/api/v2/webhook',jsonOpts({}));
     renderWebhook({configured:true,token:d.token}); }catch(e){ setStatus('error: '+e.message,'err'); } };
   box.appendChild(b);
 }
@@ -960,9 +1008,9 @@ async function panelNews(){
     +'<div id="newsCountries"></div><div style="margin:.3rem 0 .6rem"><button class="modbtn" id="nwGo">load headlines</button> '
     +'<span class="pbd">also toggle the 📰 layer on the map to plot them</span></div><div id="newsFeed"></div>';
   const cc=$('#newsCountries');
-  _newsCtry.forEach(c=>{ const b=el('span','nctry'+(NEWS_SEL.includes(c.code)?' on':'')); b.textContent=c.name;
+  _newsCtry.forEach(c=>{ const b=el('button','nctry'+(NEWS_SEL.includes(c.code)?' on':'')); b.type='button'; b.setAttribute('aria-pressed',NEWS_SEL.includes(c.code)); b.textContent=c.name;
     b.onclick=()=>{ if(NEWS_SEL.includes(c.code)) NEWS_SEL=NEWS_SEL.filter(x=>x!==c.code); else NEWS_SEL.push(c.code);
-      b.classList.toggle('on'); }; cc.appendChild(b); });
+      b.setAttribute('aria-pressed',b.classList.toggle('on')); }; cc.appendChild(b); });
   $('#nwGo').onclick=loadNewsFeed;
   ov.style.display='block'; $('#nwCerrar').onclick=()=>ov.style.display='none';
   loadNewsFeed();
@@ -970,7 +1018,7 @@ async function panelNews(){
 async function loadNewsFeed(){
   const feed=$('#newsFeed'); if(!NEWS_SEL.length){ feed.innerHTML='<div class="pbd">pick at least one country</div>'; return; }
   feed.innerHTML='<div class="pbd">loading headlines…</div>';
-  let d={news:{}}; try{ d=await(await fetch('/api/v2/news?countries='+NEWS_SEL.join(','))).json(); }catch(e){ feed.textContent='error: '+e.message; return; }
+  let d; try{ d=await api('/api/v2/news?countries='+NEWS_SEL.join(',')); }catch(e){ feed.textContent='error: '+e.message; return; }
   const nameByCode={}; (_newsCtry||[]).forEach(c=>nameByCode[c.code]=c.name);
   feed.innerHTML='';
   let any=false;
@@ -989,7 +1037,7 @@ async function panelStats(){
   const ov=$('#stats');
   ov.innerHTML='<span class="cerrar" id="stCerrar">✕</span><h2>📊 investigation stats</h2><div id="statBody">loading…</div>';
   ov.style.display='block'; $('#stCerrar').onclick=()=>ov.style.display='none';
-  let d={}; try{ d=await(await fetch('/api/v2/stats')).json(); }catch(e){ $('#statBody').textContent='error: '+e.message; return; }
+  let d={}; try{ d=await api('/api/v2/stats'); }catch(e){ $('#statBody').textContent='error: '+e.message; return; }
   const h=d.headline||{}, sev=d.severity||{};
   const scoreCls=h.risk_score>=70?'crit':h.risk_score>=35?'warn':'ok';
   const card=(n,l,cls)=>'<div class="statcard '+(cls||'')+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>';
@@ -1017,7 +1065,7 @@ async function panelBrief(){
   ov.innerHTML='<span class="cerrar" id="brCerrar">✕</span><h2>📋 world briefing · <span style="color:var(--muted);font-size:.7rem">live feeds · no AI needed</span></h2>'
     +'<div id="briefText">loading…</div><div id="briefAIwrap"></div>';
   ov.style.display='block'; $('#brCerrar').onclick=()=>ov.style.display='none';
-  let d={}; try{ d=await(await fetch('/api/v2/briefing')).json(); }catch(e){ $('#briefText').textContent='error: '+e.message; return; }
+  let d={}; try{ d=await api('/api/v2/briefing'); }catch(e){ $('#briefText').textContent='error: '+e.message; return; }
   $('#briefText').textContent=d.digest||'(no data)';
   const w=$('#briefAIwrap');
   const b=el('button','modbtn');
@@ -1039,6 +1087,12 @@ let MAP=null, MAP_ON={case:true,arcs:true,quakes:false,flights:false,fires:false
 let SAT_TLES=[], SAT_TIMER=null;
 let NEWS_SEL=['MX','US'];  // selected country codes for the news layer/panel
 let MAP_COUNTS={};         // per-layer counts shown in the info bar
+let MAP_NOTES={};          // why a layer brought nothing (no key, source down): info bar + layer menu
+async function mapFetch(name,url){
+  try{ const d=await api(url); if(d.error) throw new Error(d.error);   // fuente caida: llega con 200 y 0 puntos
+    MAP_NOTES[name]=(d.points||d.zones||d.sats||[]).length?'':(d.note||''); return d; }
+  catch(e){ MAP_NOTES[name]='not loaded: '+e.message; return {}; }
+}
 const LAYER_STYLE={
   case:{color:'#f7768e',radius:6}, quakes:{color:'#e0af68',radius:4},
   flights:{color:'#6f9298',radius:2.2}, fires:{color:'#ff7a45',radius:3.5},
@@ -1099,7 +1153,8 @@ function popupHTML(p,layer){
     const loc=[p.city,p.country].filter(x=>x&&x!=='null').join(', ');
     let h='<b>📷 '+esc(String(p.label||'webcam'))+'</b>';
     if(loc) h+='<div style="color:var(--muted);font-size:.64rem">'+esc(loc)+'</div>';
-    if(p.embed&&p.embed!=='null') h+='<iframe src="'+esc(p.embed)+'" style="width:260px;height:150px;border:0;margin-top:.3rem" allow="autoplay;fullscreen"></iframe>';
+    const u=p.embed&&p.embed!=='null'?safeUrl(p.embed):'';
+    if(u) h+='<iframe src="'+esc(u)+'" style="width:260px;height:150px;border:0;margin-top:.3rem" allow="autoplay;fullscreen"></iframe>';
     return h;
   } else { R('info',p.sub); }
   const title=(p.callsign||p.label||p.value||'—');
@@ -1153,7 +1208,7 @@ function ensureFlightLayer(){
 async function mapLoadFlights(){
   ensureFlightLayer();
   if(!MAP_ON.flights){ if(MAP.getSource('flights')) MAP.getSource('flights').setData(fc([])); MAP_COUNTS.flights=null; updateMapInfo(); return; }
-  let d={points:[]}; try{ d=await(await fetch('/api/v2/map/layer/flights')).json(); }catch(_){}
+  const d=await mapFetch('flights','/api/v2/map/layer/flights');
   const pts=d.points||[]; MAP_COUNTS.flights=pts.length;
   const set=()=>{ if(MAP.getSource('flights')) MAP.getSource('flights').setData(fc(ptFeatures(pts,LAYER_STYLE.flights,'flights'))); };
   ensurePlaneIcon(set); set(); updateMapInfo();
@@ -1162,9 +1217,9 @@ async function mapLoadCase(){
   if(!MAP.getSource('arcs')){ MAP.addSource('arcs',{type:'geojson',data:fc([])});
     MAP.addLayer({id:'arcs',type:'line',source:'arcs',paint:{'line-color':'#7aa2f7','line-width':1,'line-opacity':0.5}}); }
   ensurePointLayer('case');
-  let d={points:[],arcs:[]}; try{ d=await(await fetch('/api/v2/map')).json(); }catch(_){}
+  const d=await mapFetch('case','/api/v2/map');
   MAP.getSource('case').setData(fc(MAP_ON.case?ptFeatures(d.points,LAYER_STYLE.case,'case'):[]));
-  const arcF=(MAP_ON.arcs?d.arcs:[]).map(a=>({type:'Feature',geometry:{type:'LineString',coordinates:greatCircle(a.from,a.to)},properties:{}}));
+  const arcF=(MAP_ON.arcs?(d.arcs||[]):[]).map(a=>({type:'Feature',geometry:{type:'LineString',coordinates:greatCircle(a.from,a.to)},properties:{}}));
   MAP.getSource('arcs').setData(fc(arcF));
   MAP_COUNTS.case=d.located; MAP_COUNTS.total=d.total;
   updateMapInfo();
@@ -1173,9 +1228,10 @@ function updateMapInfo(){
   const loc=MAP_COUNTS.case||0, tot=MAP_COUNTS.total||0;
   const parts=[loc+' located / '+tot+' in case'];
   const em={quakes:'🌍',flights:'✈️',fires:'🔥',disasters:'🌊',news:'📰'};
-  ['quakes','flights','fires','disasters','news'].forEach(n=>{ if(MAP_ON[n]&&MAP_COUNTS[n]!=null) parts.push(em[n]+' '+MAP_COUNTS[n]); });
-  if(MAP_ON.rain) parts.push('🌧️ radar');
-  $('#mapinfo').textContent=parts.join('  ·  ')+'  ·  IP geo city-accurate';
+  ['quakes','flights','fires','disasters','news'].forEach(n=>{ if(MAP_ON[n]&&MAP_COUNTS[n]!=null&&!MAP_NOTES[n]) parts.push(em[n]+' '+MAP_COUNTS[n]); });
+  Object.keys(MAP_NOTES).forEach(n=>{ if(MAP_ON[n]&&MAP_NOTES[n]) parts.push('⚠ '+n+': '+MAP_NOTES[n]); });
+  if(MAP_ON.rain&&!MAP_NOTES.rain) parts.push('🌧️ radar');
+  $('#mapinfo').textContent=parts.join('  ·  ')+'  ·  IP geo city-accurate'; wmTickCounts();
 }
 function ensureZoneLayer(){
   if(MAP.getSource('disasters_zone')) return;
@@ -1188,7 +1244,7 @@ function ensureZoneLayer(){
 async function mapLoadDisasters(){
   ensureZoneLayer(); ensurePointLayer('disasters');
   if(!MAP_ON.disasters){ MAP.getSource('disasters_zone').setData(fc([])); MAP.getSource('disasters').setData(fc([])); MAP_COUNTS.disasters=null; return; }
-  let d={zones:[]}; try{ d=await(await fetch('/api/v2/map/layer/disasters')).json(); }catch(_){}
+  const d=await mapFetch('disasters','/api/v2/map/layer/disasters');
   const zones=d.zones||[];
   MAP_COUNTS.disasters=zones.length;
   const polys=zones.map(z=>({type:'Feature',
@@ -1204,8 +1260,8 @@ async function mapLoadDisasters(){
 async function mapLoadRain(){
   if(!MAP_ON.rain){ if(MAP.getLayer('rain')) MAP.removeLayer('rain'); if(MAP.getSource('rain')) MAP.removeSource('rain'); return; }
   if(MAP.getSource('rain')) return;
-  let w={}; try{ w=await(await fetch('/api/v2/map/weather')).json(); }catch(_){}
-  if(!w.host||!w.path) return;
+  const w=await mapFetch('rain','/api/v2/map/weather');
+  if(!w.host||!w.path){ MAP_NOTES.rain=MAP_NOTES.rain||'no radar data'; updateMapInfo(); return; }
   MAP.addSource('rain',{type:'raster',tiles:[w.host+w.path+'/256/{z}/{x}/{y}/2/1_1.png'],tileSize:256});
   // put rain under the point layers so dots stay on top
   const firstPt = ['case','quakes','flights','fires','disasters','news'].find(id=>MAP.getLayer(id));
@@ -1239,7 +1295,7 @@ function satPositions(){
   return out;
 }
 function satRender(){
-  if(!MAP||!MAP.getSource('sats')||!MAP_ON.sats) return;
+  if(!MAP||!MAP.getSource('sats')||!MAP_ON.sats||!$('#mapwrap').classList.contains('open')) return;
   const pts=satPositions(); MAP_COUNTS.sats=pts.length;
   MAP.getSource('sats').setData(fc(ptFeatures(pts,LAYER_STYLE.sats,'sats'))); updateMapInfo();
 }
@@ -1248,7 +1304,7 @@ async function mapLoadSats(){
   if(!MAP_ON.sats){ if(MAP.getSource('sats')) MAP.getSource('sats').setData(fc([]));
     if(SAT_TIMER){clearInterval(SAT_TIMER);SAT_TIMER=null;} MAP_COUNTS.sats=null; updateMapInfo(); return; }
   if(typeof satellite==='undefined'){ $('#mapinfo').textContent='satellites: propagation lib not loaded (hard-refresh)'; return; }
-  if(!SAT_TLES.length){ try{ SAT_TLES=(await(await fetch('/api/v2/map/sats?group=visual')).json()).sats||[]; }catch(_){ SAT_TLES=[]; } }
+  if(!SAT_TLES.length) SAT_TLES=(await mapFetch('sats','/api/v2/map/sats?group=visual')).sats||[];
   satRender();
   if(SAT_TIMER) clearInterval(SAT_TIMER);
   SAT_TIMER=setInterval(satRender,3000);  // move them every 3s
@@ -1262,11 +1318,10 @@ async function mapLoadLayer(name){
   ensurePointLayer(name);
   if(!MAP_ON[name]){ MAP.getSource(name).setData(fc([])); MAP_COUNTS[name]=null; updateMapInfo(); return; }
   const url = name==='news' ? '/api/v2/map/layer/news?countries='+NEWS_SEL.join(',') : '/api/v2/map/layer/'+name;
-  let d={points:[]}; try{ d=await(await fetch(url)).json(); }catch(_){}
+  const d=await mapFetch(name,url);
   const pts=d.points||[];
   MAP_COUNTS[name]=pts.length;
   MAP.getSource(name).setData(fc(ptFeatures(pts,LAYER_STYLE[name],name)));
-  if(d.note && !pts.length) $('#mapinfo').textContent=name+': '+d.note;
   updateMapInfo();
 }
 function mapRefreshAll(){ mapLoadCase(); ['quakes','flights','fires','disasters','news','rain','cables','sats'].forEach(n=>{ if(MAP_ON[n]) mapLoadLayer(n); }); }
@@ -1289,9 +1344,9 @@ let MAP_3D=false;
 function buildLayerMenu(){
   const box=$('#wmLayerList'); box.innerHTML='';
   WM_LAYERS.forEach(([id,em,label])=>{
-    const row=el('div','wmlay'+(MAP_ON[id]?' on':'')); row.dataset.layer=id;
+    const row=el('button','wmlay'+(MAP_ON[id]?' on':'')); row.type='button'; row.dataset.layer=id; row.setAttribute('aria-pressed',MAP_ON[id]);
     row.innerHTML='<span class="bx">'+(MAP_ON[id]?'✓':'')+'</span><span class="em">'+em+'</span><span>'+label+'</span><span class="ct" id="wmct_'+id+'"></span>';
-    row.onclick=()=>{ MAP_ON[id]=!MAP_ON[id]; row.classList.toggle('on',MAP_ON[id]);
+    row.onclick=()=>{ MAP_ON[id]=!MAP_ON[id]; row.classList.toggle('on',MAP_ON[id]); row.setAttribute('aria-pressed',MAP_ON[id]);
       row.querySelector('.bx').textContent=MAP_ON[id]?'✓':'';
       if(!MAP) return;
       if(id==='case'||id==='arcs') mapLoadCase(); else mapLoadLayer(id);
@@ -1300,10 +1355,11 @@ function buildLayerMenu(){
   });
 }
 function wmTickCounts(){
-  WM_LAYERS.forEach(([id])=>{ const c=$('#wmct_'+id); if(c) c.textContent=(MAP_COUNTS[id]!=null?MAP_COUNTS[id]:''); });
+  WM_LAYERS.forEach(([id])=>{ const c=$('#wmct_'+id); if(!c) return;
+    const nota=MAP_ON[id]&&MAP_NOTES[id]; c.textContent=nota?'⚠':(MAP_COUNTS[id]!=null?MAP_COUNTS[id]:''); c.title=nota||''; });
 }
 function panelMap(){
-  const wrap=$('#mapwrap'); wrap.classList.add('open');
+  const wrap=$('#mapwrap'); wrap.classList.add('open'); $('#wmClose').focus({preventScroll:true});
   buildLayerMenu(); wmBuildTv(); wmBuildCams(); wmBuildNewsChips(); wmLoadNews();
   if(!$('#wmClock').dataset.on){ $('#wmClock').dataset.on='1';
     setInterval(()=>{ $('#wmClock').textContent=new Date().toISOString().slice(0,19).replace('T',' ')+' UTC'; },1000); }
@@ -1323,6 +1379,7 @@ function panelMap(){
 // 2D / 3D toggle
 function setMap3D(on){
   MAP_3D=on; $('#wm2d').classList.toggle('on',!on); $('#wm3d').classList.toggle('on',on);
+  $('#wm2d').setAttribute('aria-pressed',!on); $('#wm3d').setAttribute('aria-pressed',on);
   if(!MAP) return;
   try{
     if(on){ MAP.setProjection({type:'globe'});
@@ -1335,7 +1392,7 @@ $('#wm3d').onclick=()=>setMap3D(true);
 $('#wmZin').onclick=()=>MAP&&MAP.zoomIn(); $('#wmZout').onclick=()=>MAP&&MAP.zoomOut();
 $('#wmZhome').onclick=()=>MAP&&MAP.easeTo({center:[20,25],zoom:1.6});
 $('#wmLayHd').onclick=()=>{ const l=$('#wmLayerList'); l.style.display=l.style.display==='none'?'block':'none'; };
-$('#wmClose').onclick=()=>{ $('#mapwrap').classList.remove('open'); };
+$('#wmClose').onclick=()=>{ $('#mapwrap').classList.remove('open'); $('#btnMap').focus(); };
 $('#btnMap').onclick=(e)=>{ e.preventDefault(); panelMap(); };
 $('#mapHandle').onclick=panelMap;
 // right-panel news country chips + headlines
@@ -1351,7 +1408,7 @@ const WM_TV=[
 ];
 function wmBuildTv(){
   const tabs=$('#wmTvTabs'); if(tabs.dataset.on) return; tabs.dataset.on='1';
-  WM_TV.forEach(([name,ch],i)=>{ const b=el('span','wmtv'); b.textContent=name;
+  WM_TV.forEach(([name,ch],i)=>{ const b=el('button','wmtv'); b.type='button'; b.textContent=name;
     b.onclick=()=>{ document.querySelectorAll('.wmtv').forEach(x=>x.classList.remove('on')); b.classList.add('on');
       // YouTube exige Referer (sin el: 'Error 153'). La politica global es same-origin
       // (OPSEC), asi que SOLO este iframe manda el origen pelado (127.0.0.1:puerto),
@@ -1367,16 +1424,16 @@ function wmBuildTv(){
 // 'windy' key). YouTube public cams block embedding / rotate ids, so we use the real source.
 async function wmBuildCams(){
   const tabs=$('#wmCamTabs'); if(tabs.dataset.on) return; tabs.dataset.on='1';
-  let d={points:[]}; try{ d=await(await fetch('/api/v2/map/layer/webcams')).json(); }catch(_){}
+  const d=await mapFetch('webcams','/api/v2/map/layer/webcams');
   const cams=(d.points||[]).filter(c=>c.embed&&c.embed!=='null');
   if(!cams.length){
     tabs.innerHTML='';
     $('#wmCamBox').innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.68rem;line-height:1.5">'
-      +esc(d.note||'no cameras')+'<br><a href="https://api.windy.com/keys" target="_blank" style="color:var(--cyan)">get a free Windy key</a>'
+      +esc(MAP_NOTES.webcams||'no cameras')+'<br><a href="https://api.windy.com/keys" target="_blank" style="color:var(--cyan)">get a free Windy key</a>'
       +' → paste it in 🔑 keys (windy). Real public cameras then appear here and on the map.</div>';
     return;
   }
-  cams.slice(0,12).forEach((c,i)=>{ const b=el('span','wmtv'); b.textContent=(c.city||c.label||('cam '+(i+1))).slice(0,14);
+  cams.slice(0,12).forEach((c,i)=>{ const b=el('button','wmtv'); b.type='button'; b.textContent=(c.city||c.label||('cam '+(i+1))).slice(0,14);
     b.title=[c.label,c.city,c.country].filter(x=>x&&x!=='null').join(' · ');
     b.onclick=()=>{ document.querySelectorAll('#wmCamTabs .wmtv').forEach(x=>x.classList.remove('on')); b.classList.add('on');
       const box=$('#wmCamBox'); box.textContent=''; const u=safeUrl(c.embed); if(!u) return;
@@ -1385,14 +1442,14 @@ async function wmBuildCams(){
 }
 function wmBuildNewsChips(){
   const box=$('#wmNewsCtry'); if(box.dataset.on) return; box.dataset.on='1';
-  WM_NEWS_CTRY.forEach(([code,lbl])=>{ const c=el('span','nctry'+(NEWS_SEL.includes(code)?' on':'')); c.textContent=lbl;
+  WM_NEWS_CTRY.forEach(([code,lbl])=>{ const c=el('button','nctry'+(NEWS_SEL.includes(code)?' on':'')); c.type='button'; c.setAttribute('aria-pressed',NEWS_SEL.includes(code)); c.textContent=lbl;
     c.onclick=()=>{ if(NEWS_SEL.includes(code)) NEWS_SEL=NEWS_SEL.filter(x=>x!==code); else NEWS_SEL.push(code);
-      c.classList.toggle('on'); wmLoadNews(); }; box.appendChild(c); });
+      c.setAttribute('aria-pressed',c.classList.toggle('on')); wmLoadNews(); }; box.appendChild(c); });
 }
 async function wmLoadNews(){
   const list=$('#wmNewsList'); list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">loading…</div>';
   if(!NEWS_SEL.length){ list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">pick countries above</div>'; return; }
-  let d={news:{}}; try{ d=await(await fetch('/api/v2/news?countries='+NEWS_SEL.join(','))).json(); }catch(e){ list.textContent='error'; return; }
+  let d; try{ d=await api('/api/v2/news?countries='+NEWS_SEL.join(',')); }catch(e){ list.textContent='error: '+e.message; return; }
   const arts=[]; Object.values(d.news||{}).forEach(a=>arts.push(...a));
   $('#wmNewsN').textContent=arts.length||'';
   if(!arts.length){ list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">no headlines yet (GDELT rate-limits; wait a moment)</div>'; return; }
@@ -1440,16 +1497,19 @@ async function panelKeys(){
     row.appendChild(lab);
     const inp=el('input'); inp.type='password'; inp.placeholder=ok?'(configured) — enter a new one to replace':hint; row.appendChild(inp);
     const g=el('button'); g.textContent='save'; g.onclick=async()=>{ if(!inp.value)return;
-      await fetch('/api/v2/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service:s,value:inp.value})});
+      try{ await api('/api/v2/keys',jsonOpts({service:s,value:inp.value})); }
+      catch(e){ st.textContent='not saved: '+e.message; st.style.color='var(--red)'; return; }
       inp.value=''; setStatus(''+s+' saved'); panelKeys(); }; row.appendChild(g);
     const st=el('span','kst');
     if(link){ const o=el('a'); o.textContent='get key ↗'; o.href=link; o.target='_blank'; o.rel='noopener noreferrer';
       o.style.cssText='color:var(--cyan);font-size:.66rem;text-decoration:underline;white-space:nowrap'; row.appendChild(o); }
     const p=el('button'); p.textContent='test'; p.onclick=async()=>{ st.textContent='testing '+s+'…'; st.style.color='var(--muted)';
       try{ const d=await (await fetch('/api/v2/keys/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service:s})})).json();
-        st.textContent=d.nota||''; st.style.color=d.ok?'var(--green)':'var(--amber)'; }catch(e){ st.textContent='error: '+e.message; } };
+        st.textContent=d.nota||d.error||'no response'; st.style.color=d.ok?'var(--green)':'var(--amber)'; }catch(e){ st.textContent='error: '+e.message; } };
     row.appendChild(p);
-    if(ok){ const b=el('button'); b.textContent='delete'; b.onclick=async()=>{ await fetch('/api/v2/keys',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({service:s})}); panelKeys(); }; row.appendChild(b); }
+    if(ok){ const b=el('button'); b.textContent='delete'; b.onclick=async()=>{
+      try{ await api('/api/v2/keys',jsonOpts({service:s},'DELETE')); }catch(e){ st.textContent='not deleted: '+e.message; st.style.color='var(--red)'; return; }
+      panelKeys(); }; row.appendChild(b); }
     wrap.appendChild(row);
     const d2=el('div'); d2.textContent=desc; d2.style.cssText='color:var(--muted);font-size:.64rem;margin:.2rem 0 0 .1rem'; wrap.appendChild(d2);
     wrap.appendChild(st); ov.appendChild(wrap);
@@ -1470,7 +1530,7 @@ async function panelOpsec(){
     const r=el('div','oprow'); const s=el('span'); s.textContent=label; r.appendChild(s);
     const b=el('button','optog '+(on?'on':'off')); b.textContent=on?'ON':'OFF';
     b.onclick=async()=>{ b.textContent='…';
-      try{ const j=await(await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:!on})})).json();
+      try{ const j=await api(url,jsonOpts({on:!on}));
         if(j.warning) setStatus(j.warning,'run'); }catch(e){ setStatus('error: '+e.message,'err'); }
       panelOpsec(); };
     r.appendChild(b); ov.appendChild(r);
@@ -1526,7 +1586,7 @@ function startPty(){
   PTY_WS.onopen=()=>{ sendResize();
     PTY_TERM.onData(d=>{ if(PTY_WS&&PTY_WS.readyState===1) PTY_WS.send(d); }); };
   PTY_WS.onmessage=(e)=>{ PTY_TERM.write(e.data); };
-  PTY_WS.onclose=()=>{ PTY_TERM.write('\r\n\x1b[31m[session closed]\x1b[0m\r\n'); };
+  PTY_WS.onclose=()=>{ window.removeEventListener('resize',sendResize); PTY_TERM.write('\r\n\x1b[31m[session closed]\x1b[0m\r\n'); };
   function sendResize(){ try{ PTY_FIT&&PTY_FIT.fit(); const d={resize:[PTY_TERM.rows,PTY_TERM.cols]};
     if(PTY_WS&&PTY_WS.readyState===1) PTY_WS.send(JSON.stringify(d)); }catch(_){} }
   window.addEventListener('resize',sendResize);
@@ -1599,8 +1659,8 @@ async function panelMsf(){
       +'<input id="msfP" type="password" placeholder="msfrpcd password"><input id="msfH" placeholder="host (127.0.0.1)"><input id="msfPort" placeholder="port (55553)">'
       +'<button class="modbtn" id="msfSave">save &amp; connect</button></div>';
     $('#msfSave').onclick=async()=>{
-      await fetch('/api/v2/msf/config',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({password:$('#msfP').value,host:$('#msfH').value||undefined,port:$('#msfPort').value||undefined})});
+      try{ await api('/api/v2/msf/config',jsonOpts({password:$('#msfP').value,host:$('#msfH').value||undefined,port:$('#msfPort').value||undefined})); }
+      catch(e){ $('#msfStatus').textContent='not saved: '+e.message; return; }
       panelMsf();
     };
   }
@@ -1655,8 +1715,7 @@ async function panelPlaybooks(){
   imp.appendChild(ta);
   const ib=el('button','modbtn'); ib.textContent='import to graph';
   ib.onclick=async()=>{ const t=ta.value.trim(); if(!t) return; ib.textContent='importing…';
-    try{ const d=await(await fetch('/api/v2/import',{method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({text:t})})).json();
+    try{ const d=await api('/api/v2/import',jsonOpts({text:t}));
       setStatus('✓ imported '+d.added+' ('+d.total_entities+' total)'); pintarGrafo(); }
     catch(e){ setStatus('error: '+e.message,'err'); }
     ib.textContent='import to graph'; };
@@ -1723,8 +1782,9 @@ $('#btnDiff').onclick=(e)=>{ e.preventDefault(); panelDiff(); };
 const TR_COLS=['new','investigating','confirmed','dismissed'];
 async function panelTriage(){
   const ov=$('#triage');
-  let data={columns:{},counts:{}}; try{ data=await(await fetch('/api/v2/triage')).json(); }catch(_){}
+  let data={columns:{},counts:{}}, fallo=''; try{ data=await api('/api/v2/triage'); }catch(e){ fallo='not loaded: '+e.message; }
   ov.innerHTML='<span class="cerrar" id="trCerrar">✕</span><h2>▦ triage · <span>move findings across the board (◀ ▶)</span></h2><div class="trboard" id="trBoard"></div>';
+  if(fallo) $('#triage h2 span').textContent=fallo;
   const board=$('#trBoard');
   TR_COLS.forEach((col,ci)=>{
     const c=el('div','trcol');
@@ -1742,7 +1802,7 @@ async function panelTriage(){
   ov.style.display='flex'; $('#trCerrar').onclick=()=>ov.style.display='none';
 }
 async function moveTriage(id,status){
-  try{ await fetch('/api/v2/triage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,status})}); }catch(_){}
+  try{ await api('/api/v2/triage',jsonOpts({id,status})); }catch(e){ $('#triage h2 span').textContent='not moved: '+e.message; return; }
   panelTriage();
 }
 $('#btnTriage').onclick=(e)=>{ e.preventDefault(); panelTriage(); };
@@ -1764,11 +1824,11 @@ async function pintarMonitor(d){
   (d.alerts||[]).forEach(a=>{ const x=el('div','alerta');
     x.innerHTML='<div class="ts">'+esc(a.ts)+'</div><div class="res">'+esc(a.resumen)+'</div>'; al.appendChild(x); });
 }
-async function cargarMonitor(){ try{ pintarMonitor(await (await fetch('/api/v2/monitor')).json()); }catch(_){} }
+async function cargarMonitor(){ try{ pintarMonitor(await api('/api/v2/monitor')); }catch(_){} }
 $('#btnMonitor').onclick=async()=>{
-  const d=await (await fetch('/api/v2/monitor')).json();
-  if(d.active){ await fetch('/api/v2/monitor/stop',{method:'POST'}); setStatus('monitor stopped'); }
-  else{
+  let d; try{ d=await api('/api/v2/monitor'); if(d.active){ await api('/api/v2/monitor/stop',{method:'POST'}); setStatus('monitor stopped'); } }
+  catch(e){ setStatus('monitor: '+e.message,'err'); return; }
+  if(!d.active){
     const min=Math.max(1,parseInt($('#monIntervalo').value)||10);
     const r=await fetch('/api/v2/monitor/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({interval:min*60})});
@@ -1782,11 +1842,13 @@ cargarWorkspaces(); pintarGrafo();
 
 /* ---- Tools slide-over ---- */
 const _tv=$('#toolsView'); let _tvLoaded=false;
-function openTools(){ _tv.classList.add('open'); if(!_tvLoaded){ _tvLoaded=true; loadDistros(); } }
-function closeTools(){ _tv.classList.remove('open'); }
+function openTools(){ _tv.classList.add('open'); $('#tvBack').focus({preventScroll:true}); if(!_tvLoaded){ _tvLoaded=true; loadDistros(); } }
+function closeTools(){ _tv.classList.remove('open'); $('#btnToolsDock').focus({preventScroll:true}); }
 $('#toolsHandle').onclick=openTools; $('#tvBack').onclick=closeTools;
 let _sx=null;
-document.addEventListener('touchstart',e=>{_sx=e.touches[0].clientX;},{passive:true});
+// arrastrar el grafo, el mapa o un panel flotante no es el gesto de abrir/cerrar Tools
+const _SIN_SWIPE='#grafo,#mapwrap,#timeline,#'+DRAG_PANELS.join(',#');
+document.addEventListener('touchstart',e=>{ _sx=e.target.closest(_SIN_SWIPE)?null:e.touches[0].clientX; },{passive:true});
 document.addEventListener('touchend',e=>{ if(_sx==null)return; const dx=e.changedTouches[0].clientX-_sx;
   if(dx<-90 && !_tv.classList.contains('open')) openTools();
   else if(dx>90 && _tv.classList.contains('open')) closeTools(); _sx=null; },{passive:true});
@@ -1795,7 +1857,8 @@ $('#tLoad').onclick=async()=>{
   const type=$('#tType').value, val=$('#tValue').value.trim();
   const cont=$('#tTransforms'); cont.innerHTML=''; $('#tResult').innerHTML='';
   if(!val){ cont.innerHTML='<div class="tnotice">enter a target first</div>'; return; }
-  let list=[]; try{ list=(await (await fetch('/api/v2/transforms/'+type)).json()).transforms||[]; }catch(_){}
+  let list; try{ list=await transformsDe(type); }
+  catch(e){ const n=el('div','tnotice'); n.textContent='tools not loaded: '+e.message; cont.appendChild(n); return; }
   if(!list.length){ cont.innerHTML='<div class="tnotice">no tools for this type</div>'; return; }
   list.forEach(t=>{ const b=el('button','tagbtn'); b.textContent=t.name+(t.requires_key?' ·key':'');
     b.title=t.description||''; b.onclick=()=>runScratch(type,val,t.name); cont.appendChild(b); });
@@ -1803,21 +1866,22 @@ $('#tLoad').onclick=async()=>{
 async function runScratch(type,value,name){
   const out=$('#tResult'); out.innerHTML='';
   const st=el('div','tnotice'); st.textContent='running '+name+'…'; out.appendChild(st);
-  let r; try{ r=await (await fetch('/api/v2/scratch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value,transform:name})})).json(); }
-  catch(e){ st.textContent='error'; return; }
+  let r; try{ r=await api('/api/v2/scratch',jsonOpts({type,value,transform:name})); }
+  catch(e){ st.textContent='error: '+e.message; return; }
   out.innerHTML='';
-  if(r.error){ const n=el('div','tnotice'); n.textContent=r.error; out.appendChild(n); return; }
+  if(r.error||r.status==='error'){ const n=el('div','tnotice'); n.textContent='⚠ '+name+' failed: '+(r.error||'the source did not respond'); out.appendChild(n); return; }
   const prod=r.produced||[];
   const head=el('div','tres'); const b=el('b'); b.textContent=name; head.appendChild(b);
   head.appendChild(document.createTextNode(' → '+prod.length+' result(s)  '));
   const send=el('button','tvback'); send.textContent='→ send to graph'; send.onclick=()=>sendToGraph(type,value,name);
   head.appendChild(send); out.appendChild(head);
-  if(!prod.length){ const n=el('div','tnotice'); n.textContent='nothing new (the target may just have been tagged)'; out.appendChild(n); }
+  if(!prod.length){ const n=el('div','tnotice'); n.textContent=r.status?'0 new entities (the target may just have been tagged)':'0 results (nothing found, or the source did not respond)'; out.appendChild(n); }
   prod.forEach(p=>{ const d=el('div','tres'); const tt=el('span','tt'); tt.textContent=p.type; d.appendChild(tt); d.appendChild(document.createTextNode(p.value)); out.appendChild(d); });
 }
 async function sendToGraph(type,value,name){
-  try{ await fetch('/api/v2/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,value,transform:name})}); }catch(_){}
-  closeTools(); await pintarGrafo(); setStatus('added '+name+' results to the case');
+  try{ await correrTransform(type,value,name); }
+  catch(e){ const n=el('div','tnotice'); n.textContent='not added to the case: '+e.message; $('#tResult').prepend(n); return; }
+  closeTools(); if(await pintarGrafo()) setStatus('added '+name+' results to the case');
 }
 async function loadDistros(){
   ['kali','parrot','remnux','blackarch'].forEach(f=>buildFamily(f));

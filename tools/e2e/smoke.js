@@ -60,12 +60,43 @@ async function login(ctx) {
   const st = await p.innerText('#status');
   check(/done/.test(st) && (await p.innerText('#filtros')).includes('port'), `recon 1-click con progreso en vivo (${st})`);
 
+  await p.focus('#btnStats'); await p.keyboard.press('Enter'); await p.waitForTimeout(400); await p.keyboard.press('Escape');
+  check(await p.evaluate(() => getComputedStyle(document.getElementById('stats')).display === 'none' && document.activeElement.id === 'btnStats'), 'Esc cierra el panel y devuelve el foco');
+  await p.focus('#filtros .chip'); await p.keyboard.press('Enter');
+  check(await p.evaluate(() => nodes.get().some(n => n.hidden)), 'filtro por tipo usable con teclado');
+  await p.keyboard.press('Enter');
+
+  // fallos simulados: la UI nunca debe presentarlos como exito
+  const simular = async (ruta, status, obj, fn) => { await p.route(ruta, r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(obj) })); await p.evaluate(fn); await p.unroute(ruta); return p.innerText('#status'); };
+  const s1 = await simular('**/api/v2/entity/note', 418, { error: 'nota rota' }, () => guardarNota('x', 'y'));
+  check(/NOT saved.*nota rota/.test(s1), `nota fallida se avisa (${s1})`);
+  const s2 = await simular('**/api/v2/run', 200, { status: 'error', error: 'fuente caida' }, () => correrEn([Object.keys(entMap)[0]], 'rdap'));
+  check(/0\/1.*fuente caida/.test(s2), `transform con status error no cuenta como ok (${s2})`);
+  const s3 = await simular('**/api/v2/grafo', 418, { error: 'grafo roto' }, () => pintarGrafo());
+  check(/not loaded.*grafo roto/.test(s3), `fallo al cargar el grafo se avisa (${s3})`);
+  bad.splice(0, bad.length, ...bad.filter(x => !/ 418 /.test(x)));
+  await p.evaluate(() => pintarGrafo());
+  const ms = await p.evaluate(async () => {   // repintado en lote: 1 update por nodo tardaba minutos
+    const real = window.fetch, N = 2000;
+    const g = { entities: Array.from({ length: N }, (_, i) => ({ id: 'n' + i, type: 'ip', value: 'v' + i, properties: {} })),
+                relations: Array.from({ length: N - 1 }, (_, i) => ({ id: 'r' + i, source: 'n' + (i >> 3), target: 'n' + (i + 1), label: 'x' })) };
+    window.fetch = (u, o) => u === '/api/v2/grafo' ? Promise.resolve(new Response(JSON.stringify(g))) : real(u, o);
+    await pintarGrafo(); const t = performance.now(); await pintarGrafo(); const dt = performance.now() - t;
+    window.fetch = real; await pintarGrafo(); return Math.round(dt);
+  });
+  check(ms < 3000, `repintar 2000 nodos sin congelar (${ms} ms)`);
+
   await p.click('#btnMap'); await p.waitForTimeout(4000);
   for (const r of await p.$$('.wmlay')) { if (!(await r.getAttribute('class')).includes(' on')) { await r.click(); await p.waitForTimeout(250); } }
   await p.waitForTimeout(4000);
+  const m1 = await (async () => { await p.route('**/api/v2/map/layer/fires', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ points: [], error: 'fires: ReadTimeout' }) }));
+    await p.evaluate(() => mapLoadLayer('fires')); await p.unroute('**/api/v2/map/layer/fires'); return p.innerText('#mapinfo'); })();
+  check(/fires: not loaded.*ReadTimeout/.test(m1), 'mapa: capa caida se ve como error, no como 0');
   const tv = await p.$('.wmtv'); if (tv) { await tv.click(); await p.waitForTimeout(1500); }
   const csp = errs.filter(e => /Content Security Policy/.test(e));
   check(csp.length === 0, `mapa (todas las capas) + Live TV sin violaciones CSP (${csp.length})` + (csp[0] ? ' -> ' + csp[0] : ''));
+  await p.focus('#wmClose'); await p.keyboard.press('Escape'); await p.waitForTimeout(400);
+  check(await p.evaluate(() => !document.getElementById('mapwrap').classList.contains('open') && document.activeElement.id === 'btnMap'), 'Esc cierra el mapa');
   const js = errs.filter(e => !/Content Security Policy/.test(e) && !/Failed to load resource/.test(e));
   check(js.length === 0, `sin errores JS (${js.length})` + (js[0] ? ' -> ' + js[0] : ''));
   const propios = [...new Set(bad)].filter(x => !/\/api\/v2\/map\//.test(x));   // feeds externos pueden fallar por red
