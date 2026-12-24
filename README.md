@@ -10,7 +10,7 @@
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-385%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-654%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
 ![Transforms](https://img.shields.io/badge/transforms-114-orange)
 
@@ -72,7 +72,7 @@ Every panel is reachable from a left icon dock and can be dragged around.
 ## What it does
 
 **Typed data model.** Every datum is a typed entity (domain, ip, email, subdomain,
-username, wallet, and 17 more) with a deterministic id. The same IP found by two
+username, wallet, and 18 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
@@ -134,7 +134,7 @@ snapshots, a self-contained HTML report, and exports to JSON / CSV / PDF, an **O
 notes vault** (each entity a note, relations as `[[wikilinks]]` — open it in the Obsidian
 app and the graph rebuilds the case), and **interop formats — STIX 2.1, MISP, and GraphML**
 (for TIPs, Gephi/yEd/Cytoscape/Maltego). A **token-authed webhook** triggers playbooks over
-HTTP for CI / SOAR automation, and a scriptable CLI does all of the above.
+HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (incl. `--pasivo`), insights, report and JSON/CSV/vault export.
 
 ![Report](docs/img/reporte.jpg)
 
@@ -340,7 +340,7 @@ from a directory without touching the core.
 ```
 obsidian_web.py     Flask server + the transforms (endpoints under /api/v2/*)
 obsidian_cli.py     the same engine from the terminal
-web/                v2.html (graph UI), app.html / login.html (classic UI)
+web/                v2.html (graph UI), login.html
 core/
   modelo.py         Entity, Relation, Store (dedup, events)
   transforms.py     @transform, Context.emit, the runner, machines, cache
@@ -389,7 +389,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 385 tests
+python -m pytest -q       # 654 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads
