@@ -321,3 +321,18 @@ def test_error_de_transform_no_filtra_api_key():
     s = Store(); d = s.create('domain', 'example.com')
     _, st, err = run_with_status(Transform('fuga_prueba', 'domain', (), falla), d, s)
     assert st == 'error' and 'SUPERSECRETO' not in err and 'key=***' in err
+
+
+def test_misp_hash_por_longitud_y_stix_con_relaciones():
+    import json
+    from core.modelo import Store
+    from core.exportar import export_misp, export_stix
+    s = Store()
+    d = s.create('domain', 'example.com'); ip = s.create('ip', '93.184.216.34')
+    s.relate(d, ip, 'A')
+    s.create('hash', 'd41d8cd98f00b204e9800998ecf8427e')   # md5
+    s.create('hash', '-1234567')                            # favicon mmh3
+    tipos = {a['type'] for a in json.loads(export_misp(s))['Event']['Attribute']}
+    assert 'md5' in tipos and 'sha256' not in tipos
+    rel = [o for o in json.loads(export_stix(s))['objects'] if o['type'] == 'relationship']
+    assert len(rel) == 1 and rel[0]['description'] == 'A'

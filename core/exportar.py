@@ -228,6 +228,15 @@ def export_stix(store, findings=None, meta=None) -> str:
         if refs:   # object_refs, si existe, no puede ir vacio
             note['object_refs'] = refs
         objects.append(note)
+    # las aristas del grafo como SROs: antes el bundle era una lista suelta
+    for r in store.relations:
+        a, b = oid_por_entidad.get(r.source), oid_por_entidad.get(r.target)
+        if a and b and a != b:
+            objects.append({'type': 'relationship', 'spec_version': '2.1',
+                            'id': f'relationship--{_uuid.uuid5(_uuid.NAMESPACE_URL, f"{a}>{b}:{r.label}")}',
+                            'created': now_iso, 'modified': now_iso,
+                            'relationship_type': 'related-to', 'description': r.label or '',
+                            'source_ref': a, 'target_ref': b})
     bundle = {'type': 'bundle',
               'id': f'bundle--{_uuid.uuid4()}', 'objects': objects}
     return json.dumps(bundle, ensure_ascii=False, indent=2)
@@ -251,6 +260,10 @@ def export_misp(store, meta=None) -> str:
         if not m:
             continue
         atype, cat = m
+        if e.type == 'hash':   # favicon mmh3 / pHash no son sha256: MISP los rechazaria
+            atype = {32: 'md5', 40: 'sha1', 64: 'sha256', 128: 'sha512'}.get(len(e.value))
+            if not atype or not all(c in '0123456789abcdefABCDEF' for c in e.value):
+                continue
         attrs.append({'type': atype, 'category': cat, 'to_ids': False, 'value': e.value})
     event = {'Event': {
         'info': f"OBSIDIAN — {meta.get('workspace') or 'case'}",
