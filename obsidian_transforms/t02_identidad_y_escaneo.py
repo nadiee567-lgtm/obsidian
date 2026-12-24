@@ -49,7 +49,7 @@ def _t_github(entity, ctx):
         W.log.debug("github_usuario unavailable: %s", _e)
 
 
-@transform(input='ip', outputs=('port',), name='ports',
+@transform(input='ip', outputs=('port',), name='ports', local=True,
            description='Open ports and services (nmap top-20)')
 def _t_ports(entity, ctx):
     if not W._which('nmap'):
@@ -67,7 +67,7 @@ def _t_ports(entity, ctx):
         ctx.emit('port', f'{entity.value}:{num}', label='open', service=service)
 
 
-@transform(input='ip', outputs=('port', 'tech'), name='deep_scan',
+@transform(input='ip', outputs=('port', 'tech'), name='deep_scan', local=True,
            description='Deep nmap: top-1000 ports + service/version + default NSE scripts (-sV -sC). '
                        'Emits detected services as tech (pivots to CVEs). Aim ONLY at hosts you are authorized to scan')
 def _t_deep_scan(entity, ctx):
@@ -119,7 +119,7 @@ def _t_internetdb(entity, ctx):
         entity.tags.add(str(t))
 
 
-@transform(input='ip', outputs=('ip', 'port'), name='range_scan', third_party=True,
+@transform(input='ip', outputs=('ip', 'port'), name='range_scan', local=True, third_party=True,
            description='Active scan of the /24 the IP belongs to: live hosts + open ports (nmap top-20). Aim ONLY at ranges you are authorized to scan')
 def _t_range_scan(entity, ctx):
     if not W._which('nmap'):

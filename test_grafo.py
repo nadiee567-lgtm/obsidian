@@ -48,3 +48,13 @@ def test_sin_explorar_intercala_tipos():
     tipos = [x['type'] for x in grafo.sin_explorar(s, lambda t: 1, n=5)]
     assert 'email' in tipos and len(tipos) == 5
 
+
+
+def test_emit_descarta_basura_pero_no_subdominios_reales():
+    from core.transforms import Context
+    s = Store(); seed = s.create('domain', 'ex.com')
+    ctx = Context(s, seed, 'prueba')
+    assert ctx.emit('domain', '[Timeout 10s]') is None
+    assert ctx.emit('subdomain', '_dmarc.ex.com') is not None
+    assert ctx.emit('ip', 'no-es-ip') is None
+    assert ctx.emit('user', 'ñandú') is not None

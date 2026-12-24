@@ -2894,7 +2894,7 @@ def api_v2_recon():
     con_keys = bool(d.get('con_keys'))
     with _almacen_lock:
         _store.create(type, value)
-    ts = [t for t in REGISTRO.applicable(type) if (con_keys or not t.requires_key) and not t.third_party]
+    ts = REGISTRO.para_recon(type, value, con_keys)
     tasks = [(type, value, t.name) for t in ts]
     errores = {}
     def _prog(name, n, hechas, total, status, error):
@@ -2925,7 +2925,7 @@ def api_v2_recon_async():
     def trabajo(emit):
         with _almacen_lock:
             _store.create(type, value)
-        ts = [t for t in REGISTRO.applicable(type) if (con_keys or not t.requires_key) and not t.third_party]
+        ts = REGISTRO.para_recon(type, value, con_keys)
         tasks = [(type, value, t.name) for t in ts]
         emit({'type': 'inicio', 'total': len(tasks)})
 

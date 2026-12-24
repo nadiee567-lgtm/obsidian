@@ -27,7 +27,7 @@ def _t_dns_a(entity, ctx):
             ctx.emit('ip', linea, label='A')
 
 
-@transform(input='ip', outputs=('domain',), name='ptr',
+@transform(input='ip', outputs=('domain',), name='ptr', local=True,
            description='PTR / reverse DNS (dig -x)')
 def _t_ptr(entity, ctx):
     out = W.run_tool(['dig', '-x', entity.value, '+short'], timeout=10)

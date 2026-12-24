@@ -37,6 +37,8 @@ class Transform:
     description: str = ''
     # toca objetivos DISTINTOS al dado (p.ej. toda la /24): recon nunca lo corre solo
     third_party: bool = False
+    # solo habla con el objetivo (nmap, dig -x): unico que tiene sentido en IPs privadas
+    local: bool = False
 
     def __post_init__(self):
         if not valid_type(self.input):
@@ -64,6 +66,20 @@ class _Registry:
         """Transforms that run on an entity of this type (step 35)."""
         return list(self._by_input.get(type, ()))
 
+    def para_recon(self, type: str, value: str = '', con_keys: bool = False) -> list:
+        """Lo que un recon automatico corre: nunca third_party; sin key salvo con_keys;
+        en IP privada solo los locales (mandar 192.168.x.x a APIs externas no da nada
+        y filtra la red interna a terceros)."""
+        ts = [t for t in self.applicable(type) if (con_keys or not t.requires_key) and not t.third_party]
+        if type == 'ip':
+            import ipaddress
+            try:
+                if not ipaddress.ip_address(value).is_global:
+                    ts = [t for t in ts if t.local]
+            except ValueError:
+                pass
+        return ts
+
     def by_name(self, name: str) -> Transform | None:
         return self._by_name.get(name)
 
@@ -78,7 +94,7 @@ class _Registry:
 REGISTRO = _Registry()
 
 
-def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False):
+def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False, local=False):
     """Decorator that registers a function as a transform.
 
     @transform(input='domain', outputs=('ip','subdomain'))
@@ -89,7 +105,7 @@ def transform(input: str, outputs=(), name=None, requires_key=False, description
         t = Transform(name=name or fn.__name__, input=input,
                       outputs=tuple(outputs), fn=fn,
                       requires_key=requires_key, description=description or (fn.__doc__ or '').strip(),
-                      third_party=third_party)
+                      third_party=third_party, local=local)
         REGISTRO.registrar(t)
         return fn
     return deco
@@ -117,6 +133,12 @@ class Context:
             ent = Entity(type=type, value=value, properties=properties)
         except ValueError:
             return None
+        # basura tipo "[timeout 10s]" como domain: nunca al grafo. Hosts: solo chars
+        # posibles en DNS (el validador estricto tiraria _dmarc.x.com reales)
+        if ent.type in ('domain', 'subdomain') and not _HOST_OK.fullmatch(ent.value):
+            return None
+        if ent.type in ('ip', 'email') and not ent.well_formed():
+            return None
         viva = self.store.add(ent)
         viva.note_provenance(self._nombre, input_id=self.input.id)
         self.store.relate(self.input, viva, label)
@@ -125,6 +147,8 @@ class Context:
 
 
 import threading as _threading
+import re as _re
+_HOST_OK = _re.compile(r'[a-z0-9_.*-]+')
 
 _SEMAFOROS: dict = {}
 _LIMITES: dict = {}

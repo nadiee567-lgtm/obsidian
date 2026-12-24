@@ -94,7 +94,7 @@ def cmd_recon(a):
         return _err(f"invalid type: {a.type}")
     store = _store(a.workspace)
     store.create(a.type, a.value)
-    ts = [t for t in REGISTRO.applicable(a.type) if (a.with_keys or not t.requires_key) and not t.third_party]
+    ts = REGISTRO.para_recon(a.type, a.value, a.with_keys)
     tasks = [(a.type, a.value, t.name) for t in ts]
     print(f"recon on {a.type} {a.value} -- {len(tasks)} transform(s) in parallel")
     t0 = time.time()
@@ -108,6 +108,9 @@ def cmd_recon(a):
     h = correlate(store)
     print(f"total: {len(store)} entities · {len(h)} finding(s) · "
           f"risk {risk_score(h)}/100 · {len(errores)} failed · {time.time() - t0:.1f}s")
+    for c in grafo.convergencias(store)[:3]:
+        print(f"  ◆ {c['type']} {c['value']} <- " + ', '.join(p['value'] for p in c['desde']))
+    print(f"  next: obsidian insights -w {a.workspace}")
     return 0
 
 

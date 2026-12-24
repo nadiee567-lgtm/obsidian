@@ -630,3 +630,12 @@ def test_harvester_fuente_invalida_es_error(monkeypatch):
     monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: "The following engines are not supported: {'x'}\n[!] Invalid source.")
     _, status, err = run_with_status(REGISTRO.by_name('theharvester'), Entity(type='domain', value='example.com'), Store())
     assert status == 'error' and 'Invalid source' in err
+
+
+def test_recon_ip_privada_solo_locales():
+    # 192.168.x.x a GreyNoise/RDAP no da nada y filtra la red interna a terceros
+    from core.transforms import REGISTRO
+    priv = {t.name for t in REGISTRO.para_recon('ip', '192.168.1.254')}
+    pub = {t.name for t in REGISTRO.para_recon('ip', '8.8.8.8')}
+    assert priv == {'ports', 'deep_scan', 'ptr'}
+    assert {'ports', 'greynoise'} <= pub and 'range_scan' not in pub
