@@ -336,3 +336,16 @@ def test_misp_hash_por_longitud_y_stix_con_relaciones():
     assert 'md5' in tipos and 'sha256' not in tipos
     rel = [o for o in json.loads(export_stix(s))['objects'] if o['type'] == 'relationship']
     assert len(rel) == 1 and rel[0]['description'] == 'A'
+
+
+def test_migracion_caso_json_en_espanol():
+    """Casos de antes de la traduccion migraban a nada."""
+    from core.migracion import migrate_case
+    viejo = {'objetivo': 'ejemplo.com', 'datos': {
+        'dominio_ejemplo.com': {'tipo': 'dominio', 'objetivo': 'ejemplo.com', 'resultados': {
+            'dns': {'A': '93.184.216.34'}, 'subdominios': ['www.ejemplo.com']}},
+        'typo': {'tipo': 'typosquatting', 'objetivo': 'ejemplo.com', 'resultados': {
+            'registrados': [{'dominio': 'ejemplo.co'}]}}}}
+    s = migrate_case(viejo)
+    assert s.find('domain', 'ejemplo.com') and s.find('ip', '93.184.216.34')
+    assert s.find('domain', 'ejemplo.co') is not None

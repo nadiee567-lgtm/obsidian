@@ -12,8 +12,30 @@ from core.modelo import Store
 _RE_IP = re.compile(r'\d+\.\d+\.\d+\.\d+')
 
 
+# Casos guardados ANTES de la traduccion al ingles (3ac12db/82f3c73) usan claves en
+# espanol: sin esto migraban a un Store vacio, sin avisar.
+_CLAVES_LEGACY = {'objetivo': 'target', 'datos': 'data', 'tipo': 'type', 'resultados': 'results',
+                  'registrados': 'registered', 'hallazgos': 'findings', 'historial': 'history',
+                  'servicio': 'service', 'subdominio': 'subdomain', 'dominio': 'domain',
+                  'fecha': 'date', 'valor': 'value', 'nombre': 'name'}
+_TIPOS_LEGACY = {'dominio': 'domain', 'usuario': 'user'}
+
+
+def _a_ingles(obj):
+    if isinstance(obj, dict):
+        return {_CLAVES_LEGACY.get(k, k) if isinstance(k, str) else k: _a_ingles(v)
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_a_ingles(x) for x in obj]
+    return obj
+
+
 def migrate_case(case: dict) -> Store:
     """case (dict with 'target' and 'data') -> typed Store."""
+    case = _a_ingles(case or {})
+    for value in (case.get('data') or {}).values():
+        if isinstance(value, dict) and value.get('type') in _TIPOS_LEGACY:
+            value['type'] = _TIPOS_LEGACY[value['type']]
     store = Store()
     target = case.get('target')
     raiz = store.create('target', target, sources={'caso'}) if target else None
