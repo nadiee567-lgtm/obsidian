@@ -2498,8 +2498,8 @@ _SECRET_PATTERNS = [
     ('Private Key', r'-----BEGIN (?:RSA|EC|OPENSSH) PRIVATE KEY-----'),
 ]
 
-# Filtro de falsos positivos para github_sec. Reusa la logica del forge_scan.py de
-# nadiee (entropia Shannon + allowlist de placeholders): sin esto, cualquier
+# Filtro de falsos positivos para github_sec. Reusa la logica de forge_scan.py
+# (entropia Shannon + allowlist de placeholders): sin esto, cualquier
 # apiKey:"AbCd0123..." en codigo de ejemplo/test/vendored emitia una 'credential'
 # que r_secreto_github promovia a hallazgo CRITICO -> ruido vendido como fuga real.
 _SECRET_PLACEHOLDERS = ('example', 'placeholder', 'changeme', 'your_', 'your-',
