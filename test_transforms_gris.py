@@ -657,3 +657,28 @@ def test_yara_bulk_una_pasada_y_sin_reglas_es_error(monkeypatch, tmp_path):
     run_with_status(REGISTRO.by_name('yara_bulk'), e, Store())
     assert len(llamadas) == 1 and llamadas[0][:2] == ['yara', '-r']
     assert e.properties['yara_hallazgos'][0]['result'] == 'X'
+
+
+def test_metadata_gps_decimal_llega_al_mapa(monkeypatch):
+    from core.modelo import Entity
+    from core.transforms import REGISTRO, run_with_status
+    class R:
+        def iter_content(self, n):
+            yield b'jpg'
+    monkeypatch.setattr(ob, '_which', lambda c: True)
+    monkeypatch.setattr(ob, '_fetch_seguro', lambda *a, **k: R())
+    monkeypatch.setattr(ob, 'run_tool', lambda argv, **k: 'Make : NIKON\nGPS Position : +43.467448, +11.885127')
+    e = Entity(type='url', value='https://x.com/a.jpg')
+    run_with_status(REGISTRO.by_name('metadata'), e, Store())
+    assert ob._coords_of(e) == (43.467448, 11.885127)
+
+
+def test_metadata_descarga_fallida_es_error(monkeypatch):
+    from core.modelo import Entity
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_which', lambda c: True)
+    def boom(*a, **k):
+        raise ConnectionError('dns')
+    monkeypatch.setattr(ob, '_fetch_seguro', boom)
+    _, status, _ = run_with_status(REGISTRO.by_name('metadata'), Entity(type='url', value='https://x.com/a.jpg'), Store())
+    assert status == 'error'

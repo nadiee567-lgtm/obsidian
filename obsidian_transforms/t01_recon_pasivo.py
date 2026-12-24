@@ -44,8 +44,8 @@ def _t_metadata(entity, ctx):
         raise RuntimeError('exiftool no instalado -- NO se corrio, no es "sin resultados"')
     try:
         r = W._fetch_seguro(entity.value, timeout=10, stream=True)
-    except Exception:
-        return
+    except Exception as _e:
+        raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin metadatos"')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.bin') as f:
         for chunk in r.iter_content(8192):
             f.write(chunk)
@@ -53,7 +53,8 @@ def _t_metadata(entity, ctx):
                 break
         fname = f.name
     try:
-        out = W.run_tool(['exiftool', fname], timeout=20)
+        # -c %+.6f: GPS en decimal con signo ('+43.46, +11.88'); el mapa no entiende grados-minutos
+        out = W.run_tool(['exiftool', '-c', '%+.6f', fname], timeout=20)
         W._check_tool(out)
         interesantes = {}
         for linea in out.splitlines():
@@ -78,6 +79,8 @@ def _t_metadata(entity, ctx):
             gps = interesantes.get('GPS Position') or interesantes.get('GPS Latitude')
             if gps:
                 entity.tag('has-gps')
+                if ',' in gps:
+                    entity.properties['gps'] = gps   # la foto misma aparece en el mapa
                 ctx.emit('url', f'https://www.google.com/maps/search/?api=1&query={_q(gps)}',
                            label='gps', gps=gps)
     finally:
