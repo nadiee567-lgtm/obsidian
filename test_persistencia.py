@@ -53,3 +53,16 @@ def test_ids_stable_after_reload(tmp_path):
     cargado = load_store(db)
     ids_despues = {e.id for e in cargado.entities}
     assert ids_antes == ids_despues, "los ids deben sobrevivir el guardado/carga"
+
+
+def test_migracion_no_reescribe_casos_modernos(tmp_path):
+    # 'domain'->'domain' es identidad: no debe disparar el DELETE+reinsert en cada connect
+    import sqlite3
+    from core import persistencia as P
+    from core.modelo import Store
+    s = Store(); s.create('domain', 'a.com'); s.create('target', 'x')
+    db = str(tmp_path / 'c.db'); P.save_store(s, db)
+    con = sqlite3.connect(db)
+    P._migrate_type_values(con)
+    assert con.total_changes == 0
+    assert len(P.load_store(db)) == 2

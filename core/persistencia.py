@@ -99,7 +99,8 @@ def _migrate_type_values(con) -> None:
         tipos = {r[0] for r in con.execute("SELECT DISTINCT type FROM entities")}
     except sqlite3.OperationalError:
         return
-    if not (tipos & set(_TYPE_VALUE_RENAME)):
+    # solo los que CAMBIAN: 'domain'->'domain' no es legacy (antes reescribia toda la BD en cada connect)
+    if not (tipos & {k for k, v in _TYPE_VALUE_RENAME.items() if k != v}):
         return
     rows = con.execute(
         "SELECT id,type,value,properties,sources,tags,provenance,confidence,created FROM entities"
@@ -244,23 +245,19 @@ def save_store(store: Store, db_path: str) -> None:
     """Dumps the full store to the DB (upsert by id)."""
     con = _connect(db_path)
     with con:
-        for e in store.entities:
-            con.execute(
-                "INSERT OR REPLACE INTO entities "
-                "(id,type,value,properties,sources,tags,provenance,confidence,created) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
-                (e.id, e.type, e.value,
-                 json.dumps(e.properties, default=str),
-                 json.dumps(sorted(e.sources)),
-                 json.dumps(sorted(e.tags)),
-                 json.dumps(e.provenance, default=str),
-                 e.confidence, e.created),
-            )
-        for r in store.relations:
-            con.execute(
-                "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
-                (r.id, r.source, r.target, r.label),
-            )
+        con.executemany(
+            "INSERT OR REPLACE INTO entities "
+            "(id,type,value,properties,sources,tags,provenance,confidence,created) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            [(e.id, e.type, e.value,
+              json.dumps(e.properties, default=str),
+              json.dumps(sorted(e.sources)),
+              json.dumps(sorted(e.tags)),
+              json.dumps(e.provenance, default=str),
+              e.confidence, e.created) for e in store.entities])
+        con.executemany(
+            "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
+            [(r.id, r.source, r.target, r.label) for r in store.relations])
     con.close()
 
 

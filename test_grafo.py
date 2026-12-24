@@ -47,3 +47,4 @@ def test_sin_explorar_intercala_tipos():
     s.create('email', 'x@a.com')
     tipos = [x['type'] for x in grafo.sin_explorar(s, lambda t: 1, n=5)]
     assert 'email' in tipos and len(tipos) == 5
+
