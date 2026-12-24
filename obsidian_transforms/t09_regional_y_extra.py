@@ -105,6 +105,8 @@ def _t_dns_txt(entity, ctx):
 @transform(input='domain', outputs=('org',), name='ssl',
            description='TLS certificate of the domain: issuer and validity')
 def _t_ssl(entity, ctx):
+    if W._bloqueo_directo('tls-socket'):
+        raise RuntimeError(W._bloqueo_directo('tls-socket'))
     try:
         contexto = ssl.create_default_context()
         with socket.create_connection((entity.value, 443), timeout=8) as sock:
@@ -120,14 +122,15 @@ def _t_ssl(entity, ctx):
         entity.properties['cert_since'] = cert.get('notBefore')
         entity.properties['cert_expires'] = cert.get('notAfter')
     except Exception as _e:
-        W.log.debug("ssl unavailable: %s", _e)
+        # sin handshake no se reviso nada: error, no "sin certificado" (H4)
+        raise RuntimeError(f'TLS no disponible en {entity.value}:443 -- {_e}') from _e
 
 
 @transform(input='domain', outputs=('ip',), name='cert_pivot', requires_key=True,
            description='IPs with the same TLS cert (CN) across FOFA/Shodan -- same infra (F8)')
 def _t_cert_pivot(entity, ctx):
     cn = entity.properties.get('cert_cn')
-    if not cn:
+    if not cn and not W._bloqueo_directo('tls-socket'):
         try:
             contexto = ssl.create_default_context()
             with socket.create_connection((entity.value, 443), timeout=8) as sock:
@@ -137,6 +140,6 @@ def _t_cert_pivot(entity, ctx):
         except Exception:
             cn = None
     if not cn:
-        return
+        raise RuntimeError('sin CN del certificado (TLS fallo o kill-switch) -- no se pivoto')
     for ip in W._pivot_ips({'cert': cn}):
         ctx.emit('ip', ip, label='same-cert')

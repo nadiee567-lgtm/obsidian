@@ -143,7 +143,7 @@ class pin_host:
     thread). Use it around the actual fetch, after _public_ip() validated the IP."""
 
     def __init__(self, host, port, ip):
-        self._key = (host, port)
+        self._key = (_ascii_host(host), port)   # requests resuelve el IDN en punycode
         self._ip = ip
 
     def __enter__(self):
@@ -163,20 +163,35 @@ class pin_host:
         return False
 
 
+def _ascii_host(host):
+    """IDN -> punycode, la forma que de verdad se resuelve (y la llave del pin)."""
+    try:
+        return host.encode('idna').decode('ascii') if not host.isascii() else host
+    except UnicodeError:
+        return host
+
+
 def _public_ip(url):
     """If `url` is http/https to a host whose EVERY resolved IP is public, return
     the first such IP (str) to pin the connection to. Otherwise None. Blocks SSRF:
     localhost, LAN (10/172.16/192.168), link-local (169.254.x incl. cloud metadata),
     reserved and multicast. Resolution here is NOT pinned (no pin is active yet)."""
+    # '\\', espacios o control: urlparse y urllib3 ven hosts distintos
+    # ('http://127.0.0.1:80\\@8.8.8.8/' valida 8.8.8.8 y conecta a loopback)
+    if not isinstance(url, str) or any(c == '\\' or ord(c) <= 0x20 or ord(c) == 0x7f for c in url):
+        return None
     try:
         p = urlparse(url)
+        from urllib3.util import parse_url
+        if (parse_url(url).host or '').strip('[]').lower() != (p.hostname or ''):
+            return None
     except Exception:
         return None
     if p.scheme not in ('http', 'https') or not p.hostname:
         return None
     try:
         port = p.port or (443 if p.scheme == 'https' else 80)
-        infos = _orig_getaddrinfo(p.hostname, port, proto=socket.IPPROTO_TCP)
+        infos = _orig_getaddrinfo(_ascii_host(p.hostname), port, proto=socket.IPPROTO_TCP)
     except Exception:
         return None
     if not infos:
@@ -187,8 +202,8 @@ def _public_ip(url):
             addr = ipaddress.ip_address(info[4][0])
         except ValueError:
             return None
-        if (addr.is_private or addr.is_loopback or addr.is_link_local
-                or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+        # is_global tambien excluye 100.64/10 (CGNAT/Tailscale) y rangos de docs
+        if not addr.is_global or addr.is_multicast:
             return None
         if first is None:
             first = info[4][0]

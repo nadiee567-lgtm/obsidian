@@ -65,3 +65,40 @@ def test_evaluate_leak_pure():
     assert ob._evaluate_leak(True, '1.1.1.1', '2.2.2.2') is False
     # not anonymous -> never counted as a leak
     assert ob._evaluate_leak(False, '1.1.1.1', '1.1.1.1') is False
+
+
+def test_killswitch_cubre_recon_y_rutas_de_red(monkeypatch):
+    """recon/recon_async/api/run corrian con kill-switch ON y anonimato OFF."""
+    _reset()
+    ob._OPSEC['killswitch'] = True
+    llamadas = []
+    monkeypatch.setattr(ob, 'run_batch', lambda *a, **k: llamadas.append(1) or [])
+    c = ob.app.test_client()
+    with c.session_transaction() as s:
+        s['auth'] = True
+    try:
+        for url, body in (('/api/v2/recon', {'type': 'domain', 'value': 'example.com'}),
+                          ('/api/v2/recon_async', {'type': 'domain', 'value': 'example.com'}),
+                          ('/api/run', {'module': 'domain', 'argument': 'example.com'}),
+                          ('/api/shodan', {'query': 'x'})):
+            r = c.post(url, json=body)
+            assert r.status_code == 403 and 'kill-switch' in r.get_json()['error'], url
+        assert llamadas == []
+    finally:
+        _reset()
+
+
+def test_killswitch_bloquea_herramientas_directas_no_las_offline(monkeypatch):
+    _reset()
+    ob._OPSEC['killswitch'] = True
+    try:
+        assert 'kill-switch' in ob.run_tool(['nmap', '-sV', '127.0.0.1'])
+        assert 'kill-switch' in ob.run_tool(['/usr/bin/dig', 'example.com'])
+        assert 'kill-switch' not in ob.run_tool(['which', 'ls'])
+        from core.transforms import REGISTRO, run_with_status
+        from core.modelo import Store
+        s = Store(); d = s.create('domain', 'example.com')
+        _, st, err = run_with_status(REGISTRO.by_name('ssl'), d, s)
+        assert st == 'error' and 'kill-switch' in err
+    finally:
+        _reset()

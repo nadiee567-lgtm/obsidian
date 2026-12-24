@@ -364,6 +364,18 @@ RULES: NEVER fabricate data. Be direct and technical. Use [!] critical, [+] posi
 Always respond in English."""
 
 
+# herramientas que no tocan la red: unicas permitidas con el kill-switch encendido
+_OFFLINE_TOOLS = {'exiftool', 'tesseract', 'yara', 'which', 'file', 'strings'}
+
+
+def _bloqueo_directo(tool):
+    """nmap/dig/sherlock... abren sus propios sockets sin pasar por Tor/proxy: con el
+    kill-switch ON saldrian desde la IP real. Devuelve el motivo del bloqueo o ''."""
+    if not _OPSEC.get('killswitch') or os.path.basename(tool) in _OFFLINE_TOOLS:
+        return ''
+    return f'OPSEC kill-switch: {os.path.basename(tool)} sale directo (sin Tor/proxy) -- bloqueado'
+
+
 def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
     """Runs a tool WITHOUT a shell: argv is a list, not a string. Closes
     metacharacter injection (;, |, `, $()...) because it never passes through a
@@ -380,6 +392,8 @@ def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
     discard_stderr=True mirrors the old `2>/dev/null`: stderr is dropped and only
     stdout is returned (for tools like dig/whois that are noisy on stderr).
     """
+    if argv and _bloqueo_directo(argv[0]):
+        return f'[Error: {_bloqueo_directo(argv[0])}]'
     try:
         stderr = subprocess.DEVNULL if discard_stderr else subprocess.STDOUT
         r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=stderr, text=True,
@@ -3394,6 +3408,22 @@ def _verify_anon(force=False):
     _ANON_CACHE.update({'ts': now, 'exit_ip': exit_ip, 'real_ip': real_ip,
                         'leak': _evaluate_leak(anon, exit_ip, real_ip), 'anon': anon})
     return _ANON_CACHE
+
+# rutas que salen a la red y no pasan por _run_transform: el kill-switch se aplica
+# aqui, en un solo lugar, para que ninguna se le escape (recon corria sin guardia)
+_OPSEC_ENDPOINTS = {'api_run', 'api_v2_recon', 'api_v2_recon_async', 'api_v2_keys_probar',
+                    'api_darkweb', 'api_shodan', 'api_netlas', 'api_monitor'}
+
+
+@app.before_request
+def _opsec_endpoint_guard():
+    if request.method != 'POST' or request.endpoint not in _OPSEC_ENDPOINTS:
+        return
+    try:
+        _opsec_guard()
+    except ValueError as e:
+        return _error(str(e), 403)
+
 
 def _opsec_guard():
     """Kill-switch (fail-CLOSED): refuse to run a transform unless traffic is provably

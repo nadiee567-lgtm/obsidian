@@ -12,6 +12,12 @@ import html
 import json
 import datetime
 
+
+def _js(obj):
+    """JSON seguro dentro de <script>: '</script>' o U+2028 del objetivo no rompen el bloque."""
+    return (json.dumps(obj).replace('<', '\\u003c').replace('>', '\\u003e')
+            .replace('&', '\\u0026').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
+
 from core.modelo import TYPES
 
 _SEV_COLOR = {'critical': '#a86a70', 'high': '#b5895c', 'medium': '#a89a6a', 'low': '#6f8aa8'}
@@ -115,8 +121,8 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
   <div id="grafo"></div>
   <script>{vis_js}</script>
   <script>
-    const _nodos = new vis.DataSet({json.dumps(nodos)});
-    const _aristas = new vis.DataSet({json.dumps(aristas)});
+    const _nodos = new vis.DataSet({_js(nodos)});
+    const _aristas = new vis.DataSet({_js(aristas)});
     new vis.Network(document.getElementById('grafo'),
       {{nodes:_nodos, edges:_aristas}},
       {{physics:{{stabilization:true}}, nodes:{{font:{{color:'#c8c8d0',size:11}}}},

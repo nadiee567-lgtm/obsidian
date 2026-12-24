@@ -407,3 +407,16 @@ def test_csp_permite_lo_que_usa_la_ui_y_nada_mas():
     assert 'https://webcams.windy.com' in d['frame-src']             # webcams
     for k in ('connect-src', 'frame-src', 'script-src'):
         assert 'https:' not in d[k] and '*' not in d[k], k
+
+
+def test_ssrf_backslash_cgnat_y_espacios_bloqueados():
+    from core.validacion import _public_ip
+    for u in ('http://127.0.0.1:9\\@8.8.8.8/', 'http://100.64.1.1/',
+              'http://a b@8.8.8.8/', 'http://8.8.8.8\t@127.0.0.1/'):
+        assert _public_ip(u) is None, u
+
+
+def test_pin_host_usa_punycode():
+    from core.validacion import pin_host, _pin
+    with pin_host('bücher.example', 443, '93.184.216.34'):
+        assert ('xn--bcher-kva.example', 443) in _pin.map

@@ -58,3 +58,12 @@ def test_report_embedded_graph():
     assert '/*VISLIB*/' in html
     assert 'vis.Network' in html
     assert d.id in html and ip.id in html
+
+
+def test_report_grafo_no_cierra_script():
+    """Valor del objetivo con '</script>' no debe escapar del bloque del grafo."""
+    s = Store()
+    s.create('tech', '</script><script>alert(1)</script>')
+    html = generate_report(s, vis_js='/*vis*/')
+    bloque = html.split('new vis.DataSet(', 1)[1].split('</script>', 1)[0]
+    assert 'alert(1)' in bloque and '<script>alert' not in html
