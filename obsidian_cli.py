@@ -116,7 +116,7 @@ def cmd_recon(a):
         return _err(msg)
     store = _store(a.workspace)
     store.create(a.type, a.value)
-    ts = REGISTRO.para_recon(a.type, a.value, a.with_keys)
+    ts = REGISTRO.para_recon(a.type, a.value, a.with_keys, a.pasivo)
     tasks = [(a.type, a.value, t.name) for t in ts]
     print(f"recon on {a.type} {a.value} -- {len(tasks)} transform(s) in parallel")
     t0 = time.time()
@@ -245,6 +245,8 @@ def build_parser():
     s.add_argument('type'); s.add_argument('value')
     s.add_argument('-w', '--workspace')
     s.add_argument('--with-keys', action='store_true', help='include transforms that require a key')
+    s.add_argument('--pasivo', action='store_true',
+                   help='passive profile: skip active scans (nmap, nuclei, sensitive paths)')
     s.set_defaults(fn=cmd_recon)
 
     s = sub.add_parser('insights', help='what the graph says: convergences, hubs, next moves')

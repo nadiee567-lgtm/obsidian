@@ -680,7 +680,8 @@ async function insights(silencioso){
 }
 
 async function reconNodo(type,value){
-  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value}))).job_id; }
+  const pasivo=localStorage.getItem('reconPasivo')==='1';   // perfil pasivo: sin nmap/nuclei/rutas
+  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value,pasivo}))).job_id; }
   catch(e){ setStatus('recon not started: '+e.message,'err'); return; }
   if(!job){ setStatus('recon not started','err'); return; }
   setStatus('recon '+value+' …','run');
@@ -746,6 +747,12 @@ function mostrarDetalle(id){
   // MÓDULOS: transforms aplicables a este nodo, visibles y a un click
   const rb=el('button','modbtn'); rb.textContent='▶ recon (all keyless modules)'; rb.style.margin='.5rem 0';
   rb.onclick=()=>reconNodo(e.type,e.value); d.appendChild(rb);
+  const pl=el('label'); pl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
+  const pc=document.createElement('input'); pc.type='checkbox'; pc.id='reconPasivo';
+  pc.checked=localStorage.getItem('reconPasivo')==='1';
+  pc.onchange=()=>localStorage.setItem('reconPasivo',pc.checked?'1':'0');
+  pl.appendChild(pc); pl.appendChild(document.createTextNode(' passive only (no port scan / nuclei / sensitive paths)'));
+  d.appendChild(pl);
   const modBox=el('div','modbox');
   const mt=el('div','modtit'); mt.textContent='MODULES · '+e.type; modBox.appendChild(mt);
   d.appendChild(modBox);

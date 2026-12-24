@@ -3076,10 +3076,11 @@ def api_v2_recon():
     if not ok:
         return _error(f'malformed value for {type}', 400)
     con_keys = bool(d.get('con_keys'))
+    pasivo = bool(d.get('pasivo'))   # perfil pasivo: sin nmap/nuclei/rutas sensibles
     with _almacen_lock:   # caso fijado al inicio: si abren otro a media corrida no se pierde
         store, ws = _store, _ws_activo
         store.create(type, value)
-    ts = REGISTRO.para_recon(type, value, con_keys)
+    ts = REGISTRO.para_recon(type, value, con_keys, pasivo)
     tasks = [(type, value, t.name) for t in ts]
     errores = {}
     def _prog(name, n, hechas, total, status, error):
@@ -3114,6 +3115,7 @@ def api_v2_recon_async():
     if not ok:
         return _error(f'malformed value for {type}', 400)
     con_keys = bool(d.get('con_keys'))
+    pasivo = bool(d.get('pasivo'))   # perfil pasivo: sin nmap/nuclei/rutas sensibles
 
     with _almacen_lock:   # caso fijado al lanzar (ver api_v2_recon)
         store, ws = _store, _ws_activo
@@ -3121,7 +3123,7 @@ def api_v2_recon_async():
     def trabajo(emit):
         with _almacen_lock:
             store.create(type, value)
-        ts = REGISTRO.para_recon(type, value, con_keys)
+        ts = REGISTRO.para_recon(type, value, con_keys, pasivo)
         tasks = [(type, value, t.name) for t in ts]
         emit({'type': 'inicio', 'total': len(tasks)})
 

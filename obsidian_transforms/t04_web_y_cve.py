@@ -29,13 +29,13 @@ def _t_screenshot_sub(entity, ctx):
     W._screenshot(entity)
 
 
-@transform(input='domain', outputs=(), name='nuclei',
+@transform(input='domain', outputs=(), name='nuclei', activo=True,
            description='Template-based vulnerability scan (nuclei)')
 def _t_nuclei_dom(entity, ctx):
     W._nuclei(entity)
 
 
-@transform(input='subdomain', outputs=(), name='nuclei_sub',
+@transform(input='subdomain', outputs=(), name='nuclei_sub', activo=True,
            description='Subdomain vulnerability scan (nuclei)')
 def _t_nuclei_sub(entity, ctx):
     W._nuclei(entity)

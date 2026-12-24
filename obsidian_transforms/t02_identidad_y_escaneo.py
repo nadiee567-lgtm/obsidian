@@ -65,7 +65,7 @@ def _nmap(ip, *flags, timeout):
     return out
 
 
-@transform(input='ip', outputs=('port',), name='ports', local=True,
+@transform(input='ip', outputs=('port',), name='ports', activo=True, local=True,
            description='Open ports and services (nmap top-20)')
 def _t_ports(entity, ctx):
     out = _nmap(entity.value, '-T4', '--top-ports', '20', '-sV', '--open', timeout=60)
@@ -80,7 +80,7 @@ def _t_ports(entity, ctx):
         ctx.emit('port', f'{entity.value}:{num}', label='open', service=service)
 
 
-@transform(input='ip', outputs=('port', 'tech'), name='deep_scan', local=True,
+@transform(input='ip', outputs=('port', 'tech'), name='deep_scan', activo=True, local=True,
            description='Deep nmap: top-1000 ports + service/version + default NSE scripts (-sV -sC). '
                        'Emits detected services as tech (pivots to CVEs). Aim ONLY at hosts you are authorized to scan')
 def _t_deep_scan(entity, ctx):
@@ -129,7 +129,7 @@ def _t_internetdb(entity, ctx):
         entity.tags.add(str(t))
 
 
-@transform(input='ip', outputs=('ip', 'port'), name='range_scan', local=True, third_party=True,
+@transform(input='ip', outputs=('ip', 'port'), name='range_scan', activo=True, local=True, third_party=True,
            description='Active scan of the /24 the IP belongs to: live hosts + open ports (nmap top-20). Aim ONLY at ranges you are authorized to scan')
 def _t_range_scan(entity, ctx):
     oct_ = entity.value.split('.')

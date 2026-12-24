@@ -39,6 +39,8 @@ class Transform:
     third_party: bool = False
     # solo habla con el objetivo (nmap, dig -x): unico que tiene sentido en IPs privadas
     local: bool = False
+    # escaneo ACTIVO (puertos, nuclei, rutas sensibles): el perfil pasivo lo salta
+    activo: bool = False
 
     def __post_init__(self):
         if not valid_type(self.input):
@@ -66,11 +68,12 @@ class _Registry:
         """Transforms that run on an entity of this type (step 35)."""
         return list(self._by_input.get(type, ()))
 
-    def para_recon(self, type: str, value: str = '', con_keys: bool = False) -> list:
+    def para_recon(self, type: str, value: str = '', con_keys: bool = False, pasivo: bool = False) -> list:
         """Lo que un recon automatico corre: nunca third_party; sin key salvo con_keys;
         en IP privada solo los locales (mandar 192.168.x.x a APIs externas no da nada
         y filtra la red interna a terceros)."""
-        ts = [t for t in self.applicable(type) if (con_keys or not t.requires_key) and not t.third_party]
+        ts = [t for t in self.applicable(type) if (con_keys or not t.requires_key) and not t.third_party
+              and not (pasivo and t.activo)]
         if type == 'ip':
             import ipaddress
             try:
@@ -94,7 +97,8 @@ class _Registry:
 REGISTRO = _Registry()
 
 
-def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False, local=False):
+def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False, local=False,
+              activo=False):
     """Decorator that registers a function as a transform.
 
     @transform(input='domain', outputs=('ip','subdomain'))
@@ -105,7 +109,7 @@ def transform(input: str, outputs=(), name=None, requires_key=False, description
         t = Transform(name=name or fn.__name__, input=input,
                       outputs=tuple(outputs), fn=fn,
                       requires_key=requires_key, description=description or (fn.__doc__ or '').strip(),
-                      third_party=third_party, local=local)
+                      third_party=third_party, local=local, activo=activo)
         REGISTRO.registrar(t)
         return fn
     return deco

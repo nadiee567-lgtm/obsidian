@@ -441,3 +441,13 @@ def test_h29_intelx_sin_id_es_error(monkeypatch):
     monkeypatch.setattr(ob, '_rotating_key', lambda s: 'k')
     _post(monkeypatch, {'status': 1})
     assert run('intelx', 'email', 'a@b.com').status == 'error'
+
+
+def test_perfil_pasivo_salta_escaneos_activos():
+    from core.transforms import REGISTRO
+    activos = {'ports', 'deep_scan', 'nuclei', 'exposed_files'}
+    todo = {t.name for t in REGISTRO.para_recon('ip', '93.184.216.34')} | \
+           {t.name for t in REGISTRO.para_recon('domain', 'example.com')}
+    pas = {t.name for t in REGISTRO.para_recon('ip', '93.184.216.34', pasivo=True)} | \
+          {t.name for t in REGISTRO.para_recon('domain', 'example.com', pasivo=True)}
+    assert activos <= todo and not (activos & pas) and 'dns_a' in pas

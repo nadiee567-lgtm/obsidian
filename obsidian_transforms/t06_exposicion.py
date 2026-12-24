@@ -353,7 +353,7 @@ def _t_render_js(entity, ctx):
         ctx.emit('email', em, label='in-render')
 
 
-@transform(input='domain', outputs=('url',), name='exposed_files',
+@transform(input='domain', outputs=('url',), name='exposed_files', activo=True,
            description='Probes for publicly exposed sensitive files (.env, .git, backups, keys, configs). '
                        'Plain HTTP GET on public URLs — no auth, no exploitation. Run ONLY against sites '
                        'you are authorized to test')
