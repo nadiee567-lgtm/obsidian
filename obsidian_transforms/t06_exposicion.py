@@ -414,34 +414,30 @@ def _t_secret_scan(entity, ctx):
                 return
 
 
-@transform(input='file', outputs=(), name='yara_bulk',
-           description='Scans a folder with yara-rules (local only)')
+@transform(input='file', outputs=(), name='yara_bulk', local=True,
+           description='Scans a folder with YARA rules from ~/.obsidian/yara/*.yar (local only, one multithreaded pass)')
 def _t_yara_bulk(entity, ctx):
-    folder = entity.value
+    import glob
+    folder = os.path.abspath(entity.value)   # abs: una carpeta "-x" no se lee como flag
     if not os.path.isdir(folder):
         return   # no es una carpeta escaneable (vacio legitimo)
-    if not W._which('yara-rules'):
-        raise RuntimeError('yara-rules no instalado -- NO se escaneo, no es "sin malware"')
-    archivos = []
-    for root, _dirs, files in os.walk(folder):
-        for f in files:
-            archivos.append(os.path.join(root, f))
-        if len(archivos) >= 200:
-            break
+    if not W._which('yara'):
+        raise RuntimeError('yara no instalado -- NO se escaneo, no es "sin malware"')
+    reglas = sorted(glob.glob(os.path.join(W.HOME, '.obsidian', 'yara', '*.yar')) + glob.glob('/etc/yara/*.yar'))
+    if not reglas:
+        raise RuntimeError('sin reglas YARA en ~/.obsidian/yara/*.yar -- NO se escaneo, no es "sin malware"')
+    # una sola pasada: yara compila las reglas UNA vez y recorre la carpeta en C con 4 hilos
+    # (antes: un proceso por archivo recompilando todo, tope 200 archivos)
+    out = W.run_tool(['yara', '-r', '-w', '-p', '4', *reglas, folder], timeout=600)
+    W._check_tool(out)
+    if out.startswith('error'):
+        raise RuntimeError('yara no compilo las reglas: ' + out.splitlines()[0][:200])
     findings = []
-    for archivo in archivos[:200]:
-        try:
-            if os.path.getsize(archivo) > 50_000_000:
-                continue
-            r = subprocess.run(['yara-rules', '/etc/yara/', archivo],
-                               capture_output=True, text=True, timeout=15)
-            salida = (r.stdout + r.stderr).strip()
-        except Exception:
-            continue
-        if salida and 'no rules matched' not in salida.lower():
-            findings.append({'file': archivo, 'result': salida[:300]})
-            if len(findings) >= 50:
-                break
+    for linea in out.splitlines():
+        regla, _, archivo = linea.partition(' ')
+        if archivo.startswith(folder):
+            findings.append({'file': archivo, 'result': regla})
     if findings:
-        entity.properties['yara_hallazgos'] = findings[:20]
+        entity.properties['yara_hallazgos'] = findings[:50]
+        entity.properties['yara_total'] = len(findings)
         entity.tag('yara-match')

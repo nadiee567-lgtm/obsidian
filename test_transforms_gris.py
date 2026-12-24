@@ -639,3 +639,21 @@ def test_recon_ip_privada_solo_locales():
     pub = {t.name for t in REGISTRO.para_recon('ip', '8.8.8.8')}
     assert priv == {'ports', 'deep_scan', 'ptr'}
     assert {'ports', 'greynoise'} <= pub and 'range_scan' not in pub
+
+
+def test_yara_bulk_una_pasada_y_sin_reglas_es_error(monkeypatch, tmp_path):
+    from core.modelo import Entity
+    from core.transforms import REGISTRO, run_with_status
+    (tmp_path / 'scan').mkdir()
+    monkeypatch.setattr(ob, 'HOME', str(tmp_path))
+    monkeypatch.setattr(ob, '_which', lambda cmd: True)
+    e = Entity(type='file', value=str(tmp_path / 'scan'))
+    _, status, err = run_with_status(REGISTRO.by_name('yara_bulk'), e, Store())
+    assert status == 'error' and 'sin reglas' in err
+    (tmp_path / '.obsidian' / 'yara').mkdir(parents=True)
+    (tmp_path / '.obsidian' / 'yara' / 'r.yar').write_text('rule X { condition: true }')
+    llamadas = []
+    monkeypatch.setattr(ob, 'run_tool', lambda argv, **k: llamadas.append(argv) or f"X {tmp_path / 'scan' / 'm.bin'}")
+    run_with_status(REGISTRO.by_name('yara_bulk'), e, Store())
+    assert len(llamadas) == 1 and llamadas[0][:2] == ['yara', '-r']
+    assert e.properties['yara_hallazgos'][0]['result'] == 'X'
