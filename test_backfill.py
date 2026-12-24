@@ -54,6 +54,7 @@ def test_takeover(monkeypatch):
             return [{'name_value': 'abandonado.ejemplo.com'}]
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: Rj())
     monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'user.github.io.\n')
+    monkeypatch.setattr(ob, '_fetch_seguro', lambda *a, **k: Rj())
     prod, _, _ = _run_one('takeover', 'domain', 'ejemplo.com')
     vulns = [p for p in prod if 'takeover' in p.tags]
     assert vulns and vulns[0].value == 'abandonado.ejemplo.com'

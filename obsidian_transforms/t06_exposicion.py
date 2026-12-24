@@ -166,21 +166,22 @@ def _t_takeover(entity, ctx):
             return
         for service, fp in W._TAKEOVER_FP.items():
             if service in cname:
-                estado = 'POSSIBLE'
+                # registrar ANTES del fetch: si el fetch se cuelga (DNS lento) el hallazgo no se pierde
+                with lock:
+                    vulnerables[sub] = {'cname': cname, 'service': service, 'estado': 'POSSIBLE'}
                 try:
                     if fp.lower() in W._fetch_seguro(f'http://{sub}', timeout=5).text.lower():
-                        estado = 'VULNERABLE'
+                        with lock:
+                            vulnerables[sub]['estado'] = 'VULNERABLE'
                 except Exception:
                     pass
-                with lock:
-                    vulnerables[sub] = {'cname': cname, 'service': service, 'estado': estado}
                 return
     ths = [threading.Thread(target=_chk, args=(s,)) for s in list(subs)[:20]]
     for t in ths:
         t.start()
     for t in ths:
         t.join(timeout=20)
-    for sub, info in vulnerables.items():
+    for sub, info in [(k, dict(v)) for k, v in list(vulnerables.items())]:  # hilos colgados pueden seguir escribiendo
         s = ctx.emit('subdomain', sub, label='takeover',
                        service=info['service'], cname=info['cname'], estado=info['estado'])
         if s:

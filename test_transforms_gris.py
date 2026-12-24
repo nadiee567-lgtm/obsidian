@@ -620,3 +620,13 @@ def test_recon_no_escanea_terceros():
     finally:
         ob.run_batch = orig
     assert vistos and 'range_scan' not in vistos
+
+
+def test_harvester_fuente_invalida_es_error(monkeypatch):
+    # theHarvester 5 quito fuentes (anubis): "Invalid source" no es "sin resultados"
+    from core.modelo import Entity
+    from core.transforms import REGISTRO, run_with_status
+    monkeypatch.setattr(ob, '_which', lambda cmd: True)
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: "The following engines are not supported: {'x'}\n[!] Invalid source.")
+    _, status, err = run_with_status(REGISTRO.by_name('theharvester'), Entity(type='domain', value='example.com'), Store())
+    assert status == 'error' and 'Invalid source' in err

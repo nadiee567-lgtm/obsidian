@@ -189,8 +189,10 @@ def _t_theharvester(entity, ctx):
     if not bin_:
         raise RuntimeError('theHarvester no instalado -- NO se corrio, no es "sin resultados"')
     dom = entity.value.lower()
-    out = W.run_tool([bin_, '-d', dom, '-b', 'crtsh,duckduckgo,anubis', '-l', '100'], timeout=120)
+    out = W.run_tool([bin_, '-d', dom, '-b', 'crtsh,duckduckgo,hackertarget,rapiddns,certspotter', '-l', '100'], timeout=120)
     W._check_tool(out)
+    if 'Invalid source' in out or 'not supported' in out:
+        raise RuntimeError('theHarvester rechazo las fuentes -- NO se corrio: ' + out.strip().splitlines()[-1])
     for em in set(re.findall(r'[\w.+-]+@[\w.-]+', out)):
         if em.lower().endswith('@' + dom) or em.lower().endswith('.' + dom):
             ctx.emit('email', em.lower(), label='harvester')
