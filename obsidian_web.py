@@ -2123,7 +2123,9 @@ def api_save():
     if not case['name']: return jsonify({'error':'No active case'}), 400
     path = _safe_case_path(case['name'])
     if not path: return jsonify({'error':'Invalid case name'}), 400
-    with open(path,'w') as f: json.dump(case, f, ensure_ascii=False, indent=2, default=str)
+    # tmp + replace: si el dump falla a medias ya no trunca el JSON bueno
+    with open(path + '.tmp', 'w') as f: json.dump(case, f, ensure_ascii=False, indent=2, default=str)
+    os.replace(path + '.tmp', path)
     _db_save_case(case)
     return jsonify({'ok':True, 'path':path})
 
@@ -2815,17 +2817,24 @@ def api_v2_scratch():
     tp = d.get('type', '')
     if not valid_type(tp):
         return _error('invalid entity type', 400)
-    seed = Entity(tp, (d.get('value', '') or '').strip())
+    try:
+        seed = Entity(tp, (d.get('value', '') or '').strip())
+    except ValueError as e:   # valor vacio: era 500
+        return _error(str(e), 400)
     if not seed.well_formed() or seed.value.startswith('-'):
         return _error(f'malformed value for {tp}', 400)
     tmp = Store()
     seed = tmp.add(seed)
+    tr = REGISTRO.by_name(d.get('transform', ''))
+    if tr is None:
+        return _error(f"transform not registered: {d.get('transform', '')}", 400)
     try:
         _opsec_guard()   # kill-switch also guards ad-hoc Tools lookups
-        produced = run_by_name(d.get('transform', ''), seed, tmp)
-    except (KeyError, ValueError) as e:
+    except ValueError as e:
         return _error(str(e), 400)
-    return jsonify({'seed': seed.to_dict(),
+    # status/error: la vista Tools mostraba una fuente caida como "nada nuevo"
+    produced, status, error = run_with_status(tr, seed, tmp)
+    return jsonify({'seed': seed.to_dict(), 'status': status, 'error': error,
                     'produced': [e.to_dict() for e in produced]})
 
 
@@ -3889,8 +3898,9 @@ def _layer_cached(name, fetch):
     try:
         data = fetch()
     except Exception as _e:
+        # no cachear ni disfrazar de "0 puntos": la capa muestra el error y reintenta
         log.debug("map layer %s: %s", name, _e)
-        data = {'points': []}
+        return {'points': [], 'error': f'{name}: {_e.__class__.__name__}'}
     _LAYER_CACHE[name] = (now, data)
     return data
 
