@@ -306,6 +306,7 @@ python obsidian_cli.py report -w case1 -o report.html
 python obsidian_cli.py export json -w case1 -o case.json
 python obsidian_cli.py export obsidian -w case1 -o vault/case1  # a notes vault: open in the Obsidian app and the graph rebuilds the case
 python obsidian_cli.py export mtgx -w case1          # also stix / misp / graphml
+python obsidian_cli.py playbook defense_posture example.com -w case1   # or your own from ~/.obsidian/playbooks.yaml
 python obsidian_cli.py findings -w case1             # findings with MITRE ATT&CK + attack paths (--json)
 python obsidian_cli.py identities -w case1 --link 1  # tie identity group 1 under one person
 python obsidian_cli.py rules check my-rules.yaml     # validate; `rules install` backs up the old file

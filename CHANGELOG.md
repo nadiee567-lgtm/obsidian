@@ -21,6 +21,11 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **YAML playbooks** (`core/playbooks.py`, `~/.obsidian/playbooks.yaml`): your own transform
+  chains, validated up front (an unknown step rejects the playbook instead of being skipped
+  silently). Editor in Playbooks, `/api/v2/playbooks/yaml`, CLI `obsidian playbooks` /
+  `obsidian playbook NAME VALUE` (playbooks with active steps need `--activo`; the UI marks
+  them ACTIVE). New built-ins: `bug_bounty`, `defense_posture`, `developer`.
 - **User plugins** in `~/.obsidian/plugins/*.py`: loaded after the built-ins (cannot replace
   one), each transform marked with its file (`plugin` field in `/api/v2/transforms`),
   failures listed with the reason (`/api/v2/plugins`, `obsidian plugins`). Files or a

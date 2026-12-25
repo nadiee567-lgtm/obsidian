@@ -1765,7 +1765,9 @@ async function panelPlaybooks(){
   pbs.forEach(p=>{
     const row=el('div','pbrow');
     const info=el('div');
-    info.innerHTML='<b>'+esc(p.name)+'</b> <span class="pbin">'+esc(p.input)+'</span><br>'
+    info.innerHTML='<b>'+esc(p.name)+'</b> <span class="pbin">'+esc(p.input)+'</span>'
+      +(p.user?' <span class="pbin">yours</span>':'')
+      +((p.active_steps||[]).length?' <span class="pbin" style="color:var(--red)" title="'+esc(p.active_steps.join(', '))+'">ACTIVE</span>':'')+'<br>'
       +'<span class="pbd">'+esc(p.description)+' · '+p.steps+' steps</span>';
     row.appendChild(info);
     const b=el('button','modbtn'); b.textContent='run';
@@ -1819,6 +1821,20 @@ async function panelPlaybooks(){
     catch(e){ setStatus('error: '+e.message,'err'); }
     rb.textContent='save rules'; };
   imp.appendChild(rb); cargarReglas();
+  const pt=el('div','modtit'); pt.style.marginTop='.6rem'; pt.textContent='YOUR PLAYBOOKS (YAML) — name / input / description / steps: [transform, …]'; imp.appendChild(pt);
+  const pta=el('textarea'); pta.id='pbYaml'; pta.spellcheck=false; pta.style.minHeight='7rem';
+  pta.placeholder="- name: my-chain\n  input: domain\n  description: subdomains then takeover + headers\n  steps: [crtsh, takeover, security_headers_sub]";
+  imp.appendChild(pta);
+  const pbt=el('button','modbtn'); pbt.textContent='save playbooks';
+  api('/api/v2/playbooks/yaml').then(d=>{ pta.value=d.yaml||''; }).catch(e=>{ pt.textContent+=' · '+e.message; });
+  pbt.onclick=async()=>{ pbt.textContent='saving…';
+    try{ const r=await fetch('/api/v2/playbooks/yaml',jsonOpts({yaml:pta.value})); const d=await r.json();
+      if(!r.ok||d.error) setStatus('playbooks rejected: '+((d.errores||[]).join(' · ')||d.error),'err');
+      else { setStatus('✓ '+d.cargados+' playbook(s) saved'+(d.errores.length?' · skipped: '+d.errores.join(' · '):''), d.errores.length?'err':undefined);
+             ov.style.display='none'; panelPlaybooks(); } }
+    catch(e){ setStatus('error: '+e.message,'err'); }
+    pbt.textContent='save playbooks'; };
+  imp.appendChild(pbt);
   ov.appendChild(imp);
   ov.style.display='block'; $('#pbCerrar').onclick=()=>ov.style.display='none';
   setTimeout(()=>tgt.focus(),50);

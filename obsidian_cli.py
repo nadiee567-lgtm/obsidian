@@ -417,6 +417,36 @@ def cmd_plugin_new(a):
     return 0
 
 
+def cmd_playbooks(a):
+    from core import playbooks
+    for p in playbooks.todos():
+        act = playbooks.activos(p)
+        print(f"  {p['name']:18} {p['input']:7} {len(p['steps']):2} steps{' [user]' if p['user'] else ''}"
+              f"{' [ACTIVE: ' + ', '.join(act) + ']' if act else ''}\n      {p['description']}")
+    return 0
+
+
+def cmd_playbook(a):
+    """Runs a playbook (built-in or ~/.obsidian/playbooks.yaml) on a seed."""
+    from core import playbooks
+    from core.transforms import Machine, Runner
+    pb = playbooks.buscar(a.name)
+    if not pb:
+        return _err(f"unknown playbook: {a.name} (see: obsidian playbooks)")
+    a.type = pb['input']
+    if (msg := _preparar(a)):
+        return _err(msg)
+    act = playbooks.activos(pb)
+    if act and not a.activo:
+        return _err(f"{a.name} runs ACTIVE steps ({', '.join(act)}) -- add --activo, only on authorized targets")
+    store = _store(a.workspace)
+    seed = store.create(pb['input'], a.value)
+    produced = Runner(store).run_machine(Machine(name=pb['name'], steps=tuple(pb['steps'])), seed)
+    _save(a.workspace, store)
+    print(f"✓ playbook {pb['name']} → +{len(produced)} entity(ies) (total {len(store)})")
+    return 0
+
+
 def cmd_workspaces(a):
     ws = _gestor.list_ws()
     if not ws:
@@ -501,6 +531,15 @@ def build_parser():
     s.add_argument('name')
     s.set_defaults(fn=cmd_plugin_new)
 
+    s = sub.add_parser('playbooks', help='list playbooks (built-in + ~/.obsidian/playbooks.yaml)')
+    s.set_defaults(fn=cmd_playbooks)
+
+    s = sub.add_parser('playbook', help='run a playbook on a seed')
+    s.add_argument('name'); s.add_argument('value')
+    s.add_argument('-w', '--workspace')
+    s.add_argument('--activo', action='store_true', help='allow its active steps (authorized targets only)')
+    s.set_defaults(fn=cmd_playbook)
+
     s = sub.add_parser('workspaces', help='list the workspaces')
     s.set_defaults(fn=cmd_workspaces)
     return p
@@ -509,6 +548,7 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     W._load_user_rules()   # las reglas YAML del usuario valen igual en CLI que en la web
+    W._load_user_playbooks()
     return args.fn(args)
 
 

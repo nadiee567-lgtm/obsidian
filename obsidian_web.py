@@ -18,6 +18,7 @@ from core.workspaces import Manager
 from core.boveda import Vault
 from core.correlacion import correlate, risk_score, load_yaml_rules, exposure_score
 from core.ataque import rutas as rutas_ataque
+from core import playbooks
 from core.identidad import resolver as resolver_identidades, enlazar as enlazar_identidad
 from core.reporte import generate_report
 from core.monitor import Monitor, snapshot as _snap_estado
@@ -2176,41 +2177,52 @@ def api_v2_opsec_perfil():
                                'proxies': len(_PROXIES['pool']), 'person': _OPSEC.get('person')}})
 
 # ── Playbooks (1-click recon chains) + bulk import ───────────────────────────
-_PLAYBOOKS = [
-    {'name': 'external_recon', 'input': 'domain',
-     'description': 'Full external footprint: subdomains, DNS, IPs, tech, CVEs + exploit intel',
-     'steps': ['crtsh', 'ct_certspotter', 'subdomains_ht', 'rapiddns',
-               'dns_a', 'dns_mx', 'dns_ns', 'rdap', 'http_probe', 'tech',
-               'cve_lookup', 'cve_intel', 'geo_ip', 'reverse_ip', 'ports', 'ssl', 'takeover',
-               'wayback_urls']},
-    {'name': 'attack_surface', 'input': 'domain',
-     'description': 'Offensive surface: subdomains, exposed files & secrets, ports, vulns',
-     'steps': ['subdomains_ht', 'rapiddns', 'http_probe', 'wayback_urls',
-               'exposed_files', 'secret_scan', 'ports', 'deep_scan', 'nuclei', 'tech',
-               'cve_lookup', 'cve_intel', 'takeover']},
-    {'name': 'ip_recon', 'input': 'ip',
-     'description': 'Everything about an IP: geo/ASN, neighbors, ports, reputation, passive exposure',
-     'steps': ['geo_ip', 'reverse_ip', 'internetdb', 'ports', 'ip_reputation', 'greynoise',
-               'ip_blocklist', 'asn_netblocks']},
-    {'name': 'person', 'input': 'user',
-     'description': 'Username footprint across platforms',
-     'steps': ['sherlock', 'maigret', 'github_user']},
-    {'name': 'email_recon', 'input': 'email',
-     'description': 'Email exposure: breaches, infostealer logs, registered sites',
-     'steps': ['breaches_xon', 'comb', 'stealer_hudsonrock', 'holehe', 'gravatar', 'email_spoofable']},
-]
+_PLAYBOOKS_FILE = os.path.join(CONFIG_DIR, 'playbooks.yaml')
+
+def _load_user_playbooks():
+    try:
+        if os.path.exists(_PLAYBOOKS_FILE):
+            with open(_PLAYBOOKS_FILE, encoding='utf-8') as f:
+                log.info("user playbooks loaded: %d", playbooks.cargar(f.read()))
+    except Exception as _e:
+        log.warning("could not load playbooks.yaml: %s", _e)
 
 @app.route('/api/v2/playbooks')
 def api_v2_playbooks():
-    return jsonify({'playbooks': [{'name': p['name'], 'input': p['input'],
-                                   'description': p['description'], 'steps': len(p['steps'])}
-                                  for p in _PLAYBOOKS]})
+    return jsonify({'playbooks': [{'name': p['name'], 'input': p['input'], 'user': p['user'],
+                                   'description': p['description'], 'steps': len(p['steps']),
+                                   'active_steps': playbooks.activos(p)}
+                                  for p in playbooks.todos()]})
+
+@app.route('/api/v2/playbooks/yaml', methods=['GET', 'POST'])
+def api_v2_playbooks_yaml():
+    """User playbooks file: GET the text, POST {yaml} to validate + save (never overwrites
+    a good file with one where nothing is valid)."""
+    if request.method == 'GET':
+        texto = ''
+        if os.path.exists(_PLAYBOOKS_FILE):
+            with open(_PLAYBOOKS_FILE, encoding='utf-8') as f:
+                texto = f.read()
+        return jsonify({'yaml': texto, 'user': [p['name'] for p in playbooks._USUARIO]})
+    text = (request.json or {}).get('yaml', '')
+    if not isinstance(text, str) or len(text) > 200_000:
+        return _error('yaml must be text (max 200 KB)', 400)
+    validos, errores = playbooks.parse(text)
+    if text.strip() and not validos and errores:
+        return jsonify({'ok': False, 'cargados': 0, 'errores': errores}), 400
+    playbooks.cargar(text)
+    try:
+        with open(_PLAYBOOKS_FILE, 'w', encoding='utf-8') as f:
+            f.write(text)
+    except OSError as _e:
+        log.warning("could not save playbooks.yaml: %s", _e)
+    return jsonify({'ok': True, 'cargados': len(validos), 'errores': errores})
 
 @app.route('/api/v2/playbook', methods=['POST'])
 def api_v2_playbook():
     """Runs a curated chain of transforms (a Machine) that cascades from the seed."""
     d = request.json or {}
-    pb = next((p for p in _PLAYBOOKS if p['name'] == d.get('playbook')), None)
+    pb = playbooks.buscar(d.get('playbook'))
     if not pb:
         return _error('unknown playbook', 404)
     value = (d.get('value') or '').strip()
@@ -2616,7 +2628,7 @@ def _webhook_execute(token):
     if not token or not secrets.compare_digest(str(token), str(cfg)):
         return _error('bad token', 403)
     d = request.json or {}
-    pb = next((p for p in _PLAYBOOKS if p['name'] == d.get('playbook')), None)
+    pb = playbooks.buscar(d.get('playbook'))
     if not pb:
         return _error('unknown playbook', 404)
     value = (d.get('value') or d.get('target') or '').strip()
@@ -3776,6 +3788,7 @@ app.register_blueprint(_msf_bp)
 if __name__ == '__main__':
     _auth()   # al arrancar el server: genera/imprime la password si es la primera vez
     _load_user_rules()
+    _load_user_playbooks()
     _monitor_reanudar()
     if os.environ.get('OBSIDIAN_ANONIMO') and _tor_disponible():
         _set_anonimo(True)
