@@ -84,7 +84,7 @@ def _case_slug(name):
     """Case name sanitized for use as a filename. Keeps only [A-Za-z0-9 _.-],
     no path separators or '..'. Returns '' if it ends up invalid -- so a name
     like '../../.bashrc' does not write/read outside CASES_DIR."""
-    name = (name or '').strip()
+    name = name.strip() if isinstance(name, str) else ''
     if '/' in name or '\\' in name or '..' in name:
         return ''
     limpio = re.sub(r'[^A-Za-z0-9 _.-]', '', name).strip()[:80]

@@ -60,6 +60,11 @@ def _manejar_error(e):
             return _error(e.description or e.name, e.code)
         return e
     log.exception("unhandled error in %s %s", request.method, request.path)
+    # campo JSON del tipo equivocado ({"value": 5} donde va texto): es culpa de la entrada,
+    # no del servidor -> 400. El traceback queda completo en el log por si fuera un bug real.
+    if (request.path.startswith('/api/') and request.method in ('POST', 'PUT', 'DELETE')
+            and isinstance(e, (TypeError, AttributeError, ValueError, KeyError)) and request.is_json):
+        return _error(f'invalid input: {e.__class__.__name__}', 400)
     if request.path.startswith('/api/'):
         return _error('Internal server error', 500)
     return 'Internal server error', 500
@@ -220,6 +225,15 @@ def _ws_origin_ok():
     Origin en el upgrade, asi que aqui es OBLIGATORIO y debe ser el propio: cierra
     Cross-Site WebSocket Hijacking hacia la PTY aunque SameSite fallara."""
     return _same_origin(request.headers.get('Origin'))
+
+@app.before_request
+def _json_debe_ser_objeto():
+    """Toda ruta hace (request.json or {}).get(...): un body JSON valido que no es objeto
+    (5, "x", [..]) tronaba con AttributeError -> 500. Se rechaza aqui, una sola vez."""
+    if request.method in ('POST', 'PUT', 'DELETE') and request.is_json:
+        d = request.get_json(silent=True)
+        if request.get_data(cache=True) and not isinstance(d, dict):
+            return _error('JSON body must be an object', 400)
 
 @app.before_request
 def _require_auth():
@@ -3618,7 +3632,7 @@ def api_v2_chat():
     try:
         resp = ia.ask(prompt, max_tokens=500, temp=0.3)
     except Exception as e:
-        return _error(f'AI failed: {e}', 500)
+        return _error(f'AI failed: {e}', 502)
     return jsonify({'pregunta': pregunta, 'respuesta': resp})
 
 @app.route('/api/v2/ai_detection', methods=['POST'])
@@ -3635,7 +3649,7 @@ def api_v2_deteccion_ia():
                             'generic phrasing, lack of specific detail) and a tentative verdict. '
                             f'Do not invent certainty.\n\n{text}', max_tokens=400, temp=0.3)
     except Exception as e:
-        return _error(f'AI failed: {e}', 500)
+        return _error(f'AI failed: {e}', 502)
     return jsonify({'evaluacion': resp,
                     'aviso': 'A HINT, not proof. There is no reliable keyless AI/deepfake detection; '
                              'for images use the ela transform (Error Level Analysis).'})
@@ -3655,7 +3669,7 @@ def api_v2_consulta():
     try:
         resp = ia.ask(prompt, max_tokens=600, temp=0.3)
     except Exception as e:
-        return _error(f'AI failed: {e}', 500)
+        return _error(f'AI failed: {e}', 502)
     return jsonify({'pregunta': pregunta, 'plan': resp})
 
 @app.route('/api/v2/translate', methods=['POST'])
@@ -3670,7 +3684,7 @@ def api_v2_traducir():
         resp = ia.ask(f'Translate to English. Return ONLY the translation, no notes '
                             f'or quotes:\n\n{text}', max_tokens=800, temp=0.2)
     except Exception as e:
-        return _error(f'AI failed: {e}', 500)
+        return _error(f'AI failed: {e}', 502)
     return jsonify({'traduccion': resp})
 
 @app.route('/api/v2/ia/<modo>', methods=['POST'])
@@ -3685,7 +3699,7 @@ def api_v2_ia_modo(modo):
     try:
         resp = ia.ask(prompt, max_tokens=700, temp=0.4)
     except Exception as e:
-        return _error(f'AI failed: {e}', 500)
+        return _error(f'AI failed: {e}', 502)
     return jsonify({'modo': modo, 'result': resp})
 
 @app.route('/api/v2/findings/ia', methods=['POST'])

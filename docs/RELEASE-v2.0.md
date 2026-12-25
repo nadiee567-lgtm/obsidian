@@ -37,5 +37,5 @@ Full list: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Numbers
 
-144 transforms · 18 built-in + 22 YAML correlation rules · 8 playbooks · 742 tests ·
+144 transforms · 18 built-in + 22 YAML correlation rules · 8 playbooks · 743 tests ·
 browser end-to-end suite green.

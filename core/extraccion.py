@@ -23,7 +23,7 @@ _RX = [
 def extract_entities(text: str) -> list:
     """Returns [(type, value), ...] without duplicates. Domains that are clearly
     file names (known extension) are discarded."""
-    text = text or ''
+    text = text if isinstance(text, str) else ''
     out, seen = [], set()
     for type, rx in _RX:
         for m in rx.findall(text):

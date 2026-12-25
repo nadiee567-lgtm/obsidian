@@ -130,7 +130,7 @@ def local_engines(consulta: str) -> dict:
 def detect_language(text: str) -> str:
     """Likely language by the dominant Unicode range. Keyless, no libraries."""
     counts = {'ru': 0, 'zh': 0, 'ar': 0, 'ja': 0, 'ko': 0, 'es_en': 0}
-    for c in text or '':
+    for c in (text if isinstance(text, str) else ''):
         o = ord(c)
         if 0x0400 <= o <= 0x04FF:
             counts['ru'] += 1

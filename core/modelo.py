@@ -55,7 +55,7 @@ TYPES = {
 
 
 def valid_type(type: str) -> bool:
-    return type in TYPES
+    return isinstance(type, str) and type in TYPES
 
 
 def _strip_www(h: str) -> str:
@@ -427,7 +427,7 @@ class Store:
         return self.add(Entity(type=type, value=value, **kw))
 
     def get(self, id_: str) -> Entity | None:
-        return self._entities.get(id_)
+        return self._entities.get(id_) if isinstance(id_, str) else None
 
     def find(self, type, value) -> Entity | None:
         """Looks up by (type, value) without adding -- respects normalization.
