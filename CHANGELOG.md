@@ -58,6 +58,9 @@ capabilities. Every change ships with tests.
   (`PATH` rows), the HTML report ("Attack paths" + ATT&CK column) and `/api/v2/attack_paths`.
 
 ### Fixed
+- Risk score calibration (found on a real recon): repeats of the same rule now add a quarter
+  each, capped at 2x — example.com went from 100/100 (28 look-alike domains) to 22/100. An
+  attack path made only of low findings is `medium`, not `high`, even when complete.
 - **API never answers 500 to bad input** (found by fuzzing all 57 mutating routes: 42 crashed):
   a JSON body that is not an object -> 400 (one `before_request`); core primitives
   (`valid_type`, `Store.get`, `_case_slug`, text extraction, language detection) tolerate

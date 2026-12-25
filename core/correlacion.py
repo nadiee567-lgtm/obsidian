@@ -271,8 +271,17 @@ def correlate(store, yaml_rules=None) -> list:
 
 
 def risk_score(findings) -> int:
-    """Score 0-100 aggregating severities (step 64)."""
-    return min(100, sum(_WEIGHT.get(h.severity, 0) for h in findings))
+    """Score 0-100 aggregating severities (step 64). Per rule: the first finding counts
+    in full, each repeat adds a quarter, up to 2x the weight -- 28 look-alike domains are
+    one kind of problem, not 28 (before they alone pushed example.com to 100/100)."""
+    por_regla = {}
+    for h in findings:
+        por_regla.setdefault((h.rule, h.severity), []).append(h)
+    total = 0.0
+    for (_, sev), hs in por_regla.items():
+        w = _WEIGHT.get(sev, 0)
+        total += min(2 * w, w + (len(hs) - 1) * w / 4)
+    return min(100, int(round(total)))
 
 
 def exposure_score(counts: dict, risk: int) -> int:

@@ -54,8 +54,11 @@ def test_score_risk():
     assert risk_score([]) == 0
     h = [Finding('a', 'critical', 'x'), Finding('b', 'medium', 'y')]
     assert risk_score(h) == 48
-    muchos = [Finding('r', 'critical', 'm') for _ in range(5)]
+    muchos = [Finding(f'r{i}', 'critical', 'm') for i in range(5)]
     assert risk_score(muchos) == 100
+    # repetir la MISMA regla satura en 2x su peso: 28 typosquats medium no son 100/100
+    assert risk_score([Finding('typosquat', 'medium', 'x') for _ in range(28)]) == 16
+    assert risk_score([Finding('s', 'critical', 'x'), Finding('s', 'critical', 'y')]) == 50
 
 
 def test_no_data_no_findings():

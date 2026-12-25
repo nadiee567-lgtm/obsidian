@@ -129,8 +129,10 @@ def rutas(findings) -> list:
         if len(pasos) < 2:
             continue
         completa = len(pasos) == len(etapas)
-        sev = 'critical' if completa and any(p['max'] >= 3 for p in pasos) else \
-              'high' if any(p['max'] >= 3 for p in pasos) or completa else 'medium'
+        alto = any(p['max'] >= 3 for p in pasos)
+        medio = any(p['max'] >= 2 for p in pasos)
+        # una cadena de puros 'low' sigue siendo low-impact aunque este completa
+        sev = 'critical' if completa and alto else 'high' if alto or (completa and medio) else 'medium'
         for p in pasos:
             del p['max']
         out.append({'id': rid, 'name': nombre, 'severity': sev, 'complete': completa,

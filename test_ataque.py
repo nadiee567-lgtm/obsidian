@@ -105,3 +105,9 @@ def test_stix_incluye_attack_patterns():
     nota = next(o for o in b['objects'] if o['type'] == 'note' and 'takeover' in o['abstract'])
     ap = next(o for o in aps if o['external_references'][0]['external_id'] == 'T1584.001')
     assert ap['id'] in nota['object_refs'] and ap['kill_chain_phases'][0]['phase_name'] == 'resource-development'
+
+
+def test_ruta_completa_de_puros_low_no_es_high():
+    rs = rutas([F('dangling-dns', 'low'), F('weak-security-headers', 'low')])
+    r = next(x for x in rs if x['id'] == 'subdomain-takeover')
+    assert r['complete'] and r['severity'] == 'medium'
