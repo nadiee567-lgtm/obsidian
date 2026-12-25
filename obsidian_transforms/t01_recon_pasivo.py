@@ -247,6 +247,7 @@ def _t_crtsh(entity, ctx):
             if s.endswith('.' + entity.value) and s not in seen:
                 seen.add(s)
                 ctx.emit('subdomain', s, label='subdomain')
+    W._validar_subdominios(entity, ctx.emitidas)
 
 
 @transform(input='domain', outputs=('subdomain',), name='ct_certspotter',

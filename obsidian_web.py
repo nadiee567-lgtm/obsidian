@@ -1008,7 +1008,7 @@ def _dig(name, rtype, timeout=10):
 
 _DNS_LOTE_MAX = 100
 
-def _dig_lote(nombres, rtype):
+def _dig_lote(nombres, rtype, workers=20):
     """{nombre: rdata} de los que el DNS SI contesto (los demas faltan, para poder
     decir "N de M"). Lanza si no contesto ninguno."""
     from concurrent.futures import ThreadPoolExecutor
@@ -1018,7 +1018,7 @@ def _dig_lote(nombres, rtype):
         except Exception as _e:
             log.debug("dig lote: %s", _e)
             return n, None
-    with ThreadPoolExecutor(max_workers=20) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         res = list(pool.map(_uno, nombres))
     ok = {n: rr for n, rr in res if rr is not None}
     if res and not ok:
@@ -1044,6 +1044,40 @@ def _variantes_mismo_dueno(original, variantes):
         return reservadas
     lote = _dig_lote(sorted(variantes), 'NS') if variantes else {}
     return reservadas | {v for v, rr in lote.items() if rr and {x.lower().rstrip('.') for x in rr} == ns}
+
+
+def _validar_subdominios(semilla, subs, tope=1500):
+    """Resuelve en lote los subdominios que una fuente pasiva (CT logs, theHarvester)
+    acaba de emitir: los que ya no existen quedan 'no-dns', los que solo resuelven por
+    el comodin 'wildcard'. Antes 994 de 1047 entidades de un recon eran nombres
+    historicos sin validar (muestra de 60: ninguno existia). Por el resolver, nunca
+    contra el servidor del objetivo. Con Tor/proxy no se hace (dig saldria directo)."""
+    subs = [e for e in subs if e.type == 'subdomain' and 'resolves' not in e.properties][:tope]
+    if not subs or _bloqueo_directo('dig'):
+        return
+    try:
+        res = _dig_lote([e.value for e in subs], 'A', workers=40)
+    except Exception as _e:
+        log.debug("validar subdominios: %s", _e)
+        return
+    vivos = 0
+    for e in subs:
+        rr = res.get(e.value)
+        if rr is None:
+            continue   # esa consulta fallo: sin veredicto
+        ips = [x for x in rr if re.fullmatch(r'[\d.]+', x)]
+        if not ips:
+            e.properties['resolves'] = False
+            e.tag('no-dns')
+            continue
+        comodin = _ips_comodin(e.value)
+        if comodin and set(ips) <= comodin:
+            e.tag('wildcard')
+            continue
+        e.properties['resolves'] = True
+        e.properties['a'] = ips[:4]
+        vivos += 1
+    semilla.properties['subdomains_alive'] = f'{vivos} of {len(subs)} resolve'
 
 
 _comodin_cache: dict = {}

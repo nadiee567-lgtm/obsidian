@@ -216,6 +216,7 @@ def _t_theharvester(entity, ctx):
         hl = h.lower()
         if hl.endswith('.' + dom) and _norm('subdomain', hl) != dom:
             ctx.emit('subdomain', hl, label='harvester')
+    W._validar_subdominios(entity, ctx.emitidas)
     if not ctx.emitidas and 'stopped early' in out:
         raise RuntimeError('theHarvester: una fuente se corto y no hubo resultados -- no pudimos comprobar')
 

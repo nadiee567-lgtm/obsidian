@@ -617,6 +617,8 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
       title:e.type+': '+e.value,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0)),   // mas conexiones = mas grande
       tipoNodo:e.type,hoja:(grado[e.id]||0)<=1};
     if(e.tags&&e.tags.length) nodo.color.border=SEVCOLOR.critical;   // highlight entities that have tags
+    if(e.tags&&(e.tags.includes('no-dns')||e.tags.includes('wildcard'))){   // nombre que ya no existe: atenuado
+      nodo.opacity=0.3; nodo.color.border='#0b0d12'; nodo.title+=' (does not resolve)'; }
     nodo.hidden=tiposOcultos.has(e.type);
     return nodo;
   }));

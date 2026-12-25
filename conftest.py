@@ -25,3 +25,24 @@ def _clear_ipapi_cache():
     _clear()
     yield
     _clear()
+
+
+@pytest.fixture(autouse=True)
+def _sin_validacion_dns_real(request):
+    """_validar_subdominios hace dig real sobre lo que emiten crtsh/theHarvester: en
+    tests seria red de verdad (lento y fragil). Se apaga salvo en los tests que piden el
+    fixture 'validacion_dns' (lo prueban con _dig_lote simulado)."""
+    mod = sys.modules.get('obsidian_web')
+    if mod is None or 'validacion_dns' in request.fixturenames:
+        yield
+        return
+    original = mod._validar_subdominios
+    mod._validar_subdominios = lambda *a, **k: None
+    yield
+    mod._validar_subdominios = original
+
+
+@pytest.fixture
+def validacion_dns():
+    """Pide este fixture para probar _validar_subdominios de verdad (con _dig_lote mockeado)."""
+    return sys.modules['obsidian_web']._validar_subdominios

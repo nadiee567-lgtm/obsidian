@@ -155,3 +155,35 @@ def test_github_sec_no_guarda_secreto_en_claro():
 def test_variantes_reservadas_iana_no_son_typosquat(monkeypatch):
     monkeypatch.setattr(ob, '_dig', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('sin red')))
     assert ob._variantes_mismo_dueno('example.com', ['example.org', 'exampel.com']) == {'example.org'}
+
+
+def test_validar_subdominios_marca_muertos_y_vivos(monkeypatch, validacion_dns):
+    s = Store()
+    seed = s.create('domain', 'example.com')
+    subs = [s.create('subdomain', f'{n}.example.com') for n in ('vivo', 'muerto', 'falla')]
+    monkeypatch.setattr(ob, '_dig_lote', lambda ns, t, **k: {'vivo.example.com': ['93.184.216.34'],
+                                                             'muerto.example.com': []})
+    monkeypatch.setattr(ob, '_ips_comodin', lambda n: set())
+    monkeypatch.setattr(ob.SESSION, 'proxies', {})
+    validacion_dns(seed, subs)
+    vivo, muerto, falla = subs
+    assert vivo.properties['resolves'] is True and 'no-dns' in muerto.tags
+    assert 'resolves' not in falla.properties   # consulta fallida: sin veredicto
+    assert seed.properties['subdomains_alive'] == '1 of 3 resolve'
+
+
+def test_validar_subdominios_no_corre_con_tor(monkeypatch, validacion_dns):
+    s = Store()
+    seed = s.create('domain', 'example.com')
+    sub = s.create('subdomain', 'a.example.com')
+    monkeypatch.setattr(ob.SESSION, 'proxies', {'https': 'socks5h://127.0.0.1:9050'})
+    monkeypatch.setattr(ob, '_dig_lote', lambda *a, **k: (_ for _ in ()).throw(AssertionError('fuga DNS')))
+    validacion_dns(seed, [sub])
+    assert 'resolves' not in sub.properties
+
+
+def test_recon_no_pivota_sobre_nombres_muertos():
+    from core.transforms import en_alcance
+    seed = Entity('domain', 'example.com')
+    assert not en_alcance(seed, Entity('subdomain', 'viejo.example.com', tags={'no-dns'}))
+    assert en_alcance(seed, Entity('subdomain', 'www2.example.com'))

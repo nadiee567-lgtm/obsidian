@@ -382,6 +382,8 @@ def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
 
     if 'search-link' in e.tags:   # enlace de busqueda generado, no un hallazgo: no se pivota
         return False
+    if 'no-dns' in e.tags or 'wildcard' in e.tags:   # nombre muerto/comodin: no gastar presupuesto
+        return False
 
     def _host(x):
         if x.type in ('domain', 'subdomain'):
