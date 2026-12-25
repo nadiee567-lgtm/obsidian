@@ -234,9 +234,25 @@ def cmd_export(a):
                 f.write(content)
         print(f"✓ export obsidian → {outdir}/  ({len(files)} notes) — open the folder as an Obsidian vault")
         return 0
+    if a.formato == 'mtgx':
+        from core.exportar import export_mtgx
+        out = a.output or f'{a.workspace}.mtgx'
+        with open(out, 'wb') as f:
+            f.write(export_mtgx(store))
+        print(f"✓ export mtgx → {out}  (opens in Maltego; re-imports into OBSIDIAN with types + tags)")
+        return 0
     if a.formato == 'json':
         h = correlate(store)
         data = export_json(store, h, risk_score(h), {'workspace': a.workspace})
+    elif a.formato == 'stix':
+        from core.exportar import export_stix
+        data = export_stix(store, correlate(store), {'workspace': a.workspace})
+    elif a.formato == 'misp':
+        from core.exportar import export_misp
+        data = export_misp(store, {'workspace': a.workspace})
+    elif a.formato == 'graphml':
+        from core.exportar import export_graphml
+        data = export_graphml(store)
     else:
         data = export_csv(store)
     if a.output:
@@ -246,6 +262,126 @@ def cmd_export(a):
     else:
         sys.stdout.write(data)
     return 0
+
+
+_SEV_ICON = {'critical': '‼', 'high': '!', 'medium': '·', 'low': ' '}
+
+
+def cmd_findings(a):
+    """Correlation findings (with ATT&CK ids) and the attack paths they form."""
+    from core.ataque import rutas
+    store = _store(a.workspace)
+    if not len(store):
+        return _err("empty or nonexistent workspace")
+    h = correlate(store)
+    if a.json:
+        import json
+        print(json.dumps({'score': risk_score(h), 'findings': [x.to_dict() for x in h],
+                          'attack_paths': rutas(h)}, ensure_ascii=False, indent=2))
+        return 0
+    print(f"risk {risk_score(h)}/100 · {len(h)} finding(s)")
+    for r in rutas(h):
+        print(f"\n PATH [{r['severity']}] {r['name']} ({r['stages_hit']}/{r['stages_total']} stages)")
+        for i, p in enumerate(r['steps'], 1):
+            print(f"   {i}. {p['stage']}: {'; '.join(p['findings'][:2])}")
+            print(f"      {', '.join(p['techniques'])}")
+    print()
+    for x in h:
+        mitre = f"  [{' '.join(x.mitre)}]" if x.mitre else ''
+        print(f" {_SEV_ICON.get(x.severity, ' ')} {x.severity:8} {x.message}{mitre}")
+    return 0
+
+
+def cmd_identities(a):
+    """Groups of user/email/person that are probably the same person."""
+    from core.identidad import resolver, enlazar
+    store = _store(a.workspace)
+    gs = resolver(store)
+    if a.link is not None:
+        if not 1 <= a.link <= len(gs):
+            return _err(f"--link must be 1..{len(gs)}")
+        out = enlazar(store, gs[a.link - 1]['ids'])
+        _save(a.workspace, store)
+        print(f"✓ {out['enlaces']} 'same identity' links under {out['valor']}")
+        return 0
+    if not gs:
+        print("no identity groups")
+    for i, g in enumerate(gs, 1):
+        print(f"{i}. {int(g['confianza'] * 100)}%  " + ' · '.join(f"{m['type']}:{m['value']}" for m in g['miembros']))
+        for ev in g['evidencia'][:4]:
+            print(f"      {ev}")
+    return 0
+
+
+def cmd_rules(a):
+    """User YAML correlation rules: list, check a file, install it."""
+    from core import correlacion as C
+    if a.accion == 'list':
+        print(f"built-in pack ({len(C._PACK_RULES)}): " + ', '.join(r['name'] for r in C._PACK_RULES))
+        print(f"yours ({len(C._YAML_RULES)}, {W._RULES_FILE}): " + (', '.join(r['name'] for r in C._YAML_RULES) or '—'))
+        return 0
+    if not a.file:
+        return _err(f"rules {a.accion} needs a FILE")
+    try:
+        with open(a.file, encoding='utf-8') as f:
+            texto = f.read()
+    except OSError as e:
+        return _err(str(e))
+    specs, errores = C.parse_yaml_rules(texto)
+    for e in errores:
+        print(f"  ✗ {e}", file=sys.stderr)
+    print(f"{len(specs)} valid rule(s), {len(errores)} error(s)")
+    if a.accion == 'check':
+        return 1 if errores else 0
+    if not specs:
+        return _err("nothing valid to install -- existing rules left untouched")
+    if os.path.exists(W._RULES_FILE):   # respaldo antes de pisar las reglas del usuario
+        import shutil
+        shutil.copy2(W._RULES_FILE, W._RULES_FILE + '.bak')
+    os.makedirs(os.path.dirname(W._RULES_FILE), exist_ok=True)
+    with open(W._RULES_FILE, 'w', encoding='utf-8') as f:
+        f.write(texto)
+    print(f"✓ installed → {W._RULES_FILE}" + (' (previous saved as .bak)' if os.path.exists(W._RULES_FILE + '.bak') else ''))
+    return 0
+
+
+def cmd_monitor(a):
+    """Foreground monitor of a workspace: re-runs its transforms every --interval seconds,
+    saves the case and prints changes (+ ntfy if configured). Ctrl+C to stop."""
+    import time
+    from core.monitor import Monitor, snapshot
+    if not _gestor.exists(a.workspace):
+        return _err("nonexistent workspace")
+    store = _gestor.load(a.workspace)
+    W._activar(store, a.workspace)
+    tareas = W._tareas_monitor_default()
+    if not tareas:
+        return _err("nothing to monitor: run transforms on the seed first")
+    W._monitor_tareas[:] = tareas
+    W._monitor_vistos.clear(); W._monitor_vistos.update(W._hallazgos_graves())
+
+    def refrescar():
+        W._monitor_refrescar()
+        _save(a.workspace, W._store)
+
+    def alerta(cambios):
+        W._monitor_alerta(cambios)
+        print(f"[{time.strftime('%H:%M:%S')}] {cambios.summary()}", flush=True)
+
+    m = Monitor(lambda: snapshot(W._store), refrescar, on_alerta=alerta, interval=max(30, a.interval))
+    print(f"monitoring {a.workspace}: {len(tareas)} task(s) every {m.interval}s"
+          f"{' · ntfy on' if W._ntfy_topic() else ''} -- Ctrl+C to stop", flush=True)
+    try:
+        while True:
+            c = m.cycle()
+            if not c.has_changes():
+                print(f"[{time.strftime('%H:%M:%S')}] no changes", flush=True)
+            if a.once:
+                return 0
+            time.sleep(m.interval)
+    except KeyboardInterrupt:
+        print("\nstopped")
+        return 0
 
 
 def cmd_workspaces(a):
@@ -297,11 +433,32 @@ def build_parser():
     s.add_argument('--no-graph', action='store_true')
     s.set_defaults(fn=cmd_report)
 
-    s = sub.add_parser('export', help='export a workspace (json / csv / obsidian notes vault)')
-    s.add_argument('formato', choices=['json', 'csv', 'obsidian'])
+    s = sub.add_parser('export', help='export a workspace (json / csv / obsidian vault / mtgx / stix / misp / graphml)')
+    s.add_argument('formato', choices=['json', 'csv', 'obsidian', 'mtgx', 'stix', 'misp', 'graphml'])
     s.add_argument('-w', '--workspace', required=True)
     s.add_argument('-o', '--output', help='file (json/csv) or folder (obsidian)')
     s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser('findings', help='risk findings with MITRE ATT&CK + attack paths')
+    s.add_argument('-w', '--workspace', required=True)
+    s.add_argument('--json', action='store_true')
+    s.set_defaults(fn=cmd_findings)
+
+    s = sub.add_parser('identities', help='user/email/person groups that look like one person')
+    s.add_argument('-w', '--workspace', required=True)
+    s.add_argument('--link', type=int, metavar='N', help="tie group N under one person ('same identity' links)")
+    s.set_defaults(fn=cmd_identities)
+
+    s = sub.add_parser('rules', help='YAML correlation rules: list | check FILE | install FILE')
+    s.add_argument('accion', choices=['list', 'check', 'install'])
+    s.add_argument('file', nargs='?')
+    s.set_defaults(fn=cmd_rules)
+
+    s = sub.add_parser('monitor', help='watch a workspace in the foreground and alert on changes')
+    s.add_argument('-w', '--workspace', required=True)
+    s.add_argument('--interval', type=int, default=600, help='seconds between cycles (min 30)')
+    s.add_argument('--once', action='store_true', help='one cycle and exit (cron-friendly)')
+    s.set_defaults(fn=cmd_monitor)
 
     s = sub.add_parser('workspaces', help='list the workspaces')
     s.set_defaults(fn=cmd_workspaces)

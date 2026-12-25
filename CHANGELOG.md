@@ -21,6 +21,9 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **CLI parity**: `findings` (ATT&CK ids + attack paths, `--json`), `identities [--link N]`,
+  `rules list|check|install` (install backs up the previous file to `.bak`),
+  `monitor -w ws [--interval S] [--once]` (foreground / cron), and `export mtgx|stix|misp|graphml`.
 - **Attack paths + MITRE ATT&CK** (`core/ataque.py`): every finding carries its ATT&CK
   technique ids (YAML rules can add `mitre:`), and findings are chained into 5 attack-path
   templates (phishing -> credentials -> access, leaked creds -> valid account, fingerprint ->

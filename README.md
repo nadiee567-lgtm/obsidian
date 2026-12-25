@@ -153,7 +153,7 @@ snapshots, a self-contained HTML report, and exports to JSON / CSV / PDF, an **O
 notes vault** (each entity a note, relations as `[[wikilinks]]` — open it in the Obsidian
 app and the graph rebuilds the case), and **interop formats — Maltego .mtgx (lossless round trip), STIX 2.1, MISP, and GraphML**
 (for TIPs, Gephi/yEd/Cytoscape/Maltego). A **token-authed webhook** triggers playbooks over
-HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--activo`), import, insights, report and JSON/CSV/vault export.
+HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--activo`), import, insights, findings + attack paths, identities, rules, monitor, report and JSON/CSV/vault/Maltego/STIX/MISP/GraphML export.
 
 ![Report](docs/img/reporte.jpg)
 
@@ -305,6 +305,11 @@ python obsidian_cli.py import spiderfoot.csv -w case1   # or a Maltego .mtgx
 python obsidian_cli.py report -w case1 -o report.html
 python obsidian_cli.py export json -w case1 -o case.json
 python obsidian_cli.py export obsidian -w case1 -o vault/case1  # a notes vault: open in the Obsidian app and the graph rebuilds the case
+python obsidian_cli.py export mtgx -w case1          # also stix / misp / graphml
+python obsidian_cli.py findings -w case1             # findings with MITRE ATT&CK + attack paths (--json)
+python obsidian_cli.py identities -w case1 --link 1  # tie identity group 1 under one person
+python obsidian_cli.py rules check my-rules.yaml     # validate; `rules install` backs up the old file
+python obsidian_cli.py monitor -w case1 --interval 900   # foreground watch (--once for cron)
 ```
 
 ---
