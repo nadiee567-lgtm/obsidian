@@ -22,7 +22,7 @@ import sys
 
 import importlib
 W = importlib.import_module('obsidian_web')  # side effect: registra los transforms en REGISTRO
-from core.modelo import Entity, Store, valid_type
+from core.modelo import TYPES, Entity, Store, valid_type
 from core.transforms import REGISTRO, run_recursivo, run_with_status
 from core.correlacion import correlate, risk_score
 
@@ -62,6 +62,10 @@ def _preparar(a):
     v = (a.value or '').strip()
     if not v or v.startswith('-') or not Entity(a.type, v).well_formed():
         return f"malformed value for {a.type}: {a.value}"
+    return _preparar_red(a)
+
+
+def _preparar_red(a):
     if a.workspace and not _gestor._path(a.workspace):
         return f"invalid workspace name: {a.workspace}"
     if a.workspace:
@@ -76,15 +80,22 @@ def _preparar(a):
 
 
 def cmd_transforms(a):
+    if not a.type:
+        for t in sorted(TYPES):
+            print(f"  {t:12} {len(REGISTRO.applicable(t))} transforms")
+        return 0
     ts = REGISTRO.applicable(a.type)
     if not ts:
         if not valid_type(a.type):
-            return _err(f"invalid type: {a.type}")
+            return _err(f"invalid type: {a.type} (valid: {', '.join(sorted(TYPES))})")
         print(f"(no transforms for type '{a.type}')")
         return 0
     for t in sorted(ts, key=lambda x: x.name):
-        key = '  [requires key]' if t.requires_key else ''
-        print(f"  {t.name:22} → {', '.join(t.outputs)}{key}")
+        marcas = [m for m, si in (('ACTIVE scan', t.activo), ('contacts target', t.toca_objetivo),
+                                  ('requires key', t.requires_key)) if si]
+        print(f"  {t.name:22} → {', '.join(t.outputs)}{'  [' + ', '.join(marcas) + ']' if marcas else ''}")
+        if t.description:
+            print(f"  {'':22}   {t.description.splitlines()[0][:100]}")
     return 0
 
 
@@ -106,6 +117,98 @@ def cmd_run(a):
     print(f"✓ {a.transform} → +{len(produced)} entity(ies) (total {len(store)})")
     for e in produced:
         print(f"    {e.type:12} {e.value}")
+    if not a.workspace:
+        print("  (not saved: pass -w <workspace> to keep results)")
+    return 0
+
+
+def cmd_search(a):
+    """Free text over every saved case (values, properties, notes, tags)."""
+    from core.buscador import en_casos
+    if len(a.text.strip()) < 2:
+        return _err("type at least 2 characters")
+    r = en_casos(_gestor, a.text.strip())
+    for c in r['cases']:
+        print(f"{c['case']} · {c['total']}")
+        for h in c['hits']:
+            print(f"    {h['type']:12} {h['value']}" + ('' if h['in'] == 'value' else f"  ({h['in']})"))
+        if c['total'] > len(c['hits']):
+            print(f"    … {c['total'] - len(c['hits'])} more")
+    for f in r['failed']:
+        print(f"  ✗ {f['case']}: could not be read ({f['error']})", file=sys.stderr)
+    if not r['cases']:
+        print("no matches")
+    return 1 if r['failed'] else 0
+
+
+def cmd_query(a):
+    """Shodan / Netlas query (needs the API key); -w adds the hits to a case."""
+    from blueprints.busqueda import key_de
+    from core import buscador
+    if (msg := _preparar_red(a)):
+        return _err(msg)
+    key = key_de(W, a.engine)
+    if not key:
+        return _err(f"{a.engine} needs an API key (web UI > keys, or {a.engine.upper()}_API_KEY)")
+    try:
+        r = buscador.buscar(a.engine, W.SESSION, key, a.query, a.page)
+    except RuntimeError as e:
+        return _err(str(e))
+    print(f"{a.engine}: {r['total']} total, {len(r['hits'])} on page {a.page}")
+    for h in r['hits']:
+        print(f"  {h['ip']:>15}:{h['port'] or '?':<6} {h['org'][:30]:30} {h['product'][:24]:24} {' '.join(h['hosts'][:2])}")
+    if a.workspace:
+        store = _store(a.workspace)
+        n = buscador.agregar(store, a.engine, r['hits'])
+        _save(a.workspace, store)
+        print(f"✓ +{n} entity(ies) in {a.workspace}")
+    return 0
+
+
+def cmd_password(a):
+    """The password is asked for, never taken from argv (it would stay in the shell history)."""
+    import getpass
+    from core import clave
+    try:
+        p = getpass.getpass('password (not shown): ') if sys.stdin.isatty() else sys.stdin.readline().rstrip('\n')
+    except (EOFError, KeyboardInterrupt):
+        return _err("cancelled")
+    if not p:
+        return _err("empty password")
+    fallo = ''
+    d = clave.analizar(p)
+    if a.online:
+        a.workspace = None
+        fallo = _preparar_red(a)
+        if not fallo:
+            try:
+                d = clave.analizar_con_hibp(W.SESSION, p)
+            except RuntimeError as e:
+                fallo = str(e)
+    print(f"score {d['score']}/100 · up to {d['bits']} bits · offline crack: {d['crack_time']}")
+    for x in d['problems']:
+        print(f"  ! {x}")
+    if fallo:
+        return _err(fallo)
+    if a.online and not d['pwned']:
+        print("  not in Have I Been Pwned")
+    return 0
+
+
+def cmd_phishing(a):
+    """Phishing exposure of a case and how to close it (defensive: writes no lures)."""
+    from core.phishing import exposicion
+    store = _store(a.workspace)
+    if not len(store):
+        return _err("empty or nonexistent workspace")
+    d = exposicion(store)
+    print(f"phishing exposure {d['score']}/100")
+    for p in d['points']:
+        print(f"\n [{p['status']}] {p['title']}" + (f" · {p['count']}" if p['count'] else ''))
+        if p['status'] == 'exposed':
+            print(f"     {', '.join(p['evidence'][:5])}\n     fix:   {p['fix']}\n     train: {p['train']}")
+    if d['not_checked']:
+        print(f"\n{len(d['not_checked'])} point(s) not checked: the score is a minimum")
     return 0
 
 
@@ -463,8 +566,26 @@ def build_parser():
     p.add_argument('--version', action='version', version=f'OBSIDIAN {VERSION}')
     sub = p.add_subparsers(dest='cmd', required=True)
 
-    s = sub.add_parser('transforms', help='list transforms of a type')
-    s.add_argument('type')
+    s = sub.add_parser('search', help='search text in ALL saved cases')
+    s.add_argument('text')
+    s.set_defaults(fn=cmd_search)
+
+    s = sub.add_parser('query', help='free query on Shodan / Netlas, e.g. query shodan \'org:"X" port:22\'')
+    s.add_argument('engine', choices=['shodan', 'netlas']); s.add_argument('query')
+    s.add_argument('--page', type=int, default=1)
+    s.add_argument('-w', '--workspace', help='add the hits to this case')
+    s.set_defaults(fn=cmd_query)
+
+    s = sub.add_parser('password', help='check the strength of a password (asked for, never in argv)')
+    s.add_argument('--online', action='store_true', help='also ask Have I Been Pwned (only 5 hash characters leave)')
+    s.set_defaults(fn=cmd_password)
+
+    s = sub.add_parser('phishing', help='phishing exposure of a case and how to close it')
+    s.add_argument('-w', '--workspace', required=True)
+    s.set_defaults(fn=cmd_phishing)
+
+    s = sub.add_parser('transforms', help='list transforms of a type (no type: list the types)')
+    s.add_argument('type', nargs='?')
     s.set_defaults(fn=cmd_transforms)
 
     s = sub.add_parser('run', help='run a transform')

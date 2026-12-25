@@ -1,12 +1,12 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
 import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
 import importlib.util, shutil, tempfile, base64, posixpath, contextlib, contextvars, collections
-import xml.etree.ElementTree as ET, sqlite3, ipaddress
+import xml.etree.ElementTree as ET, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
 
-from core.config import VERSION, HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
+from core.config import VERSION, HOME, HOME_INIT, CASES_DIR, STATIC_DIR, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
 from core.validacion import (_validate,
                              _safe_target, _tool_arg_ok, _case_slug, _public_url,
                              _public_ip, _public_url_sin_dns, pin_host)
@@ -84,18 +84,6 @@ def _manejar_error(e):
     if request.path.startswith('/api/'):
         return _error('Internal server error', 500)
     return 'Internal server error', 500
-
-def _db_init():
-    con = sqlite3.connect(CASES_DB)
-    con.execute("""CREATE TABLE IF NOT EXISTS casos (
-        name TEXT PRIMARY KEY, target TEXT, started TEXT,
-        actualizado TEXT, datos_json TEXT
-    )""")
-    con.commit()
-    con.close()
-
-_db_init()
-
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _WEB_DIR = os.path.join(_HERE, 'web')
@@ -4367,6 +4355,8 @@ from blueprints.export import bp as _export_bp
 app.register_blueprint(_export_bp)
 from blueprints.msf import bp as _msf_bp
 app.register_blueprint(_msf_bp)
+from blueprints.busqueda import bp as _busqueda_bp
+app.register_blueprint(_busqueda_bp)
 
 if __name__ == '__main__':
     _auth()   # al arrancar el server: genera/imprime la password si es la primera vez

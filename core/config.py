@@ -13,7 +13,6 @@ CASES_DIR  = os.path.join(HOME, 'obsidian-cases')
 # exiftool, peframe, pdfid...) pueden leer desde la web UI. Ver _tool_arg_ok().
 SAMPLES_DIR = os.environ.get('OBSIDIAN_SAMPLES_DIR') or os.path.join(HOME, 'obsidian-samples')
 STATIC_DIR = os.path.join(HOME, 'obsidian-static')
-CASES_DB   = os.path.join(CASES_DIR, 'casos.db')
 
 PORT       = int(os.environ.get('OBSIDIAN_PORT', 8767))
 HOST       = os.environ.get('OBSIDIAN_HOST', '127.0.0.1')
