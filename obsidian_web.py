@@ -1911,6 +1911,7 @@ def _activar(store, ws):
         _store, _ws_activo = store, ws
     if _monitor and _monitor.active:
         _monitor.stop()
+        _monitor_guardar(None)
 
 
 @app.route('/api/v2/workspaces', methods=['GET', 'POST', 'DELETE'])
@@ -3319,13 +3320,80 @@ def _ntfy_topic():
     except Exception:
         return None
 
+def _clave_hallazgo(h):
+    return (h.rule, tuple(sorted(h.entities)))
+
+def _hallazgos_graves():
+    with _almacen_lock:
+        return {_clave_hallazgo(h): h for h in correlate(_store) if h.severity in ('critical', 'high')}
+
+_monitor_vistos = set()
+
 def _monitor_alerta(changes):
-    """Monitor alert hook (step 95): notifies the phone via ntfy (step 96)."""
-    log.info("MONITOR: %s", changes.summary())
+    """Monitor alert hook (step 95): notifies the phone via ntfy (step 96). New
+    high/critical findings go first and raise the priority: '3 new entities' is noise,
+    'subdomain now vulnerable to takeover' is the reason to watch."""
+    graves = _hallazgos_graves()
+    nuevos = [h for k, h in graves.items() if k not in _monitor_vistos]
+    _monitor_vistos.update(graves)
+    texto = changes.summary()
+    if nuevos:
+        texto = ' | '.join(f'[{h.severity.upper()}] {h.message}' for h in nuevos[:3]) + ' || ' + texto
+    log.info("MONITOR: %s", texto)
+    if _monitor and _monitor.alerts:
+        _monitor.alerts[0]['findings'] = [h.to_dict() for h in nuevos]
     topic = _ntfy_topic()
     if topic:
-        send_ntfy(topic, changes.summary(), titulo='OBSIDIAN · change detected',
-                    prioridad='high', tags='satellite,warning')
+        send_ntfy(topic, texto[:900], titulo='OBSIDIAN · ' + ('NEW FINDING' if nuevos else 'change detected'),
+                    prioridad='urgent' if any(h.severity == 'critical' for h in nuevos) else 'high',
+                    tags='satellite,warning')
+
+_MONITOR_FILE = os.path.join(CONFIG_DIR, 'monitor.json')
+
+def _monitor_guardar(cfg):
+    """cfg=None borra: un monitor parado a proposito no revive al reiniciar."""
+    try:
+        if cfg is None:
+            if os.path.exists(_MONITOR_FILE):
+                os.remove(_MONITOR_FILE)
+            return
+        tmp = _MONITOR_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f)
+        os.replace(tmp, _MONITOR_FILE)
+    except OSError as e:
+        log.warning("monitor: no se pudo guardar la config: %s", e)
+
+def _monitor_arrancar(interval, tareas):
+    global _monitor, _monitor_tareas
+    _monitor_tareas = tareas
+    if _monitor and _monitor.active:
+        _monitor.stop()
+    _monitor_vistos.clear()
+    _monitor_vistos.update(_hallazgos_graves())   # solo avisa de lo que aparezca DESPUES
+    _monitor = Monitor(_monitor_snapshot, _monitor_refrescar,
+                       on_alerta=_monitor_alerta, interval=interval)
+    _monitor.start()
+
+def _monitor_reanudar():
+    """Al arrancar el server: si habia un monitor activo, abre su caso y lo retoma."""
+    try:
+        with open(_MONITOR_FILE, encoding='utf-8') as f:
+            cfg = json.load(f)
+        ws, interval, tareas = cfg['workspace'], max(30, int(cfg['interval'])), list(cfg['tasks'])
+    except FileNotFoundError:
+        return False
+    except Exception as e:
+        log.warning("monitor: config ilegible, no se reanuda: %s", e)
+        return False
+    if not ws or not _gestor.exists(ws) or not tareas:
+        log.warning("monitor: el caso %r ya no existe, no se reanuda", ws)
+        _monitor_guardar(None)
+        return False
+    _activar(_gestor.load(ws), ws)
+    _monitor_arrancar(interval, tareas)
+    log.info("monitor reanudado sobre %s cada %ss (%d tareas)", ws, interval, len(tareas))
+    return True
 
 def _tareas_monitor_default():
     """Re-runs, on the seed, the transforms that already built the graph."""
@@ -3351,6 +3419,7 @@ def api_v2_monitor():
         'last_cycle': _monitor.last_cycle if _monitor else None,
         'tasks': _monitor_tareas,
         'ntfy': bool(_ntfy_topic()),
+        'persistent': os.path.exists(_MONITOR_FILE),
         'alerts': _monitor.alerts if _monitor else []})
 
 @app.route('/api/v2/monitor/ntfy', methods=['POST'])
@@ -3370,23 +3439,30 @@ def api_v2_monitor_ntfy():
 
 @app.route('/api/v2/monitor/start', methods=['POST'])
 def api_v2_monitor_start():
-    global _monitor, _monitor_tareas
     d = request.json or {}
-    interval = max(30, int(d.get('interval', 300)))
-    _monitor_tareas = d.get('tasks') or _tareas_monitor_default()
-    if not _monitor_tareas:
+    try:
+        interval = max(30, int(d.get('interval', 300)))
+    except (TypeError, ValueError):
+        return _error('interval must be seconds', 400)
+    tareas = d.get('tasks') or _tareas_monitor_default()
+    if not isinstance(tareas, list) or not all(
+            isinstance(t, dict) and isinstance(t.get('type'), str) and isinstance(t.get('value'), str)
+            and REGISTRO.by_name(t.get('transform') or '') for t in tareas):
+        return _error('tasks: list of {type, value, transform} with registered transforms', 400)
+    if not tareas:
         return _error('nothing to monitor: add a target and run transforms first', 400)
-    if _monitor and _monitor.active:
-        _monitor.stop()
-    _monitor = Monitor(_monitor_snapshot, _monitor_refrescar,
-                       on_alerta=_monitor_alerta, interval=interval)
-    _monitor.start()
-    return jsonify({'active': True, 'interval': interval, 'tasks': _monitor_tareas})
+    _monitor_arrancar(interval, tareas[:100])
+    persistente = bool(_ws_activo)
+    _monitor_guardar({'workspace': _ws_activo, 'interval': interval, 'tasks': _monitor_tareas}
+                     if persistente else None)
+    return jsonify({'active': True, 'interval': interval, 'tasks': _monitor_tareas,
+                    'persistent': persistente})
 
 @app.route('/api/v2/monitor/stop', methods=['POST'])
 def api_v2_monitor_stop():
     if _monitor:
         _monitor.stop()
+    _monitor_guardar(None)
     return jsonify({'active': False})
 
 _AI_PROMPTS = {
@@ -3667,6 +3743,7 @@ app.register_blueprint(_msf_bp)
 if __name__ == '__main__':
     _auth()   # al arrancar el server: genera/imprime la password si es la primera vez
     _load_user_rules()
+    _monitor_reanudar()
     if os.environ.get('OBSIDIAN_ANONIMO') and _tor_disponible():
         _set_anonimo(True)
     host = os.environ.get('OBSIDIAN_HOST', '127.0.0.1')

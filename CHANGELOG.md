@@ -21,6 +21,11 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **Persistent monitor**: the running monitor is saved to `~/.obsidian/monitor.json` and resumes
+  on server start (re-opening its workspace); stopping it or switching case clears it.
+  Alerts put NEW high/critical findings first (`[HIGH] subdomain vulnerable to takeover…`)
+  with ntfy priority `urgent` for critical; already-alerted findings are not repeated.
+  `tasks` are validated (registered transforms only).
 - **Identity resolution** (`core/identidad.py`, Insights → IDENTITIES): groups user / email /
   person that are probably one person (email local part = username, name = username,
   graph links...), with evidence and a confidence (weakest link). `▶ link` ties the group

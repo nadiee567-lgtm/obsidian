@@ -1916,7 +1916,7 @@ $('#btnMonitor').onclick=async()=>{
     const r=await fetch('/api/v2/monitor/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({interval:min*60})});
     const j=await r.json();
-    if(!r.ok){ setStatus('error: '+(j.error||r.status),'err'); } else setStatus('monitor active every '+min+' min');
+    if(!r.ok){ setStatus('error: '+(j.error||r.status),'err'); } else setStatus('monitor active every '+min+' min'+(j.persistent?' · survives restarts':' · scratch case: open a workspace so it survives restarts'));
   }
   cargarMonitor();
 };
