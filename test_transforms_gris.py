@@ -679,3 +679,25 @@ def test_reverse_ip_cdn_no_inunda_el_grafo(monkeypatch):
     e = s.create('ip', '104.20.23.154')
     prod, status, _ = run_with_status(REGISTRO.by_name('reverse_ip'), e, s)
     assert prod == [] and 'shared-hosting' in e.tags and e.properties['vecinos_ip'] == 300
+
+
+def test_probe_de_subdominio_sin_dns_no_es_error(monkeypatch):
+    import socket
+    from core.transforms import REGISTRO, run_with_status
+    from core.modelo import Store
+
+    def nx(*a, **k):
+        raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known')
+    monkeypatch.setattr(ob.socket, 'getaddrinfo', nx)
+    for nombre in ('http_probe_sub', 'screenshot_sub', 'security_headers_sub'):
+        s = Store()
+        e = s.create('subdomain', 'viejo.example.com')
+        _, status, err = run_with_status(REGISTRO.by_name(nombre), e, s)
+        assert status == 'empty' and 'no-dns' in e.tags, (nombre, err)
+
+    def temporal(*a, **k):
+        raise socket.gaierror(socket.EAI_AGAIN, 'Temporary failure')
+    monkeypatch.setattr(ob.socket, 'getaddrinfo', temporal)
+    s = Store()
+    e = s.create('subdomain', 'viejo.example.com')
+    assert run_with_status(REGISTRO.by_name('http_probe_sub'), e, s)[1] == 'error'

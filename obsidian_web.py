@@ -963,10 +963,30 @@ def _spoof_eval(domain):
     return {'spf': spf[:200] or 'NOT CONFIGURED', 'dmarc': dmarc[:200] or 'NOT CONFIGURED',
             'dmarc_policy': politica or 'none', 'reasons': motivos}
 
+def _nxdomain(host):
+    """True solo si el DNS dice que el nombre NO existe / no tiene direcciones
+    (subdominios viejos de los CT logs). Un fallo temporal del resolver NO cuenta:
+    eso sigue siendo error (H4)."""
+    try:
+        socket.getaddrinfo(host, None)
+        return False
+    except socket.gaierror as e:
+        return e.errno in (socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', -5))
+
+
+def _muerto(entity):
+    """Marca el host como sin DNS y devuelve True: para un probe es una respuesta."""
+    if _nxdomain(entity.value):
+        entity.properties['resuelve'] = False
+        entity.tag('no-dns')
+        return True
+    return False
+
+
 def _screenshot(entity):
     """Web capture with a headless browser (step 68). Does not capture internal
     hosts (_public_url). Saves the PNG in static and leaves the URL as a prop."""
-    if not _host_publico('https://' + entity.value):
+    if _muerto(entity) or not _host_publico('https://' + entity.value):
         return
     try:
         from playwright.sync_api import sync_playwright
@@ -1012,7 +1032,9 @@ def _nuclei(entity):
 def _http_probe(entity):
     """Probes a host over HTTP and enriches the entity. Uses _fetch_seguro:
     does not probe internal IPs (SSRF) and revalidates redirects. Unreachable
-    host -> raises (H4)."""
+    host -> raises (H4); a name that does not exist in DNS is an answer (no-dns)."""
+    if _muerto(entity):
+        return
     r = _fetch_seguro(entity.value, timeout=8, stream=False)
     entity.properties['http_status'] = r.status_code
     entity.properties['http_server'] = r.headers.get('Server', '?')

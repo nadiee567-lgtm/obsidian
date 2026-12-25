@@ -67,6 +67,8 @@ _CABECERAS = {
 
 
 def _security_headers(entity):
+    if W._muerto(entity):
+        return
     r = _web(entity.value)
     h = {k.lower(): v for k, v in r.headers.items()}
     faltan = [n for k, n in _CABECERAS.items() if k not in h]
