@@ -326,7 +326,7 @@ def _t_hunter(entity, ctx):
            requires_key=True,
            description='Responses of the IP in Netlas (key in the vault)')
 def _t_netlas(entity, ctx):
-    key = W._rotating_key('netlas') or os.environ.get('NETLAS_KEY', '')
+    key = W._rotating_key('netlas') or os.environ.get('NETLAS_API_KEY') or os.environ.get('NETLAS_KEY', '')
     if not key:
         raise RuntimeError('Netlas requiere NETLAS_KEY -- la IP NO se comprobo')
     r = W.SESSION.get('https://app.netlas.io/api/responses/',

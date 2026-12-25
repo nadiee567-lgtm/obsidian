@@ -85,7 +85,25 @@ def _tipo_valor(kind: str, value: str):
         e = Entity(kind, value)
     except ValueError:
         return None
-    return e if e.well_formed() else None
+    return e if _importable(e) else None
+
+
+# nombres que OBSIDIAN mismo produce pero que el validador de argumentos de
+# herramientas rechaza: _dmarc.dominio, *.dominio (CT logs), usuarios unicode/largos.
+# Antes el round trip de un export propio perdia la mitad. Se vuelven a validar antes
+# de pasarlos a cualquier herramienta (_run_transform_internal exige well_formed).
+_LAXOS = {'domain', 'subdomain', 'user'}
+
+
+def _importable(e) -> bool:
+    v = e.value
+    if not v or len(v) > 512 or v.startswith('-') or any(ord(c) < 0x20 or ord(c) == 0x7f for c in v):
+        return False
+    if e.well_formed():
+        return True
+    if e.type in ('domain', 'subdomain'):
+        return bool(re.fullmatch(r'(\*\.)?[\w.-]+\.[\w-]+', v))
+    return e.type in _LAXOS
 
 
 def _adivina(value: str):
@@ -102,14 +120,34 @@ def _adivina(value: str):
     return None
 
 
+def _nodo_graphml(nodo, claves):
+    d = {claves.get(x.get('key'), x.get('key')): (x.text or '') for x in nodo if _local(x.tag) == 'data'}
+    extra = {}
+    try:
+        extra = json.loads(d.get('obsidian') or '{}')
+    except ValueError:
+        pass
+    ed = dict(extra if isinstance(extra, dict) else {}, type=d.get('type'), value=d.get('value'),
+              tags=[t for t in (d.get('tags') or '').split(',') if t])
+    e = _entidad_json(ed)
+    return e if e is not None and _importable(e) else None
+
+
 def _maltego_graphml(data: bytes, store: Store, st: Counter):
     root = _xml(data)
     por_id = {}
+    claves = {k.get('id'): k.get('attr.name') for k in root.iter() if _local(k.tag) == 'key'}
     for nodo in root.iter():
         if _local(nodo.tag) != 'node':
             continue
         ent = next((x for x in nodo.iter() if _local(x.tag) == 'MaltegoEntity'), None)
-        if ent is None:
+        if ent is None:   # GraphML generico (export propio, Gephi): <data key=...>
+            e = _nodo_graphml(nodo, claves)
+            if e is None:
+                st['saltadas'] += 1
+                continue
+            por_id[nodo.get('id')] = store.add(e)
+            st['entidades'] += 1
             continue
         mtype = (ent.get('type') or '').lower()
         props = {}
@@ -120,6 +158,10 @@ def _maltego_graphml(data: bytes, store: Store, st: Counter):
                     props.setdefault(p.get('name', ''), v.strip())
         propio = props.pop('obsidian.type', None)      # export de OBSIDIAN: tipo exacto
         tags = _tags_validos(props.pop('obsidian.tags', '').split(','))
+        try:
+            extra = json.loads(props.pop('obsidian.json', '') or '{}')
+        except ValueError:
+            extra = {}
         valor = next((props[k] for k in _MTG_PRINCIPAL if k in props), None) \
             or next(iter(props.values()), '')
         kind = (propio if valid_type(propio or '') else None) or _MTG_TIPO.get(mtype) \
@@ -130,7 +172,10 @@ def _maltego_graphml(data: bytes, store: Store, st: Counter):
             st['saltadas'] += 1
             st['tipo:' + (mtype or '?')] += 1
             continue
-        e.properties['maltego_tipo'] = mtype
+        if isinstance(extra, dict) and extra:   # export propio: properties/procedencia intactas
+            e = _entidad_json(dict(extra, type=e.type, value=e.value, tags=sorted(tags))) or e
+        else:
+            e.properties['maltego_tipo'] = mtype
         e.tag(*tags)
         viva = store.add(e)
         viva.note_provenance('import:maltego')
@@ -277,6 +322,31 @@ def detectar(nombre: str, data: bytes) -> str:
     raise ValueError('formato no reconocido (esperado .mtgx, .graphml, .csv o .json)')
 
 
+def _entidad_json(ed):
+    """Entity desde un dict NO confiable, o None. Cada campo con su tipo: un archivo
+    importado con confidence:null o provenance:["x"] rompia merges e insights."""
+    import math
+    if not isinstance(ed, dict) or not valid_type(ed.get('type')) or not isinstance(ed.get('value'), str):
+        return None
+    props = ed.get('properties')
+    props = {str(k)[:64]: v for k, v in props.items()
+             if isinstance(v, (str, int, float, bool, list, dict)) or v is None} if isinstance(props, dict) else {}
+    conf = ed.get('confidence', 1.0)
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not math.isfinite(conf):
+        conf = 1.0
+    try:
+        e = Entity(type=ed['type'], value=ed['value'], properties=props,
+                   sources={str(x)[:64] for x in ed.get('sources') or [] if isinstance(x, (str, int))},
+                   provenance=[p for p in ed.get('provenance') or [] if isinstance(p, dict)][:50],
+                   tags=_tags_validos(ed.get('tags') or [] if isinstance(ed.get('tags'), list) else []),
+                   confidence=min(1.0, max(0.0, float(conf))))
+    except (TypeError, ValueError):
+        return None
+    if isinstance(ed.get('created'), str):
+        e.created = ed['created'][:32]
+    return e
+
+
 def importar(nombre: str, data: bytes) -> tuple[Store, dict]:
     """bytes de un export de Maltego/SpiderFoot -> (Store, estadisticas)."""
     store, st = Store(), Counter()
@@ -293,16 +363,18 @@ def importar(nombre: str, data: bytes) -> tuple[Store, dict]:
     else:
         d = json.loads(data.decode('utf-8', 'replace'))
         if isinstance(d, dict) and 'entities' in d:   # export JSON del propio OBSIDIAN
-            crudo = Store.from_dict(d)
-            for e in crudo.entities:   # mismo filtro que el resto de entradas: valor bien formado
-                if e.well_formed() and not e.value.startswith('-'):
-                    e.tags = _tags_validos(e.tags)
+            # campo a campo y por entidad: confidence null o un tipo invalido tumbaban
+            # TODO el import (o el siguiente merge, a mitad de un recon)
+            for ed in d.get('entities') or []:
+                e = _entidad_json(ed)
+                if e is not None and _importable(e):
                     store.add(e)
                 else:
                     st['saltadas'] += 1
-            for r in crudo.relations:
-                if store.get(r.source) and store.get(r.target):
-                    store.relate(r.source, r.target, r.label)
+            for rd in d.get('relations') or []:
+                if isinstance(rd, dict) and isinstance(rd.get('source'), str) and isinstance(rd.get('target'), str) \
+                        and store.get(rd['source']) and store.get(rd['target']):
+                    store.relate(rd['source'], rd['target'], str(rd.get('label') or '')[:80])
             st['entidades'], st['relaciones'] = len(store), len(store.relations)
             origen = 'obsidian'
         else:

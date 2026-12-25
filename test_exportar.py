@@ -98,13 +98,15 @@ def test_stix_note_valido_con_timestamps_y_refs():
     assert note.get('object_refs') and set(note['object_refs']) <= scos
 
 
-def test_stix_note_sin_entidades_mappables_omite_object_refs():
-    """object_refs vacio es invalido en STIX; si no hay refs, se omite."""
+def test_stix_note_sin_entidades_mappables_apunta_a_la_identity():
+    """object_refs es OBLIGATORIO en un note STIX 2.1 (ni vacio ni ausente): sin SCOs
+    el note referencia la identity del caso."""
     store, d, ip = _demo()
     h = [Finding('regla-x', 'low', 'sin entidades', [])]
     bundle = json.loads(export_stix(store, h))
     note = [o for o in bundle['objects'] if o['type'] == 'note'][0]
-    assert 'object_refs' not in note
+    ids = {o['id'] for o in bundle['objects'] if o['type'] == 'identity'}
+    assert note['object_refs'] and set(note['object_refs']) <= ids
     assert note.get('created') and note.get('modified')
 
 

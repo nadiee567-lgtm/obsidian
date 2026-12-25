@@ -71,14 +71,18 @@ def _t_satellite(entity, ctx):
     if not coords:
         return
     for herr, url in satellite_links(*coords).items():
-        ctx.emit('url', url, label=f'satellite:{herr}', tool=herr)
+        u = ctx.emit('url', url, label=f'satellite:{herr}', tool=herr)
+        if u:
+            u.tag('search-link')
 
 
 @transform(input='url', outputs=('url',), name='landmarks',
            description='Landmark matching by image (Google Lens/Mapillary/Wikimapia) (F9 step 123)')
 def _t_landmarks(entity, ctx):
     for herr, url in landmark_links(entity.value).items():
-        ctx.emit('url', url, label=f'landmark:{herr}', tool=herr)
+        u = ctx.emit('url', url, label=f'landmark:{herr}', tool=herr)
+        if u:
+            u.tag('search-link')
 
 
 @transform(input='url', outputs=(), name='ocr', toca_objetivo=True,

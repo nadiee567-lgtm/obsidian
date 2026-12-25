@@ -7,6 +7,7 @@ writing the typed model is done by core/persistencia.
 Security: names go through _case_slug (anti path traversal) and every path is
 verified to be contained in the workspaces directory. PURE module (no Flask)."""
 import os
+import shutil
 import glob
 import sqlite3
 import datetime
@@ -36,6 +37,9 @@ class Manager:
     def __init__(self, directorio):
         self.dir = directorio
         os.makedirs(self.dir, exist_ok=True)
+        # casos borrados en esta sesion: el autosave de un recon que seguia en vuelo
+        # recreaba el .db (el caso borrado "resucitaba")
+        self._borrados: set = set()
 
     def _path(self, name):
         """Sanitized .db path contained in self.dir, or None if the name is invalid."""
@@ -62,6 +66,7 @@ class Manager:
             raise ValueError('invalid workspace name')
         if os.path.exists(r):
             raise ValueError('a workspace with that name already exists')
+        self._borrados.discard(_case_slug(name))
         store = Store()
         save_store(store, r)
         return store
@@ -76,12 +81,27 @@ class Manager:
         r = self._path(name)
         if not r:
             raise ValueError('invalid workspace name')
+        if _case_slug(name) in self._borrados:
+            raise KeyError('workspace was deleted -- not recreated')
         save_store(store, r)
 
+    def _ruta_snaps(self, name):
+        slug = _case_slug(name)
+        return os.path.join(self.dir, '_snapshots', slug) if slug else None
+
     def delete(self, name):
+        """Borra el caso Y sus snapshots: antes quedaban en disco y un caso nuevo con el
+        mismo nombre heredaba los snapshots del anterior."""
         r = self._path(name)
         if r and os.path.exists(r):
             os.remove(r)
+            for extra in (r + '-wal', r + '-shm', r + '-journal'):
+                if os.path.exists(extra):
+                    os.remove(extra)
+            snaps = self._ruta_snaps(name)
+            if snaps and os.path.isdir(snaps):
+                shutil.rmtree(snaps)
+            self._borrados.add(_case_slug(name))
             return True
         return False
 
@@ -94,6 +114,12 @@ class Manager:
         if os.path.exists(rn):
             raise ValueError('a workspace with the new name already exists')
         os.rename(rv, rn)
+        sv, sn = self._ruta_snaps(old), self._ruta_snaps(new)
+        if sv and os.path.isdir(sv) and not os.path.exists(sn):   # los snapshots viajan con el caso
+            os.makedirs(os.path.dirname(sn), exist_ok=True)
+            os.rename(sv, sn)
+        self._borrados.add(_case_slug(old))
+        self._borrados.discard(_case_slug(new))
 
     def record(self, name, transform, input, outputs):
         r = self._path(name)

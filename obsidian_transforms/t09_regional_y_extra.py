@@ -53,7 +53,10 @@ def _t_transliterate(entity, ctx):
            description='Profiles on regional platforms: VK, Weibo, Douyin, OK, Telegram (F15 step 171)')
 def _t_plataformas_regionales(entity, ctx):
     for plat, url in W._ml.regional_profiles(entity.value).items():
-        ctx.emit('url', url, label=f'plataforma:{plat}', platform=plat)
+        # NO comprobado: es el enlace donde estaria el perfil, no prueba de que exista
+        u = ctx.emit('url', url, label=f'unverified:{plat}', platform=plat, verified=False)
+        if u:
+            u.tag('search-link')
 
 
 @transform(input='ip', outputs=(), name='ip_blocklist',

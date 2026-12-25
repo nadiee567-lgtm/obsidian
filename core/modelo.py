@@ -207,6 +207,27 @@ com.ru net.ru org.ru
 com.ro
 """.split())
 
+# Sufijos PRIVADOS de la Public Suffix List donde cada cliente tiene su propio nombre:
+# sin esto registrable('victima.github.io') daba 'github.io' y el recon en cadena se
+# metia en CUALQUIER *.github.io (alcance desbordado a terceros).
+_PRIVADOS = frozenset("""
+github.io gitlab.io herokuapp.com herokudns.com blogspot.com wordpress.com wixsite.com
+weebly.com tumblr.com netlify.app netlify.com vercel.app now.sh pages.dev workers.dev
+firebaseapp.com web.app appspot.com cloudfront.net azurewebsites.net azureedge.net
+cloudapp.net trafficmanager.net blob.core.windows.net s3.amazonaws.com elasticbeanstalk.com
+amplifyapp.com myshopify.com surge.sh fly.dev onrender.com glitch.me ngrok.io ngrok-free.app
+repl.co readthedocs.io duckdns.org ddns.net no-ip.org hopto.org zapto.org translate.goog
+""".split())
+
+
+def _n_sufijo(labels) -> int:
+    """Labels del sufijo publico mas largo que termina el host (1 = TLD simple)."""
+    for n in range(min(4, len(labels) - 1), 1, -1):
+        sfx = '.'.join(labels[-n:])
+        if sfx in _PRIVADOS or (n == 2 and sfx in _MULTI_SUFFIX):
+            return n
+    return 1
+
 
 def host_tipo(value: str) -> str:
     """'domain' if the host is a registrable name (eTLD+1), else 'subdomain'.
@@ -219,16 +240,13 @@ def host_tipo(value: str) -> str:
     labels = h.split('.')
     if len(labels) <= 2:
         return 'domain'
-    if '.'.join(labels[-2:]) in _MULTI_SUFFIX:
-        return 'domain' if len(labels) == 3 else 'subdomain'
-    return 'subdomain'
+    return 'domain' if len(labels) <= _n_sufijo(labels) + 1 else 'subdomain'
 
 
 def registrable(value: str) -> str:
     """eTLD+1 del host ('a.b.example.co.uk' -> 'example.co.uk'), misma tabla que host_tipo."""
     labels = normalize('domain', value).split('.')
-    n = 3 if '.'.join(labels[-2:]) in _MULTI_SUFFIX else 2
-    return '.'.join(labels[-n:])
+    return '.'.join(labels[-(_n_sufijo(labels) + 1):])
 
 
 def _now() -> str:
@@ -337,7 +355,9 @@ class Entity:
             if v in (None, '', [], {}):
                 continue
             if k == 'explorado':   # transforms ya corridos: union, no "gana uno"
-                self.properties[k] = sorted(set(self.properties.get(k) or ()) | set(v))
+                viejo = self.properties.get(k) or ()
+                a_lista = lambda x: [x] if isinstance(x, str) else list(x)   # set('whois') daba letras
+                self.properties[k] = sorted(set(a_lista(viejo)) | set(a_lista(v)))
                 continue
             cur = self.properties.get(k)
             if cur in (None, '', [], {}) or (other_wins and k != 'nota'):
@@ -404,6 +424,11 @@ class Store:
         # borra explicitamente vuelven al reabrir el caso
         self._borradas: set = set()
         self._rels_borradas: set = set()
+        # los mismos, pero solo los que aun no se borraron del disco: save_store los
+        # vacia. _borradas NO se vacia (lo usa _correr_aislado para no resucitar nada);
+        # antes el save repetia TODOS los DELETE de la sesion -> 17.8 s con 3000 borrados
+        self._pend_db: set = set()
+        self._pend_rels_db: set = set()
 
     def _publish(self, event, *args):
         if self._bus is not None:
@@ -459,7 +484,9 @@ class Store:
             for rid in [r.id for r in self._relations.values() if id_ in (r.source, r.target)]:
                 self._relations.pop(rid)
                 self._rels_borradas.add(rid)
+                self._pend_rels_db.add(rid)
             self._borradas.add(id_)
+            self._pend_db.add(id_)
         self._publish('entity_removed', e)
         return True
 
@@ -468,6 +495,7 @@ class Store:
             if self._relations.pop(rel_id, None) is None:
                 return False
             self._rels_borradas.add(rel_id)
+            self._pend_rels_db.add(rel_id)
             return True
 
     @property

@@ -50,6 +50,18 @@ def _error(message, codigo=400):
     """Consistent JSON error response: {'error': msg, 'code': n}."""
     return jsonify({'error': message, 'code': codigo}), codigo
 
+_ARCHIVOS_DE_ENTRADA = ('obsidian_web.py', os.path.join('core', 'modelo.py'), os.path.join('core', 'validacion.py'))
+
+def _error_de_entrada(e):
+    """El fallo nacio leyendo/validando la peticion (la ruta o el modelo) y no dentro de
+    persistencia, transforms o red: solo entonces es 422. Antes TODO TypeError/KeyError
+    en un POST salia como 'invalid input' y escondia bugs internos."""
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    return tb is not None and tb.tb_frame.f_code.co_filename.endswith(_ARCHIVOS_DE_ENTRADA)
+
+
 @app.errorhandler(Exception)
 def _manejar_error(e):
     """Any error ends as uniform JSON for /api routes. Unhandled exceptions are
@@ -63,7 +75,8 @@ def _manejar_error(e):
     # campo JSON del tipo equivocado ({"value": 5} donde va texto): es culpa de la entrada,
     # no del servidor -> 400. El traceback queda completo en el log por si fuera un bug real.
     if (request.path.startswith('/api/') and request.method in ('POST', 'PUT', 'DELETE')
-            and isinstance(e, (TypeError, AttributeError, ValueError, KeyError)) and request.is_json):
+            and isinstance(e, (TypeError, AttributeError, ValueError, KeyError)) and request.is_json
+            and _error_de_entrada(e)):
         return _error(f'invalid input: {e.__class__.__name__}', 422)   # 422: distinto de las validaciones 400
     if request.path.startswith('/api/'):
         return _error('Internal server error', 500)
@@ -761,7 +774,7 @@ def _distro_exists(distro):
 
 
 
-NETLAS_KEY = os.environ.get('NETLAS_API_KEY', '')
+NETLAS_KEY = os.environ.get('NETLAS_API_KEY') or os.environ.get('NETLAS_KEY', '')
 
 
 
@@ -2184,7 +2197,8 @@ def api_v2_workspaces():
         _activar(nuevo, _case_slug(name))
         return jsonify({'ok': True, 'active': _ws_activo})
     if request.method == 'DELETE':
-        _gestor.delete(name)
+        if not _gestor.delete(name):
+            return _error('workspace not found', 404)
         if _ws_activo == _case_slug(name):
             _activar(Store(), None)
         return jsonify({'ok': True, 'active': _ws_activo})
@@ -2871,8 +2885,14 @@ _webhook_hits = {}
 _WEBHOOK_MAX = 30          # llamadas permitidas por ventana e IP
 _WEBHOOK_WINDOW = 60       # segundos
 
+_webhook_lock = threading.Lock()
+
 def _webhook_rate_ok(ip, now):
     """Rate-limit simple por IP (el webhook no tiene sesion que lo frene)."""
+    with _webhook_lock:   # sin lock, llamadas concurrentes se saltaban el limite
+        return _webhook_rate_ok_sin_lock(ip, now)
+
+def _webhook_rate_ok_sin_lock(ip, now):
     hits = [t for t in _webhook_hits.get(ip, []) if now - t < _WEBHOOK_WINDOW]
     if len(hits) >= _WEBHOOK_MAX:
         _webhook_hits[ip] = hits
@@ -2920,6 +2940,15 @@ def _webhook_execute(token):
         _opsec_guard()
     except ValueError as e:
         return _error(str(e), 400)
+    if playbooks.activos(pb) and not d.get('activo'):
+        return _error(f'playbook {pb["name"]} has ACTIVE steps (scans the target) -- send "activo": true '
+                      'only for authorized targets', 400)
+    # misma higiene de red que /run: antes el webhook salia sin rotar proxy ni jitter
+    if _PROXIES['pool']:
+        _rotate_proxy()
+    _request_hygiene()
+    _jitter()
+    _record_footprint(f"webhook:{pb['name']}", pb['input'], value)
     from core.transforms import Machine, Runner
     machine = Machine(name=pb['name'], steps=tuple(pb['steps']))
     store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd))
@@ -4043,17 +4072,27 @@ def api_blackarch_tools():
     return jsonify(BLACKARCH_TOOLS)
 
 
+def _guardar_key_legacy(servicio):
+    """Las rutas legacy respondian ok pero dejaban la key en una variable que ningun
+    transform leia: ahora va a la boveda, que es de donde la lee _rotating_key."""
+    global SHODAN_KEY, NETLAS_KEY
+    key = str((request.json or {}).get('key') or '').strip()
+    if not key:
+        return _error('missing key', 400)
+    _boveda.save(servicio, key)
+    if servicio == 'shodan':
+        SHODAN_KEY = key
+    else:
+        NETLAS_KEY = key
+    return jsonify({'ok': True, 'saved_in': 'vault'})
+
 @app.route('/api/shodan/key', methods=['POST'])
 def api_shodan_key():
-    global SHODAN_KEY
-    SHODAN_KEY = (request.json or {}).get('key','')
-    return jsonify({'ok': True})
+    return _guardar_key_legacy('shodan')
 
 @app.route('/api/netlas/key', methods=['POST'])
 def api_netlas_key():
-    global NETLAS_KEY
-    NETLAS_KEY = (request.json or {}).get('key','')
-    return jsonify({'ok': True})
+    return _guardar_key_legacy('netlas')
 
 
 

@@ -91,6 +91,11 @@ class _Registry:
                 pass
         return ts
 
+    def quitar(self, name: str) -> None:
+        t = self._by_name.pop(name, None)
+        if t is not None:
+            self._by_input[t.input] = [x for x in self._by_input.get(t.input, []) if x is not t]
+
     def by_name(self, name: str) -> Transform | None:
         return self._by_name.get(name)
 
@@ -322,6 +327,8 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
                 pass
 
     ctx = lock if lock is not None else contextlib.nullcontext()
+    with ctx:   # lo que el analista borre DURANTE el batch no debe resucitar al mezclar
+        borradas_antes = set(getattr(store, '_borradas', ()))
     faltan = set(range(total))
     limite = time.monotonic() + overall
     for _ in range(workers):
@@ -335,10 +342,13 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
                 break
             faltan.discard(i)
             with ctx:
+                recien = set(getattr(store, '_borradas', ())) - borradas_antes
                 for e in local.entities:
-                    store.add(e)
+                    if e.id not in recien:
+                        store.add(e)
                 for r in local.relations:
-                    store.relate(r.source, r.target, r.label)
+                    if r.source not in recien and r.target not in recien:
+                        store.relate(r.source, r.target, r.label)
             _avisar(name, n, status, error)
     finally:
         # no esperamos a los hilos colgados (los que no arrancaron ya no arrancan)
@@ -369,6 +379,9 @@ def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
     user/email, nunca dominios (el dominio de un gmail es Google)."""
     from core.modelo import registrable
     from urllib.parse import urlsplit
+
+    if 'search-link' in e.tags:   # enlace de busqueda generado, no un hallazgo: no se pivota
+        return False
 
     def _host(x):
         if x.type in ('domain', 'subdomain'):
@@ -516,6 +529,7 @@ def load_plugins(directorio: str, strict: bool = False, errores: list | None = N
             if errores is not None:
                 errores.append((os.path.basename(ruta), 'symlink, unreadable or writable by other users -- skipped (real file, chmod 600)'))
             continue
+        previos = set(REGISTRO._by_name)
         try:
             spec = importlib.util.spec_from_file_location(f"obsidian_plugin_{base}", ruta)
             if spec is None or spec.loader is None:
@@ -523,7 +537,11 @@ def load_plugins(directorio: str, strict: bool = False, errores: list | None = N
                 continue
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-        except Exception as e:
+        except (Exception, SystemExit) as e:   # SystemExit en un plugin tumbaba el arranque
+            # rollback: lo que el plugin alcanzo a registrar antes de fallar se quita
+            # (salia como 'failed' y a la vez sus transforms seguian cargados)
+            for nombre in set(REGISTRO._by_name) - previos:
+                REGISTRO.quitar(nombre)
             if strict:   # transforms integrados: si uno no carga, es un bug -> que truene
                 raise
             # A broken plugin is skipped LOUDLY, not fatal to the rest of the load.

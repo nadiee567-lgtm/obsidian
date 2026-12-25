@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS history (
 CREATE INDEX IF NOT EXISTS idx_ent_type  ON entities(type);
 CREATE INDEX IF NOT EXISTS idx_ent_value ON entities(value);
 CREATE INDEX IF NOT EXISTS idx_rel_source ON relations(source);
+CREATE INDEX IF NOT EXISTS idx_rel_target ON relations(target);
 """
 
 # Las CLAVES son los nombres legacy en espanol: NO traducirlas (un renombrado masivo
@@ -273,15 +274,21 @@ def save_store(store: Store, db_path: str) -> None:
         con.executemany(
             "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
             [(r.id, r.source, r.target, r.label) for r in store.relations])
-        borradas = set(getattr(store, '_borradas', ()))
-        rels = set(getattr(store, '_rels_borradas', ()))
+        pend = set(getattr(store, '_pend_db', ()))
+        pend_rels = set(getattr(store, '_pend_rels_db', ()))
         vivas = {e.id for e in store.entities}
-        borradas -= vivas   # re-descubierta despues de borrarla: se queda
-        rels -= {r.id for r in store.relations}
+        borradas = pend - vivas   # re-descubierta despues de borrarla: se queda
+        rels = pend_rels - {r.id for r in store.relations}
         con.executemany("DELETE FROM entities WHERE id=?", [(i,) for i in borradas])
-        con.executemany("DELETE FROM relations WHERE id=? OR source=? OR target=?",
-                        [(i, '', '') for i in rels] + [('', i, i) for i in borradas])
+        con.executemany("DELETE FROM relations WHERE id=?", [(i,) for i in rels])
+        # sentencias separadas: con OR sqlite no usaba los indices (full scan por borrado)
+        con.executemany("DELETE FROM relations WHERE source=?", [(i,) for i in borradas])
+        con.executemany("DELETE FROM relations WHERE target=?", [(i,) for i in borradas])
     con.close()
+    # ya estan en disco: los siguientes autosaves no los repiten
+    if hasattr(store, '_pend_db'):
+        store._pend_db -= pend
+        store._pend_rels_db -= pend_rels
 
 
 def load_store(db_path: str) -> Store:

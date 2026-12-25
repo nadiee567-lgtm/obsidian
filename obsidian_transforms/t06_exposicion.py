@@ -25,14 +25,18 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
            description='Reverse image search in Yandex/Google/TinEye/Bing (F9, keyless)')
 def _t_reverse_image(entity, ctx):
     for motor, enlace in reverse_links(entity.value).items():
-        ctx.emit('url', enlace, label=f'reverse:{motor}', engine=motor)
+        u = ctx.emit('url', enlace, label=f'reverse:{motor}', engine=motor)
+        if u:
+            u.tag('search-link')
 
 
 @transform(input='url', outputs=('url',), name='facial_search',
            description='Facial recognition: Yandex (by URL) + FaceCheck/PimEyes (manual upload) (F9)')
 def _t_busqueda_facial(entity, ctx):
     for motor, info in facial_links(entity.value).items():
-        ctx.emit('url', info['url'], label=f'facial:{motor}', engine=motor, mode=info['modo'])
+        u = ctx.emit('url', info['url'], label=f'facial:{motor}', engine=motor, mode=info['modo'])
+        if u:
+            u.tag('search-link')
 
 
 @transform(input='phone', outputs=('country',), name='phone_dorks',

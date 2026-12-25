@@ -73,6 +73,17 @@ def _slug(value: str, maxlen: int = 80) -> str:
     return (s or 'entity')[:maxlen]
 
 
+_MD_ESPECIALES = re.compile(r'([\\`*_\[\]()#!<>|{}~=$^])')
+
+
+def _md(x) -> str:
+    """Texto del OBJETIVO dentro de Markdown: se escapa todo lo que forma sintaxis. Un
+    TXT/EXIF con backtick cerraba el `code` e inyectaba ![](http://atacante/x.png): al
+    abrir la nota, Obsidian pedia la imagen y revelaba la IP del analista."""
+    t = str(x).replace('\r', ' ').replace('\n', ' ')
+    return _MD_ESPECIALES.sub(r'\\\1', t)
+
+
 def _frontmatter(d: dict) -> str:
     """YAML frontmatter block. Uses PyYAML (already a dependency) with a safe
     manual fallback; either way strings are quoted so hostile values can't break
@@ -137,21 +148,21 @@ def export_obsidian_vault(store, findings=None, score=0, meta=None) -> dict:
             'sources': sorted(e.sources) if e.sources else [],
             'tags': (sorted(e.tags) if e.tags else []) + [f'osint/{e.type}'],
         }
-        p = [_frontmatter(fm), f'# {e.value}\n', f'`{e.type}`\n']
+        p = [_frontmatter(fm), f'# {_md(e.value)}\n', f'`{e.type}`\n']
         if e.properties:
             p.append('## Properties\n')
-            p += [f'- **{k}:** `{v}`' for k, v in e.properties.items()]
+            p += [f'- **{_md(k)}:** {_md(v)}' for k, v in e.properties.items()]
             p.append('')
-        links = [f'- [[{name_by_id[t]}]]' + (f' — {lbl}' if lbl else '')
+        links = [f'- [[{name_by_id[t]}]]' + (f' — {_md(lbl)}' if lbl else '')
                  for t, lbl in rels_out.get(e.id, []) if t in name_by_id]
-        links += [f'- [[{name_by_id[s]}]]' + (f' — {lbl}' if lbl else '') + ' _(incoming)_'
+        links += [f'- [[{name_by_id[s]}]]' + (f' — {_md(lbl)}' if lbl else '') + ' _(incoming)_'
                   for s, lbl in rels_in.get(e.id, []) if s in name_by_id]
         if links:
             p.append('## Relations\n'); p += links; p.append('')
         fs = find_by_ent.get(e.id)
         if fs:
             p.append('## Findings\n')
-            p += [f'- **{h.severity.upper()}** ({h.rule}): {h.message}' for h in fs]
+            p += [f'- **{h.severity.upper()}** ({_md(h.rule)}): {_md(h.message)}' for h in fs]
             p.append('')
         p.append(f'[[{index_name}|← back to case]]')
         files[f'{folder}/{name_by_id[e.id]}.md'] = '\n'.join(p).rstrip() + '\n'
@@ -160,7 +171,7 @@ def export_obsidian_vault(store, findings=None, score=0, meta=None) -> dict:
     order = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}
     idx = [_frontmatter({'case': case, 'generated': now, 'risk_score': int(score),
                          'entities': len(ents), 'tags': ['osint', 'obsidian-case']})]
-    idx.append(f'# {case} — OBSIDIAN case\n')
+    idx.append(f'# {_md(case)} — OBSIDIAN case\n')
     idx.append(f'**Risk score:** {int(score)}/100  ·  **Entities:** {len(ents)}  ·  '
                f'Generated {now}\n')
     if findings:
@@ -168,8 +179,7 @@ def export_obsidian_vault(store, findings=None, score=0, meta=None) -> dict:
         idx.append('| Severity | Rule | Detail |')
         idx.append('|---|---|---|')
         for h in sorted(findings, key=lambda x: -order.get(x.severity, 0)):
-            msg = str(h.message).replace('|', r'\|').replace('\n', ' ')
-            idx.append(f'| {h.severity.upper()} | {h.rule} | {msg} |')
+            idx.append(f'| {h.severity.upper()} | {_md(h.rule)} | {_md(h.message)} |')
         idx.append('')
     idx.append('## Entities\n')
     by_type = {}
@@ -213,6 +223,14 @@ def _attack_pattern(tid, objects, vistos, now_iso) -> str:
     return oid
 
 
+def _identity_caso(objects, now_iso) -> str:
+    oid = f'identity--{_uuid.uuid5(_uuid.NAMESPACE_URL, "obsidian:case-identity")}'
+    if not any(o.get('id') == oid for o in objects):
+        objects.append({'type': 'identity', 'spec_version': '2.1', 'id': oid, 'created': now_iso,
+                        'modified': now_iso, 'name': 'OBSIDIAN case', 'identity_class': 'system'})
+    return oid
+
+
 def export_stix(store, findings=None, meta=None) -> str:
     """A STIX 2.1 bundle of observables (SCOs) for the mappable entities, plus the
     risk findings as `note` objects. Importable into TIPs that speak STIX."""
@@ -223,6 +241,8 @@ def export_stix(store, findings=None, meta=None) -> str:
         if not m:
             continue
         stype, prop = m
+        if stype == 'ipv4-addr' and ':' in e.value:   # IPv6 salia como ipv4-addr (STIX invalido)
+            stype = 'ipv6-addr'
         oid = f'{stype}--{_uuid.uuid5(_uuid.NAMESPACE_URL, f"{stype}:{e.value}")}'
         oid_por_entidad[e.id] = oid
         objects.append({'type': stype, 'spec_version': '2.1', 'id': oid, prop: e.value})
@@ -246,8 +266,11 @@ def export_stix(store, findings=None, meta=None) -> str:
         refs = [oid_por_entidad[eid] for eid in ents
                 if eid in oid_por_entidad]   # Finding.entities son ids de entidad
         refs += [_attack_pattern(t, objects, vistos_ap, now_iso) for t in (getattr(h, 'mitre', None) or [])]
-        if refs:   # object_refs, si existe, no puede ir vacio
-            note['object_refs'] = refs
+        if not refs:
+            # object_refs es OBLIGATORIO en un note STIX 2.1: si el hallazgo es sobre
+            # entidades sin SCO (puertos, usuarios...) se enlaza a la identity del caso
+            refs = [_identity_caso(objects, now_iso)]
+        note['object_refs'] = refs
         objects.append(note)
     # las aristas del grafo como SROs: antes el bundle era una lista suelta
     for r in store.relations:
@@ -306,6 +329,14 @@ def _xml(s) -> str:
             .replace('"', '&quot;'))
 
 
+def _extra_json(e) -> str:
+    """Lo que el tipo+valor no lleva (properties, procedencia, confianza, fecha): viaja
+    como un campo JSON para que importar el propio export no pierda nada."""
+    return json.dumps({'properties': e.properties, 'sources': sorted(e.sources),
+                       'provenance': e.provenance, 'confidence': e.confidence,
+                       'created': e.created}, default=str, ensure_ascii=False)
+
+
 def export_graphml(store) -> str:
     """GraphML (nodes + typed edges) — opens in Gephi, yEd, Cytoscape, and Maltego
     (via CSV/GraphML import). Keeps the whole graph structure, not just a flat list."""
@@ -313,11 +344,15 @@ def export_graphml(store) -> str:
            '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
            '<key id="type" for="node" attr.name="type" attr.type="string"/>',
            '<key id="value" for="node" attr.name="value" attr.type="string"/>',
+           '<key id="tags" for="node" attr.name="tags" attr.type="string"/>',
+           '<key id="obsidian" for="node" attr.name="obsidian" attr.type="string"/>',
            '<key id="label" for="edge" attr.name="label" attr.type="string"/>',
            '<graph edgedefault="directed">']
     for e in store.entities:
         out.append(f'<node id="{_xml(e.id)}"><data key="type">{_xml(e.type)}</data>'
-                   f'<data key="value">{_xml(e.value)}</data></node>')
+                   f'<data key="value">{_xml(e.value)}</data>'
+                   f'<data key="tags">{_xml(",".join(sorted(e.tags)))}</data>'
+                   f'<data key="obsidian">{_xml(_extra_json(e))}</data></node>')
     for i, r in enumerate(store.relations):
         out.append(f'<edge id="e{i}" source="{_xml(r.source)}" target="{_xml(r.target)}">'
                    f'<data key="label">{_xml(r.label)}</data></edge>')
@@ -364,6 +399,7 @@ def export_mtgx(store) -> bytes:
         props = [_mtg_prop(prop, valor), _mtg_prop('obsidian.type', e.type, 'OBSIDIAN type')]
         if e.tags:
             props.append(_mtg_prop('obsidian.tags', ','.join(sorted(e.tags)), 'OBSIDIAN tags'))
+        props.append(_mtg_prop('obsidian.json', _extra_json(e), 'OBSIDIAN data'))
         g.append(f'<node id="{_xml(e.id)}"><data key="d0"><mtg:MaltegoEntity type="{mtype}">'
                  f'<mtg:Properties>{"".join(props)}</mtg:Properties></mtg:MaltegoEntity></data></node>')
     for i, r in enumerate(store.relations):
