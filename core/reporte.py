@@ -82,13 +82,31 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
                 f'<tr><td><span class="sev" style="background:{col}">{_e(sev)}</span></td>'
                 f'<td class="rule">{_e(getattr(h, "rule", ""))}</td>'
                 f'<td>{_e(getattr(h, "message", ""))}</td>'
+                f'<td class="rule">{_e(" ".join(getattr(h, "mitre", []) or []))}</td>'
                 f'<td class="num">{n_ent}</td></tr>')
         hallazgos_html = (
             '<table class="findings"><thead><tr><th>Severity</th><th>Rule</th>'
-            '<th>Detail</th><th>Entities</th></tr></thead><tbody>'
+            '<th>Detail</th><th>ATT&amp;CK</th><th>Entities</th></tr></thead><tbody>'
             + ''.join(rows) + '</tbody></table>')
     else:
         hallazgos_html = '<p class="vacio">No risks detected by the correlation engine.</p>'
+
+    from core.ataque import rutas
+    rts = rutas(findings)
+    if rts:
+        piezas = []
+        for r in rts:
+            col = _SEV_COLOR.get(r['severity'], '#8b8b98')
+            pasos = ''.join(
+                f'<li><b>{_e(p["stage"])}</b> — {_e("; ".join(p["findings"]))}'
+                f'<br><span class="rule">{_e(", ".join(p["techniques"]))}</span></li>' for p in r['steps'])
+            piezas.append(f'<div class="ruta"><span class="sev" style="background:{col}">{_e(r["severity"])}</span> '
+                          f'<b>{_e(r["name"])}</b> · {r["stages_hit"]}/{r["stages_total"]} stages'
+                          f'<ol>{pasos}</ol></div>')
+        rutas_html = ('<p class="vacio">Pieces present together in this case -- a plausible chain, '
+                      'not proof it was exploited.</p>' + ''.join(piezas))
+    else:
+        rutas_html = '<p class="vacio">No multi-step attack path assembled from the current findings.</p>'
 
     bloques = []
     for type, info in TYPES.items():
@@ -169,6 +187,7 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
   .tag{{display:inline-block;background:#2a2a36;color:var(--amber);border-radius:4px;padding:.02rem .4rem;font-size:.68rem;margin-left:.3rem}}
   .source,.props{{color:var(--muted);font-size:.72rem;margin-top:.3rem;word-break:break-all}}
   .vacio{{color:var(--muted);font-style:italic}}
+  .ruta{{border-left:3px solid var(--line,#333);padding:.4rem .8rem;margin:.6rem 0}} .ruta ol{{margin:.3rem 0 0 1.2rem}} .ruta li{{margin:.2rem 0}}
   #grafo{{height:520px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:.5rem}}
   footer{{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.78rem}}
   footer .lema{{color:var(--cyan);font-style:italic}}
@@ -195,6 +214,9 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
     <div class="barra"><div class="fill" style="width:{max(0,min(100,int(score)))}%;background:{score_col}"></div></div>
   </div>
   <div class="chips">{chips}</div>
+
+  <h2>Attack paths</h2>
+  {rutas_html}
 
   <h2>Findings</h2>
   {hallazgos_html}

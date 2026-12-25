@@ -17,6 +17,7 @@ from core import grafo as _grafo
 from core.workspaces import Manager
 from core.boveda import Vault
 from core.correlacion import correlate, risk_score, load_yaml_rules, exposure_score
+from core.ataque import rutas as rutas_ataque
 from core.identidad import resolver as resolver_identidades, enlazar as enlazar_identidad
 from core.reporte import generate_report
 from core.monitor import Monitor, snapshot as _snap_estado
@@ -3258,6 +3259,11 @@ def api_v2_findings():
     """Runs the correlation engine on the active case (F4 steps 62, 64)."""
     h = correlate(_store)
     return jsonify({'findings': [x.to_dict() for x in h], 'score': risk_score(h)})
+
+@app.route('/api/v2/attack_paths')
+def api_v2_attack_paths():
+    """Findings chained into MITRE ATT&CK attack paths (core.ataque)."""
+    return jsonify({'paths': rutas_ataque(correlate(_store))})
 
 def _target_of_store():
     """Best 'target' candidate of the case for the report header. Prefers the SEED

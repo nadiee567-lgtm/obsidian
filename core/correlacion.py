@@ -27,6 +27,7 @@ class Finding:
     severity: str
     message: str
     entities: list = field(default_factory=list)
+    mitre: list = field(default_factory=list)   # ids ATT&CK (core.ataque), puesto por correlate()
 
     def to_dict(self):
         return asdict(self)
@@ -251,6 +252,10 @@ def correlate(store, yaml_rules=None) -> list:
         ids = [eid for eid in h.entities if eid in idx]
         return bool(ids) and all(_SUPPRESS & idx[eid].tags for eid in ids)
     out = [h for h in out if not suppressed(h)]
+    from core.ataque import POR_REGLA
+    yaml_mitre = {s['name']: [str(x) for x in _as_list(s.get('mitre'))] for s in list(_PACK_RULES) + list(reglas)}
+    for h in out:
+        h.mitre = list(dict.fromkeys(POR_REGLA.get(h.rule, []) + yaml_mitre.get(h.rule, [])))
     out.sort(key=lambda h: -SEVERITIES.get(h.severity, 0))
     return out
 

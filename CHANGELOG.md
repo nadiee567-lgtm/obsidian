@@ -21,6 +21,16 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **Attack paths + MITRE ATT&CK** (`core/ataque.py`): every finding carries its ATT&CK
+  technique ids (YAML rules can add `mitre:`), and findings are chained into 5 attack-path
+  templates (phishing -> credentials -> access, leaked creds -> valid account, fingerprint ->
+  CVE -> foothold, dangling DNS -> takeover, exposed data). Shown in the findings panel
+  (`PATH` rows), the HTML report ("Attack paths" + ATT&CK column) and `/api/v2/attack_paths`.
+
+### Fixed
+- OPSEC panel opened only after the exit-IP check returned (seconds on a slow network);
+  it now opens instantly with "checking…" and ignores stale responses. Was also the
+  intermittent e2e failure.
 - **Persistent monitor**: the running monitor is saved to `~/.obsidian/monitor.json` and resumes
   on server start (re-opening its workspace); stopping it or switching case clears it.
   Alerts put NEW high/critical findings first (`[HIGH] subdomain vulnerable to takeover…`)

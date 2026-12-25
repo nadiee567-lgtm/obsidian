@@ -912,10 +912,21 @@ async function pintarHallazgos(){
   b.style.color=d.score>=25?'#0b0d12':'#c8cfdf';
   const c=$('#hallazgos'); c.textContent='';
   if(!d.findings.length){ c.innerHTML='<div class="vacio">No risks detected (yet).</div>'; return; }
+  let rts=[]; try{ rts=(await api('/api/v2/attack_paths')).paths; }catch(e){ setStatus('attack paths not loaded: '+e.message,'err'); }
+  rts.forEach(r=>{
+    const row=el('div','hall'); row.style.setProperty('--sc',SEVCOLOR[r.severity]||'#6b7488'); row.style.cursor='pointer';
+    const s=el('span','sev'); s.textContent='PATH'; row.appendChild(s);
+    const m=el('span','msg'); m.textContent=r.name+' · '+r.stages_hit+'/'+r.stages_total+' stages'; row.appendChild(m);
+    row.title=r.steps.map((p,i)=>(i+1)+'. '+p.stage+' — '+p.findings.join('; ')+'\n   '+p.techniques.join(', ')).join('\n');
+    const ids=[...new Set(r.steps.flatMap(p=>p.entities))].filter(id=>entMap[id]);
+    row.onclick=()=>{ if(ids.length){ network.selectNodes(ids); network.fit({nodes:ids,animation:true}); } setStatus(r.name); };
+    c.appendChild(row);
+  });
   d.findings.forEach(h=>{
     const row=el('div','hall'); row.style.setProperty('--sc',SEVCOLOR[h.severity]||'#6b7488');
     const s=el('span','sev'); s.textContent=h.severity; row.appendChild(s);
     const m=el('span','msg'); m.textContent=h.message; row.appendChild(m);
+    if((h.mitre||[]).length) row.title='ATT&CK: '+h.mitre.join(', ');
     c.appendChild(row);
   });
 }
@@ -1573,7 +1584,13 @@ async function panelKeys(){
 $('#btnKeys').onclick=(e)=>{ e.preventDefault(); panelKeys(); };
 async function panelOpsec(){
   const ov=$('#opsec');
+  // abre YA: el estado verifica la IP de salida por red y puede tardar segundos
+  const abierto=ov.style.display==='block';
+  if(!abierto){ ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>🛡 OPSEC shield · <span>checking…</span></h2>';
+    ov.style.display='block'; $('#opCerrar').onclick=()=>ov.style.display='none'; }
+  const turno=ov.dataset.turno=String(+(ov.dataset.turno||0)+1);
   let d={}; try{ d=await(await fetch('/api/v2/opsec/status')).json(); }catch(_){}
+  if(ov.style.display!=='block'||ov.dataset.turno!==turno) return;   // lo cerraron o hay una respuesta mas nueva
   const engaged=d.shield==='engaged';
   const pill=$('#btnOpsec'); if(pill){ pill.classList.toggle('up',!!engaged); pill.classList.toggle('down',!engaged); }   // classList: no borrar 'dockbtn'
   ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>🛡 OPSEC shield · <span>'
