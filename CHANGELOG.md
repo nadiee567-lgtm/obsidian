@@ -43,6 +43,14 @@ old-vs-new comparison, core/web/transforms code review, AppSec audit, product/UX
   chained recon's scope.
 - `github_sec` no longer stores the secret in clear text.
 
+- crt.sh and theHarvester subdomains are bulk-resolved (via your resolver, never the
+  target; skipped under Tor/proxy): on example.com 996 of 1000 were dead names, now
+  tagged `no-dns`, dimmed in the graph and never pivoted.
+
+### UI
+- Leaf nodes are grouped by type from 600 nodes (`⊞ group`), the transform menu
+  scrolls and filters, deleting a selection is one request.
+
 ### Core
 - Autosave no longer replays every deletion (17.8 s -> 0.6 s with 3000 deletions).
 - JSON/GraphML/MTGX export -> import keeps every entity, link, property, provenance
