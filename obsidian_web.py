@@ -1771,6 +1771,39 @@ def _autosave():
         except Exception as _e:
             log.warning("autosave failed: %s", _e)
 
+@app.route('/api/v2/entity/delete', methods=['POST'])
+def api_v2_entity_delete():
+    """Manual graph editing (Maltego-style): delete a node and its links."""
+    eid = (request.json or {}).get('id', '')
+    with _almacen_lock:
+        if not _store.remove(eid):
+            return _error('entity not found', 404)
+        _autosave()
+    return jsonify({'ok': True, 'total_entities': len(_store)})
+
+@app.route('/api/v2/relation', methods=['POST'])
+def api_v2_relation_add():
+    """Manual link between two existing nodes, with an analyst label."""
+    d = request.json or {}
+    label = (d.get('label') or 'manual').strip()[:60]
+    with _almacen_lock:
+        a, b = _store.get(d.get('source', '')), _store.get(d.get('target', ''))
+        if not a or not b:
+            return _error('entity not found', 404)
+        if a.id == b.id:
+            return _error('cannot link a node to itself', 400)
+        r = _store.relate(a, b, label)
+        _autosave()
+    return jsonify({'ok': True, 'id': r.id})
+
+@app.route('/api/v2/relation/delete', methods=['POST'])
+def api_v2_relation_delete():
+    with _almacen_lock:
+        if not _store.unrelate((request.json or {}).get('id', '')):
+            return _error('relation not found', 404)
+        _autosave()
+    return jsonify({'ok': True})
+
 @app.route('/api/v2/entity/note', methods=['POST'])
 def api_v2_note():
     """Analyst note on an entity (F6 step 88)."""

@@ -396,6 +396,10 @@ class Store:
         self._by_type: dict[str, set] = {}
         self._bus = bus
         self._lock = threading.RLock()
+        # borrados a mano pendientes de persistir: save_store es upsert y si no los
+        # borra explicitamente vuelven al reabrir el caso
+        self._borradas: set = set()
+        self._rels_borradas: set = set()
 
     def _publish(self, event, *args):
         if self._bus is not None:
@@ -440,6 +444,27 @@ class Store:
                 self._relations[rel.id] = rel
                 self._publish('relation_new', rel)
             return self._relations[rel.id]
+
+    def remove(self, id_: str) -> bool:
+        """Deletes an entity and every relation touching it (manual graph editing)."""
+        with self._lock:
+            e = self._entities.pop(id_, None)
+            if e is None:
+                return False
+            self._by_type.get(e.type, set()).discard(id_)
+            for rid in [r.id for r in self._relations.values() if id_ in (r.source, r.target)]:
+                self._relations.pop(rid)
+                self._rels_borradas.add(rid)
+            self._borradas.add(id_)
+        self._publish('entity_removed', e)
+        return True
+
+    def unrelate(self, rel_id: str) -> bool:
+        with self._lock:
+            if self._relations.pop(rel_id, None) is None:
+                return False
+            self._rels_borradas.add(rel_id)
+            return True
 
     @property
     def entities(self) -> list:

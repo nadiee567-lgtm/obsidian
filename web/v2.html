@@ -393,6 +393,8 @@
     <button id="btnExports" title="Export & interop (Obsidian / STIX / MISP / GraphML / JSON / CSV + webhook)">⬇ export</button>
     <button id="btnInsights" title="What the graph tells you: shared pivots, hubs, what to explore next">◆ insights</button>
     <button id="btnCamino" title="Select 2 nodes (ctrl+click) and see how they connect">⇢ path</button>
+    <button id="btnEnlazar" title="Select 2 nodes (ctrl+click) and link them by hand">＋ link</button>
+    <button id="btnBorrar" title="Delete the selected node(s)/link(s) -- press twice to confirm (or the Delete key)">✕ delete</button>
     <button id="btnReacomodar">↻ re-layout</button>
     <button id="btnExport">⬇ PNG</button>
   </div>
@@ -711,6 +713,28 @@ async function caminoSel(){
   const ids=d.camino.map(x=>x.id); network.selectNodes(ids); network.fit({nodes:ids,animation:true});
   setStatus('path ('+(ids.length-1)+' hops): '+d.camino.map(x=>x.value).join(' → '));
 }
+async function enlazarSel(){
+  const sel=network.getSelectedNodes();
+  if(sel.length!==2){ setStatus('select exactly 2 nodes (ctrl+click), then ＋ link','err'); return; }
+  const label=($('#buscar').value||'').trim()||'manual';   // texto de la busqueda = etiqueta
+  try{ await api('/api/v2/relation',jsonOpts({source:sel[0],target:sel[1],label})); }
+  catch(e){ setStatus('link: '+e.message,'err'); return; }
+  setStatus('linked ('+label+')'); pintarGrafo();
+}
+let _borrarArmado=0;
+async function borrarSel(){
+  const ns=network.getSelectedNodes(), es=network.getSelectedEdges().filter(id=>!ns.some(n=>(network.getConnectedNodes(id)||[]).includes(n)));
+  if(!ns.length&&!es.length){ setStatus('select node(s) or a link first','err'); return; }
+  if(Date.now()-_borrarArmado>4000){ _borrarArmado=Date.now();
+    setStatus('delete '+ns.length+' node(s) and '+es.length+' link(s)? press ✕ delete again to confirm','err'); return; }
+  _borrarArmado=0; let fallos=0;
+  for(const id of ns){ try{ await api('/api/v2/entity/delete',jsonOpts({id})); }catch(_){ fallos++; } }
+  for(const id of es){ try{ await api('/api/v2/relation/delete',jsonOpts({id})); }catch(_){ fallos++; } }
+  await pintarGrafo(); pintarHallazgos();
+  setStatus('deleted '+(ns.length+es.length-fallos)+(fallos?' · '+fallos+' failed':''),fallos?'err':'');
+}
+document.addEventListener('keydown',ev=>{
+  if(ev.key==='Delete'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')) borrarSel(); });
 function reacomodar(){ network.setOptions({physics:{enabled:true}}); network.stabilize(150);
   setTimeout(()=>network.setOptions({physics:{enabled:false}}),3000); }
 
@@ -947,6 +971,7 @@ document.addEventListener('keydown',e=>{
 });
 $('#btnExport').onclick=exportarPNG; $('#btnReacomodar').onclick=reacomodar;
 $('#btnInsights').onclick=()=>insights(); $('#btnCamino').onclick=caminoSel;
+$('#btnEnlazar').onclick=enlazarSel; $('#btnBorrar').onclick=borrarSel;
 
 function parseFecha(v){ if(/^\d{8}$/.test(v)) v=v.slice(0,4)+'-'+v.slice(4,6)+'-'+v.slice(6,8);
   const d=new Date(v); return isNaN(d)?null:d; }

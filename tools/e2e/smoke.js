@@ -62,6 +62,17 @@ async function login(ctx) {
   const st = await p.innerText('#status');
   check(/done/.test(st) && (await p.innerText('#filtros')).includes('port'), `recon 1-click con progreso en vivo (${st})`);
 
+  // edicion manual del grafo: enlazar 2 nodos y borrar uno (doble confirmacion, sin dialogos)
+  const par = await p.evaluate(() => { const ids = nodes.getIds().slice(0, 2); network.selectNodes(ids); return ids; });
+  const antes = await p.evaluate(() => edges.length);
+  await p.click('#btnEnlazar'); await p.waitForTimeout(800);
+  check((await p.evaluate(() => edges.length)) === antes + 1, 'enlazar 2 nodos a mano');
+  await p.evaluate(id => network.selectNodes([id]), par[1]);
+  await p.click('#btnBorrar'); await p.waitForTimeout(200);
+  const sigue = await p.evaluate(id => nodes.get(id) !== null, par[1]);
+  await p.click('#btnBorrar'); await p.waitForTimeout(900);
+  check(sigue && (await p.evaluate(id => nodes.get(id) === null, par[1])), 'borrar nodo pide confirmacion y borra');
+
   await p.focus('#btnStats'); await p.keyboard.press('Enter'); await p.waitForTimeout(400); await p.keyboard.press('Escape');
   check(await p.evaluate(() => getComputedStyle(document.getElementById('stats')).display === 'none' && document.activeElement.id === 'btnStats'), 'Esc cierra el panel y devuelve el foco');
   await p.focus('#filtros .chip'); await p.keyboard.press('Enter');

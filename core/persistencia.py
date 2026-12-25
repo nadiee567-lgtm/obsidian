@@ -273,6 +273,14 @@ def save_store(store: Store, db_path: str) -> None:
         con.executemany(
             "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
             [(r.id, r.source, r.target, r.label) for r in store.relations])
+        borradas = set(getattr(store, '_borradas', ()))
+        rels = set(getattr(store, '_rels_borradas', ()))
+        vivas = {e.id for e in store.entities}
+        borradas -= vivas   # re-descubierta despues de borrarla: se queda
+        rels -= {r.id for r in store.relations}
+        con.executemany("DELETE FROM entities WHERE id=?", [(i,) for i in borradas])
+        con.executemany("DELETE FROM relations WHERE id=? OR source=? OR target=?",
+                        [(i, '', '') for i in rels] + [('', i, i) for i in borradas])
     con.close()
 
 

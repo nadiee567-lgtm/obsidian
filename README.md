@@ -105,7 +105,7 @@ default**: port scans, nuclei and sensitive-path probes only run when you untick
 scan export (SpiderFoot) and it becomes an OBSIDIAN case: typed entities, links,
 `MALICIOUS_*` / `VULNERABILITY_*` verdicts as tags, false positives dropped.
 
-**Interactive graph** (`/v2`). Right-click a node to run transforms on it. Per-type
+**Interactive graph** (`/v2`). Right-click a node to run transforms on it. Edit it by hand like Maltego: **＋ link** two selected nodes (the search box text becomes the label), **✕ delete** nodes or links (press twice, or the Delete key) — deletions persist. Per-type
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
 was reached, a timeline, and PNG export.
 
