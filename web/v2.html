@@ -78,7 +78,9 @@
   .btnia:disabled{opacity:.4;cursor:wait}
   .iaresumen{white-space:pre-wrap;font-size:.8rem;line-height:1.5;color:#d6cdea;background:rgba(187,154,247,.08);border-left:2px solid var(--mauve);border-radius:0 6px 6px 0;padding:.6rem .7rem;margin:.5rem 0}
 
-  #ctx{position:fixed;z-index:100;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:.35rem;display:none;min-width:190px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+  #ctx{position:fixed;z-index:100;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:.35rem;display:none;min-width:190px;max-width:340px;max-height:70vh;overflow-y:auto;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+  #ctx input{width:100%;box-sizing:border-box;margin:.15rem 0 .3rem;font-family:var(--mono);font-size:.75rem}
+  #ctx .desc{display:block;color:var(--muted);font-size:.62rem;white-space:normal;line-height:1.25}
   #ctx .titulo{font-family:var(--mono);font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:.3rem .5rem}
   #ctx button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);font-family:var(--mono);font-size:.78rem;padding:.35rem .5rem;border-radius:5px}
   #ctx button:hover{background:var(--blue);color:#0b0d12}
@@ -396,6 +398,7 @@
     <button id="btnEnlazar" title="Select 2 nodes (ctrl+click) and link them by hand">＋ link</button>
     <button id="btnBorrar" title="Delete the selected node(s)/link(s) -- press twice to confirm (or the Delete key)">✕ delete</button>
     <button id="btnReacomodar">↻ re-layout</button>
+    <button id="btnAgrupar" title="group leaf nodes by type (automatic from 600 nodes)">⊞ group</button>
     <button id="btnExport">⬇ PNG</button>
   </div>
   <div id="timeline"></div>
@@ -611,7 +614,8 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
   nodes.update(g.entities.map(e=>{
     const nodo={id:e.id,label:e.value.length>26?e.value.slice(0,26)+'…':e.value,
       color:{background:COLOR[e.type]||'#8b8b98',border:'#0b0d12'},shape:SHAPE[e.type]||'dot',
-      title:e.type+': '+e.value,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0))};   // mas conexiones = mas grande
+      title:e.type+': '+e.value,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0)),   // mas conexiones = mas grande
+      tipoNodo:e.type,hoja:(grado[e.id]||0)<=1};
     if(e.tags&&e.tags.length) nodo.color.border=SEVCOLOR.critical;   // highlight entities that have tags
     nodo.hidden=tiposOcultos.has(e.type);
     return nodo;
@@ -620,6 +624,7 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
   edges.remove(edges.getIds().filter(id=>!idsRel.has(id)));
   edges.update(g.relations.map(r=>({id:r.id,from:r.source,to:r.target,label:r.label})));
   reconstruirFiltros(g);
+  agruparHojas(g.entities.length);
   pintarHallazgos();
   if($('#cardInsights').style.display!=='none') insights(true);
   // el detalle abierto se refresca si su entidad cambio (rdap/ssl escriben propiedades sin crear nodos)
@@ -740,13 +745,30 @@ async function borrarSel(){
   if(Date.now()-_borrarArmado>4000){ _borrarArmado=Date.now();
     setStatus('delete '+ns.length+' node(s) and '+es.length+' link(s)? press ✕ delete again to confirm','err'); return; }
   _borrarArmado=0; let fallos=0;
-  for(const id of ns){ try{ await api('/api/v2/entity/delete',jsonOpts({id})); }catch(_){ fallos++; } }
+  if(ns.length){ try{ const r=await api('/api/v2/entity/delete',jsonOpts({ids:ns})); fallos+=r.not_found||0; }catch(_){ fallos+=ns.length; } }
   for(const id of es){ try{ await api('/api/v2/relation/delete',jsonOpts({id})); }catch(_){ fallos++; } }
   await pintarGrafo(); pintarHallazgos();
   setStatus('deleted '+(ns.length+es.length-fallos)+(fallos?' · '+fallos+' failed':''),fallos?'err':'');
 }
 document.addEventListener('keydown',ev=>{
   if(ev.key==='Delete'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')) borrarSel(); });
+// con 1000+ nodos el grafo era una estrella ilegible: las HOJAS (grado <= 1) de cada tipo
+// con muchas se juntan en un solo nodo "tipo ×N"; doble clic lo abre. Los hubs quedan a la vista.
+let _agrupar=null;   // null = automatico (a partir de 600 nodos), true/false = lo eligio el analista
+function agruparHojas(total){
+  (network.body.nodeIndices||[]).filter(id=>network.isCluster(id)).forEach(id=>network.openCluster(id));
+  const activo=_agrupar===null?total>=600:_agrupar;
+  const b=$('#btnAgrupar'); if(b) b.textContent=activo?'⊟ ungroup':'⊞ group';
+  if(!activo) return;
+  const porTipo={}; nodes.get().forEach(n=>{ if(n.hoja&&!n.hidden) porTipo[n.tipoNodo]=(porTipo[n.tipoNodo]||0)+1; });
+  Object.entries(porTipo).filter(([,n])=>n>=25).forEach(([t,n])=>network.cluster({
+    joinCondition:o=>o.hoja&&o.tipoNodo===t&&!o.hidden,
+    clusterNodeProperties:{id:'cl:'+t,label:t+' ×'+n,shape:'box',margin:10,font:{color:'#0b0d12',face:'monospace'},
+      color:{background:COLOR[t]||'#8b8b98',border:'#0b0d12'},title:n+' '+t+' (leaves) — double-click to expand'}}));
+  if(Object.values(porTipo).some(n=>n>=25)) reacomodar();
+}
+network.on('doubleClick',p=>{ const id=p.nodes&&p.nodes[0]; if(id&&network.isCluster(id)) network.openCluster(id); });
+
 function reacomodar(){ network.setOptions({physics:{enabled:true}}); network.stabilize(150);
   setTimeout(()=>network.setOptions({physics:{enabled:false}}),3000); }
 
@@ -855,16 +877,25 @@ async function menuTransforms(ids,ev){
   let lista; try{ lista=await transformsDe(type); }
   catch(e){ ocultarCtx(); setStatus('transforms not loaded: '+e.message,'err'); return; }
   if(!lista.length){ const b=el('button'); b.textContent='(no transforms)'; b.disabled=true; ctx.appendChild(b); }
-  lista.forEach(t=>{
+  // lista larga (40+): filtro arriba y descripcion corta en cada fila; los que piden key al final
+  if(lista.length>10){
+    const f=document.createElement('input'); f.placeholder='filter transforms…';
+    f.oninput=()=>{ const q=f.value.toLowerCase();
+      ctx.querySelectorAll('button[data-n]').forEach(b=>{ b.style.display=b.dataset.n.includes(q)?'':'none'; }); };
+    ctx.appendChild(f); setTimeout(()=>f.focus(),0);
+  }
+  [...lista].sort((a,b)=>(a.requires_key-b.requires_key)||a.name.localeCompare(b.name)).forEach(t=>{
     const b=el('button');
-    b.innerHTML=esc(t.name)+(t.requires_key?' <span class="key"></span>':'');
+    b.innerHTML=esc(t.name)+(t.requires_key?' <span class="key"></span>':'')+
+      (t.description?'<span class="desc">'+esc(t.description.slice(0,90))+'</span>':'');
+    b.dataset.n=(t.name+' '+(t.description||'')).toLowerCase();
     b.title=t.description||'';
     b.onclick=()=>{ ocultarCtx(); correrEn(mismos,t.name); };
     ctx.appendChild(b);
   });
-  ctx.style.left=Math.min(ev.clientX,innerWidth-210)+'px';
-  ctx.style.top=Math.min(ev.clientY,innerHeight-40-lista.length*30)+'px';
   ctx.style.display='block';
+  ctx.style.left=Math.max(4,Math.min(ev.clientX,innerWidth-ctx.offsetWidth-8))+'px';
+  ctx.style.top=Math.max(4,Math.min(ev.clientY,innerHeight-ctx.offsetHeight-8))+'px';
 }
 // /run responde 200 aunque la fuente falle (status:'error'): aqui eso tambien es un error
 async function correrTransform(type,value,transform){
@@ -999,6 +1030,8 @@ document.addEventListener('keydown',e=>{
   if(k){ e.preventDefault(); k(); }
 });
 $('#btnExport').onclick=exportarPNG; $('#btnReacomodar').onclick=reacomodar;
+$('#btnAgrupar').onclick=()=>{ const ahora=(network.body.nodeIndices||[]).some(id=>network.isCluster(id));
+  _agrupar=!ahora; agruparHojas(Object.keys(entMap).length); };
 $('#btnInsights').onclick=()=>insights(); $('#btnCamino').onclick=caminoSel;
 $('#btnEnlazar').onclick=enlazarSel; $('#btnBorrar').onclick=borrarSel;
 

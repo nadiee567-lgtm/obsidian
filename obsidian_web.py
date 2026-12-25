@@ -2063,13 +2063,19 @@ def _autosave():
 
 @app.route('/api/v2/entity/delete', methods=['POST'])
 def api_v2_entity_delete():
-    """Manual graph editing (Maltego-style): delete a node and its links."""
-    eid = (request.json or {}).get('id', '')
+    """Manual graph editing (Maltego-style): delete a node and its links. Acepta 'ids'
+    (lista) para borrar una seleccion en UNA peticion y un solo autosave: antes la UI
+    hacia una peticion por nodo, en serie."""
+    d = request.json or {}
+    ids = d.get('ids') if isinstance(d.get('ids'), list) else [d.get('id', '')]
+    ids = [i for i in ids if isinstance(i, str)][:5000]
     with _almacen_lock:
-        if not _store.remove(eid):
+        borrados = sum(1 for i in ids if _store.remove(i))
+        if not borrados:
             return _error('entity not found', 404)
         _autosave()
-    return jsonify({'ok': True, 'total_entities': len(_store)})
+    return jsonify({'ok': True, 'deleted': borrados, 'not_found': len(ids) - borrados,
+                    'total_entities': len(_store)})
 
 @app.route('/api/v2/relation', methods=['POST'])
 def api_v2_relation_add():
