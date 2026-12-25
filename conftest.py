@@ -42,6 +42,41 @@ def _sin_validacion_dns_real(request):
     mod._validar_subdominios = original
 
 
+@pytest.fixture(autouse=True)
+def _sin_dns_nativo():
+    """El lote UDP saldria a la red real: en tests _dig_lote cae a _dig, que se simula."""
+    mod = sys.modules.get('obsidian_web')
+    if mod is None:
+        yield
+        return
+    original = mod._dns_nativo
+    mod._dns_nativo = lambda *a, **k: {}
+    yield
+    mod._dns_nativo = original
+
+
+@pytest.fixture(autouse=True)
+def _estado_global_limpio():
+    """Red (OPSEC/proxies) y casos abiertos son globales del proceso: un test que dejaba el
+    kill-switch puesto hacia fallar a otro segun el orden de ejecucion."""
+    import copy
+    mod = sys.modules.get('obsidian_web')
+    if mod is None:
+        yield
+        return
+    dicts = [mod._OPSEC, mod._PROXIES, mod._OPSEC_JITTER, mod._OPSEC_HIGIENE, mod._red]
+    antes = [copy.deepcopy(d) for d in dicts]
+    proxies, caso = dict(mod.SESSION.proxies), mod._monitor_caso
+    mod._casos.clear()
+    mod._caso_ctx.set(None)
+    yield
+    for d, a in zip(dicts, antes):
+        d.clear()
+        d.update(a)
+    mod.SESSION.proxies, mod._monitor_caso = proxies, caso
+    mod._casos.clear()
+
+
 @pytest.fixture
 def validacion_dns():
     """Pide este fixture para probar _validar_subdominios de verdad (con _dig_lote mockeado)."""

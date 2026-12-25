@@ -121,14 +121,6 @@ def test_activar_aplica_pool_del_perfil(monkeypatch):
         W.SESSION.proxies = {}
 
 
-def test_no_se_cambia_de_caso_con_tarea_corriendo(cliente, monkeypatch):
-    with cliente.session_transaction() as s:
-        s['auth'] = True
-    monkeypatch.setattr(W, '_ocupado', lambda: True)
-    assert cliente.post('/api/v2/workspaces/open', json={'name': 'x'}).status_code == 409
-    assert cliente.post('/api/v2/workspaces', json={'name': 'x'}).status_code == 409
-
-
 @pytest.mark.parametrize('pat', ['^(a+)+$', '^(a|aa)+$', '(a*)*', '((ab)+)+', '(x+){2,}'])
 def test_regla_redos_rechazada(pat):
     from core.correlacion import parse_yaml_rules

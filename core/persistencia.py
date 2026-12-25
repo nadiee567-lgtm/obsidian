@@ -5,10 +5,12 @@ queryable, unlike a JSON blob. Foundation of workspaces (F3), where each case
 will have its own DB.
 
 PURE module with respect to Flask: takes the DB path, does not depend on the server."""
-import sqlite3
-import json
+import contextlib
 import datetime
+import json
 import logging
+import os
+import sqlite3
 
 from core.modelo import Entity, Store
 
@@ -257,67 +259,97 @@ def _connect(db_path):
     return con
 
 
+_COLS = 'id,type,value,properties,sources,tags,provenance,confidence,created'
+
+
+def _fila(e) -> tuple:
+    return (e.id, e.type, e.value,
+            json.dumps(e.properties, default=str),
+            json.dumps(sorted(e.sources)),
+            json.dumps(sorted(e.tags)),
+            json.dumps(e.provenance, default=str),
+            e.confidence, e.created)
+
+
+def _huella_archivo(db_path):
+    try:
+        st = os.stat(db_path)
+        return os.path.realpath(db_path), st.st_dev, st.st_ino
+    except OSError:
+        return None
+
+
 def save_store(store: Store, db_path: str) -> None:
-    """Dumps the full store to the DB (upsert by id)."""
-    con = _connect(db_path)
-    with con:
-        con.executemany(
-            "INSERT OR REPLACE INTO entities "
-            "(id,type,value,properties,sources,tags,provenance,confidence,created) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
-            [(e.id, e.type, e.value,
-              json.dumps(e.properties, default=str),
-              json.dumps(sorted(e.sources)),
-              json.dumps(sorted(e.tags)),
-              json.dumps(e.provenance, default=str),
-              e.confidence, e.created) for e in store.entities])
-        con.executemany(
-            "INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
-            [(r.id, r.source, r.target, r.label) for r in store.relations])
-        pend = set(getattr(store, '_pend_db', ()))
-        pend_rels = set(getattr(store, '_pend_rels_db', ()))
-        vivas = {e.id for e in store.entities}
-        borradas = pend - vivas   # re-descubierta despues de borrarla: se queda
-        rels = pend_rels - {r.id for r in store.relations}
-        con.executemany("DELETE FROM entities WHERE id=?", [(i,) for i in borradas])
-        con.executemany("DELETE FROM relations WHERE id=?", [(i,) for i in rels])
-        # sentencias separadas: con OR sqlite no usaba los indices (full scan por borrado)
-        con.executemany("DELETE FROM relations WHERE source=?", [(i,) for i in borradas])
-        con.executemany("DELETE FROM relations WHERE target=?", [(i,) for i in borradas])
-    con.close()
-    # ya estan en disco: los siguientes autosaves no los repiten
-    if hasattr(store, '_pend_db'):
-        store._pend_db -= pend
-        store._pend_rels_db -= pend_rels
+    """Persists the store writing ONLY what changed since the last save/load of this same
+    file (store._disco: hash of each row on disk). Another file, or a recreated one, gets
+    a full dump. Entities are mutated in place all over the app, so the change is found by
+    comparing rows, not by asking callers to flag it."""
+    with store._lock:   # foto coherente: un merge a media serializacion daba filas mezcladas
+        filas = [_fila(e) for e in store.entities]
+        rels = [(r.id, r.source, r.target, r.label) for r in store.relations]
+        pend, pend_rels = set(store._pend_db), set(store._pend_rels_db)
+    huellas = {f[0]: hash(f) for f in filas}
+    ids_rel = {r[0] for r in rels}
+    antes = _huella_archivo(db_path)
+    with contextlib.closing(_connect(db_path)) as con:
+        previo = store._disco if antes and store._disco and store._disco['archivo'] == antes else None
+        en_disco, rels_disco = (previo['ents'], previo['rels']) if previo else ({}, set())
+        borradas = pend - huellas.keys()   # re-descubierta despues de borrarla: se queda
+        with con:
+            con.executemany(f"INSERT OR REPLACE INTO entities ({_COLS}) VALUES (?,?,?,?,?,?,?,?,?)",
+                            [f for f in filas if en_disco.get(f[0]) != huellas[f[0]]])
+            con.executemany("INSERT OR REPLACE INTO relations (id,source,target,label) VALUES (?,?,?,?)",
+                            [r for r in rels if r[0] not in rels_disco])
+            con.executemany("DELETE FROM entities WHERE id=?", [(i,) for i in borradas])
+            con.executemany("DELETE FROM relations WHERE id=?", [(i,) for i in pend_rels - ids_rel])
+            # sentencias separadas: con OR sqlite no usaba los indices (full scan por borrado)
+            con.executemany("DELETE FROM relations WHERE source=?", [(i,) for i in borradas])
+            con.executemany("DELETE FROM relations WHERE target=?", [(i,) for i in borradas])
+    # solo tras el commit: si fallo, el siguiente guardado lo reintenta todo
+    store._disco = {'archivo': _huella_archivo(db_path), 'ents': huellas, 'rels': ids_rel}
+    store._pend_db -= pend
+    store._pend_rels_db -= pend_rels
 
 
 def load_store(db_path: str) -> Store:
     """Rebuilds a Store from the DB. SILENT load (no bus): does not fire events,
     because loading from disk is not 'discovering' new data."""
-    con = _connect(db_path)
     store = Store()
-    for row in con.execute(
-        "SELECT type,value,properties,sources,tags,provenance,confidence,created FROM entities"
-    ):
-        type_, value, props, orig, tags, proc, conf, created = row
-        try:
-            e = Entity(
-                type=type_, value=value,
-                properties=json.loads(props or '{}'),
-                sources=set(json.loads(orig or '[]')),
-                provenance=json.loads(proc or '[]'),
-                tags=set(json.loads(tags or '[]')),
-                confidence=conf if conf is not None else 1.0,
-            )
-        except (ValueError, TypeError) as ex:   # una fila danada no impide abrir el caso
-            log.warning("carga: fila omitida type=%r value=%r: %s", type_, value, ex)
-            continue
-        e.created = created or e.created
-        store.add(e)
-    for row in con.execute("SELECT source,target,label FROM relations"):
-        store.relate(row[0], row[1], row[2] or '')
-    con.close()
+    en_disco, rels_disco = {}, set()
+    with contextlib.closing(_connect(db_path)) as con:
+        for row in con.execute(f"SELECT {_COLS} FROM entities"):
+            eid, type_, value, props, orig, tags, proc, conf, created = row
+            try:
+                e = Entity(
+                    type=type_, value=value,
+                    properties=json.loads(props or '{}'),
+                    sources=set(json.loads(orig or '[]')),
+                    provenance=json.loads(proc or '[]'),
+                    tags=set(json.loads(tags or '[]')),
+                    confidence=conf if conf is not None else 1.0,
+                )
+            except (ValueError, TypeError) as ex:   # una fila danada no impide abrir el caso
+                log.warning("carga: fila omitida type=%r value=%r: %s", type_, value, ex)
+                continue
+            e.created = created or e.created
+            en_disco[eid] = hash(row)
+            store.add(e)
+        for rid, src, tgt, label in con.execute("SELECT id,source,target,label FROM relations"):
+            store.relate(src, tgt, label or '')
+            rels_disco.add(rid)
+        store._disco = {'archivo': _huella_archivo(db_path), 'ents': en_disco, 'rels': rels_disco}
     return store
+
+
+def cambio_en_disco(store: Store, db_path: str) -> bool:
+    """True si OTRO proceso (p. ej. la CLI) cambio el archivo desde el ultimo save/load de
+    este Store. Compara filas: la fecha del archivo tambien cambia con cada historial."""
+    d = store._disco
+    if not d or d['archivo'] != _huella_archivo(db_path):
+        return True
+    with contextlib.closing(_connect(db_path)) as con:
+        return ({r[0]: hash(r) for r in con.execute(f"SELECT {_COLS} FROM entities")} != d['ents']
+                or {r[0] for r in con.execute("SELECT id FROM relations")} != d['rels'])
 
 
 def record_event(db_path: str, transform: str, input_: str, outputs: int) -> None:

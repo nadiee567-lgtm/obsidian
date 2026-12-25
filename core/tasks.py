@@ -21,10 +21,12 @@ class TaskManager:
         self._tareas: dict = {}
         self._lock = threading.Lock()
 
-    def create(self, trabajo) -> str:
-        """Launches `trabajo(emit)` in a thread. Returns the task id."""
+    def create(self, trabajo, grupo=None) -> str:
+        """Launches `trabajo(emit)` in a thread. Returns the task id. `grupo`: el caso al
+        que pertenece, para poder preguntar si ESE caso tiene algo corriendo."""
         tid = uuid.uuid4().hex[:12]
-        est = {'id': tid, 'estado': 'corriendo', 'eventos': queue.Queue(), 'result': None}
+        est = {'id': tid, 'estado': 'corriendo', 'eventos': queue.Queue(), 'result': None,
+               'grupo': grupo}
         with self._lock:
             limite = time.monotonic() - _TTL
             for viejo in [k for k, t in self._tareas.items()
@@ -46,9 +48,11 @@ class TaskManager:
         threading.Thread(target=_run, daemon=True).start()
         return tid
 
-    def activas(self) -> int:
+    def activas(self, *grupo) -> int:
+        """Tareas corriendo; con un argumento, solo las de ese grupo."""
         with self._lock:
-            return sum(1 for t in self._tareas.values() if t['estado'] == 'corriendo')
+            return sum(1 for t in self._tareas.values()
+                       if t['estado'] == 'corriendo' and (not grupo or t['grupo'] == grupo[0]))
 
     def estado(self, tid: str):
         with self._lock:

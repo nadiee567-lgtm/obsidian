@@ -1,6 +1,6 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
 import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
-import importlib.util, shutil, tempfile, base64, posixpath, contextlib
+import importlib.util, shutil, tempfile, base64, posixpath, contextlib, contextvars, collections
 import xml.etree.ElementTree as ET, sqlite3, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
@@ -28,6 +28,9 @@ from core.motores import traducir as _motor_query, traducir_todos
 from core.tasks import TaskManager
 from core.personas import PersonaManager
 from core.extraccion import extract_entities
+from core import dns_lote
+from core import deshacer as _deshacer
+from core.persistencia import cambio_en_disco
 from core import multiidioma as _ml
 import core.ia as ia
 
@@ -293,6 +296,39 @@ def _json_debe_ser_objeto():
         if request.get_data(cache=True) and not isinstance(d, dict):
             return _error('JSON body must be an object', 400)
 
+_SIN_CASO = {'api_v2_workspaces', 'api_v2_workspace_abrir'}   # funcionan aunque el caso de la pestana ya no exista
+
+@app.before_request
+def _elegir_caso():
+    """Fija el caso de ESTA peticion. Un caso borrado o inexistente es 410, nunca "el que
+    este activo": si no, una pestana vieja escribiria evidencia en el caso de otra."""
+    _caso_ctx.set(None)   # el hilo puede atender varias peticiones seguidas
+    pedido = request.headers.get('X-Obsidian-Case') or request.args.get('case')
+    if not pedido or request.endpoint in (None, 'static') or request.path.startswith('/api/v2/webhook/'):
+        return
+    if pedido == '~':     # caso efimero (sin workspace)
+        with _almacen_lock:
+            if _ws_activo is not None:
+                _caso_ctx.set(Caso(_casos.setdefault('', Store()), None))
+        return
+    slug = _case_slug(pedido)
+    if slug and slug == _ws_activo:
+        _caso_ctx.set(Caso(_store, slug))
+        return
+    if not slug or not _gestor.exists(slug):
+        return None if request.endpoint in _SIN_CASO else _error(f'case "{pedido}" no longer exists -- open another one', 410)
+    with _almacen_lock:
+        store = _casos.get(slug)
+        if store is None:
+            store = _abrir_caso(slug)
+        _caso_ctx.set(Caso(store, slug))
+
+
+@app.teardown_request
+def _soltar_caso(_exc=None):
+    _caso_ctx.set(None)
+
+
 # CSP permite inline a proposito: la UI (v2.html) usa <script> inline,
 # style="" y onclick= por todas partes; quitarlos seria un refactor grande, no un
 # arreglo contenido. Aun asi este CSP bloquea lo que de verdad convierte un XSS en
@@ -415,6 +451,30 @@ _store = Store()
 
 _gestor = Manager(WORKSPACES_DIR)
 _ws_activo = None
+
+# ── Caso de la peticion ──────────────────────────────────────────────────────
+# Cada pestana dice en que caso trabaja (cabecera X-Obsidian-Case, o ?case= en enlaces y
+# SSE, que no pueden mandar cabeceras). Sin eso vale el caso por defecto: _store/_ws_activo.
+Caso = collections.namedtuple('Caso', 'store ws')
+_casos: dict = {}            # slug ('' = efimero) -> Store abierto
+_caso_ctx = contextvars.ContextVar('obsidian_caso', default=None)
+
+def _st():
+    c = _caso_ctx.get()
+    return _store if c is None else c.store
+
+def _ws():
+    c = _caso_ctx.get()
+    return _ws_activo if c is None else c.ws
+
+@contextlib.contextmanager
+def _en_caso(caso):
+    """Trabaja sobre `caso` en este hilo (monitor). None = el caso por defecto."""
+    marca = _caso_ctx.set(caso)
+    try:
+        yield
+    finally:
+        _caso_ctx.reset(marca)
 
 _boveda = Vault(os.path.join(HOME, '.obsidian'))
 
@@ -856,7 +916,7 @@ def index():
 @app.route('/api/status')
 def api_status():
     with _almacen_lock:
-        return jsonify({'ok': True, 'workspace': _ws_activo, 'entities': len(_store)})
+        return jsonify({'ok': True, 'workspace': _ws(), 'entities': len(_st())})
 
 
 
@@ -1008,10 +1068,26 @@ def _dig(name, rtype, timeout=10):
 
 _DNS_LOTE_MAX = 100
 
+def _dns_nativo(nombres, rtype):
+    """Lote por UDP (core.dns_lote). {} si el tipo no aplica o si hay Tor/proxy: igual
+    que dig, UDP saldria directo con la IP real."""
+    if rtype not in dns_lote.TIPOS or _bloqueo_directo('dig'):
+        return {}
+    return dns_lote.resolver([n for n in nombres if _validate(n.replace('_', 'x'), 'domain')], rtype)
+
 def _dig_lote(nombres, rtype, workers=20):
     """{nombre: rdata} de los que el DNS SI contesto (los demas faltan, para poder
     decir "N de M"). Lanza si no contesto ninguno."""
     from concurrent.futures import ThreadPoolExecutor
+    nombres = list(nombres)
+    ok = _dns_nativo(nombres, rtype)
+    faltan = [n for n in nombres if n not in ok]
+    if ok and len(nombres) > _DNS_LOTE_MAX:
+        # lote grande: ya se reintento 3 veces por UDP; un dig por cada uno costaba mas que todo
+        # el lote. Quedan sin veredicto, no como "no existe"
+        if faltan:
+            log.debug("dig lote: %d de %d sin veredicto", len(faltan), len(nombres))
+        return ok
     def _uno(n):
         try:
             return n, _dig(n, rtype, timeout=4)
@@ -1019,10 +1095,9 @@ def _dig_lote(nombres, rtype, workers=20):
             log.debug("dig lote: %s", _e)
             return n, None
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        res = list(pool.map(_uno, nombres))
-    ok = {n: rr for n, rr in res if rr is not None}
-    if res and not ok:
-        raise RuntimeError(f'ninguna de las {len(res)} consultas DNS respondio -- no pudimos comprobar')
+        ok.update((n, rr) for n, rr in pool.map(_uno, faltan) if rr is not None)
+    if nombres and not ok:
+        raise RuntimeError(f'none of the {len(nombres)} DNS queries was answered -- could not check')
     return ok
 
 
@@ -1684,6 +1759,14 @@ def api_v2_transforms(type):
 
 _almacen_lock = threading.RLock()
 
+def _autosave():
+    """Guarda el caso de esta peticion si tiene workspace (el efimero vive solo en RAM)."""
+    if _ws():
+        try:
+            _gestor.save(_ws(), _st())
+        except Exception as _e:
+            log.warning("autosave failed: %s", _e)
+
 def _delta_semilla(e, snap):
     """Solo lo que el transform CAMBIO en la semilla respecto a la copia inicial. Mezclar
     la copia entera revivia tags que el analista quito durante la corrida y devolvia
@@ -1697,13 +1780,14 @@ def _delta_semilla(e, snap):
     return d
 
 
-def _correr_aislado(seed, fn):
+def _correr_aislado(seed, fn, etiqueta=None):
     """Corre fn(store_local, seed_local) -- la parte de RED -- fuera de _almacen_lock, en
     un Store aislado, y luego mezcla en el caso que estaba activo al empezar. Antes se
     retenia el lock durante la red: una fuente colgada congelaba toda la app.
-    Devuelve (store, ws, lo_que_devuelva_fn)."""
+    Devuelve (store, ws, lo_que_devuelva_fn). `etiqueta`: deja la mezcla como un paso
+    que se puede deshacer."""
     with _almacen_lock:
-        store, ws = _store, _ws_activo
+        store, ws = _st(), _ws()
         viva = store.find(seed.type, seed.value)
         snap = None
         if viva is not None:   # copia: el transform ve las properties ya conocidas
@@ -1717,19 +1801,22 @@ def _correr_aislado(seed, fn):
         recien = store._borradas - borradas_antes
         if seed.id in recien:   # borraron la semilla: sus resultados tampoco entran (quedarian huerfanos)
             return store, ws, out
-        for e in local.entities:
-            if e.id in recien:
-                continue
-            if snap is not None and e.id == seed.id:
-                e = _delta_semilla(e, snap)   # la copia vieja no pisa lo que el analista cambio
-            store.add(e)
-        for r in local.relations:
-            if r.source not in recien and r.target not in recien:
-                store.relate(r.source, r.target, r.label)
+        marco = (_deshacer.paso(store, etiqueta, [e.id for e in local.entities]) if etiqueta
+                 else contextlib.nullcontext())
+        with marco:
+            for e in local.entities:
+                if e.id in recien:
+                    continue
+                if snap is not None and e.id == seed.id:
+                    e = _delta_semilla(e, snap)   # la copia vieja no pisa lo que el analista cambio
+                store.add(e)
+            for r in local.relations:
+                if r.source not in recien and r.target not in recien:
+                    store.relate(r.source, r.target, r.label)
     return store, ws, out
 
 
-def _run_transform_internal(type, value, name):
+def _run_transform_internal(type, value, name, deshacible=True):
     """Runs a transform and persists (autosave). Shared by /run and the monitor.
     Raises ValueError/KeyError on bad input/unknown transform; a FAILURE of the
     source itself (timeout, ban, 500) does NOT raise -- it comes back as
@@ -1743,17 +1830,22 @@ def _run_transform_internal(type, value, name):
     tr = REGISTRO.by_name(name)
     if tr is None:
         raise KeyError(f'transform not registered: {name}')
-    _opsec_guard()   # kill-switch: fail CLOSED if anonymity can't be verified
+    with _red_de(_ws()):
+        _opsec_guard()   # kill-switch: fail CLOSED if anonymity can't be verified
+        return _correr_transform(tr, seed, name, value, deshacible)
+
+
+def _correr_transform(tr, seed, name, value, deshacible):
     if _PROXIES['pool']:
         _rotate_proxy()
     _request_hygiene()
     _jitter()
-    _record_footprint(name, type, value)
+    _record_footprint(name, seed.type, value)
     res = {}
     def _uno(loc, sd):
         res['r'] = run_with_status(tr, sd, loc)
         return res['r'][0]
-    store, ws, _ = _correr_aislado(seed, _uno)
+    store, ws, _ = _correr_aislado(seed, _uno, f'{name} · {value[:60]}' if deshacible else None)
     produced, status, error = res['r']
     with _almacen_lock:
         if ws:
@@ -1775,7 +1867,7 @@ def api_v2_run():
         return _error(str(e), 400)
     return jsonify({'produced': [e.to_dict() for e in produced],
                     'status': status, 'error': error,
-                    'total_entities': len(_store), 'workspace': _ws_activo})
+                    'total_entities': len(_st()), 'workspace': _ws()})
 
 
 @app.route('/api/v2/distros')
@@ -1993,9 +2085,10 @@ def _recon_params(d):
             'profundidad': max(1, min(prof, 4)), 'presupuesto': max(1, min(pres, 300))}, None
 
 
-def _guardar_recon(ws, store, donde):
-    if ws:
-        with _almacen_lock:
+def _guardar_recon(ws, store, donde, inicio, value):
+    with _almacen_lock:
+        _deshacer.registrar_altas(store, f'recon · {value[:60]}', inicio)
+        if ws:
             try:
                 _gestor.save(ws, store)
             except Exception as _e:
@@ -2010,15 +2103,20 @@ def api_v2_recon():
     if err:
         return err
     with _almacen_lock:   # caso fijado al inicio: si abren otro a media corrida no se pierde
-        store, ws = _store, _ws_activo
+        store, ws = _st(), _ws()
     errores = {}
     def _prog(name, n, hechas, total, status, error):
         if status == 'error':
             errores[name] = error
-    r = run_recursivo(store, p['type'], p['value'], p['profundidad'], p['presupuesto'],
-                      p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=_prog,
-                      contacto=p['contacto'])
-    _guardar_recon(ws, store, 'recon')
+    try:
+        with _red_de(ws):
+            inicio = _deshacer.foto(store)
+            r = run_recursivo(store, p['type'], p['value'], p['profundidad'], p['presupuesto'],
+                              p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=_prog,
+                              contacto=p['contacto'])
+    except ValueError as e:
+        return _error(str(e), 409)
+    _guardar_recon(ws, store, 'recon', inicio, p['value'])
     return jsonify({'results': r['results'], 'errors': errores, 'saltos': r['saltos'],
                     'agotado': r['agotado'], 'total_entities': len(store), 'workspace': ws})
 
@@ -2032,9 +2130,17 @@ def api_v2_recon_async():
     if err:
         return err
     with _almacen_lock:   # caso fijado al lanzar (ver api_v2_recon)
-        store, ws = _store, _ws_activo
+        store, ws = _st(), _ws()
 
     def trabajo(emit):
+        try:
+            return _recon(emit)
+        finally:
+            _red_soltar(ws)
+
+    def _recon(emit):
+        with _almacen_lock:
+            inicio = _deshacer.foto(store)
         def salto(n, frontera, tareas):
             emit({'type': 'salto', 'salto': n, 'frontera': frontera, 'total': tareas})
             if n == 1:
@@ -2049,11 +2155,15 @@ def api_v2_recon_async():
                           contacto=p['contacto'])
         if not r['saltos']:
             emit({'type': 'inicio', 'total': 0})
-        _guardar_recon(ws, store, 'recon_async')
+        _guardar_recon(ws, store, 'recon_async', inicio, p['value'])
         return {'results': r['results'], 'saltos': r['saltos'], 'agotado': r['agotado'],
                 'total_entities': len(store)}
 
-    return jsonify({'job_id': _tareas.create(trabajo)})
+    try:
+        _red_tomar(ws)   # aqui, no en el hilo: el conflicto de perfil se le dice al usuario
+    except ValueError as e:
+        return _error(str(e), 409)
+    return jsonify({'job_id': _tareas.create(trabajo, grupo=ws)})
 
 @app.route('/api/v2/task/<tid>')
 def api_v2_tarea(tid):
@@ -2087,20 +2197,10 @@ def api_v2_entidad():
     if not ent.well_formed():
         return _error(f'malformed value for {type}', 400)
     with _almacen_lock:   # sin lock competia con el merge de un recon y el autosave
-        ent = _store.add(ent)
-        if _ws_activo:
-            try:
-                _gestor.save(_ws_activo, _store)
-            except Exception as _e:
-                log.warning("autosave failed: %s", _e)
+        with _deshacer.paso(_st(), f'add {ent.value[:60]}', [ent.id]):
+            ent = _st().add(ent)
+        _autosave()
     return jsonify({'ok': True, 'id': ent.id})
-
-def _autosave():
-    if _ws_activo:
-        try:
-            _gestor.save(_ws_activo, _store)
-        except Exception as _e:
-            log.warning("autosave failed: %s", _e)
 
 @app.route('/api/v2/entity/delete', methods=['POST'])
 def api_v2_entity_delete():
@@ -2111,12 +2211,13 @@ def api_v2_entity_delete():
     ids = d.get('ids') if isinstance(d.get('ids'), list) else [d.get('id', '')]
     ids = [i for i in ids if isinstance(i, str)][:5000]
     with _almacen_lock:
-        borrados = sum(1 for i in ids if _store.remove(i))
+        with _deshacer.paso(_st(), f'delete {len(ids)} node(s)'):
+            borrados = _st().remove_many(ids)
         if not borrados:
             return _error('entity not found', 404)
         _autosave()
     return jsonify({'ok': True, 'deleted': borrados, 'not_found': len(ids) - borrados,
-                    'total_entities': len(_store)})
+                    'total_entities': len(_st())})
 
 @app.route('/api/v2/relation', methods=['POST'])
 def api_v2_relation_add():
@@ -2124,12 +2225,13 @@ def api_v2_relation_add():
     d = request.json or {}
     label = (d.get('label') or 'manual').strip()[:60]
     with _almacen_lock:
-        a, b = _store.get(d.get('source', '')), _store.get(d.get('target', ''))
+        a, b = _st().get(d.get('source', '')), _st().get(d.get('target', ''))
         if not a or not b:
             return _error('entity not found', 404)
         if a.id == b.id:
             return _error('cannot link a node to itself', 400)
-        r = _store.relate(a, b, label)
+        with _deshacer.paso(_st(), f'link {a.value[:30]} → {b.value[:30]}'):
+            r = _st().relate(a, b, label)
         _autosave()
     return jsonify({'ok': True, 'id': r.id})
 
@@ -2137,7 +2239,7 @@ def api_v2_relation_add():
 def api_v2_identities():
     """Groups of user/email/person that are probably the same person, with evidence."""
     with _almacen_lock:
-        return jsonify({'grupos': resolver_identidades(_store)})
+        return jsonify({'grupos': resolver_identidades(_st())})
 
 @app.route('/api/v2/identities/link', methods=['POST'])
 def api_v2_identities_link():
@@ -2147,7 +2249,8 @@ def api_v2_identities_link():
         return _error('ids must be a list of entity ids (max 50)', 400)
     with _almacen_lock:
         try:
-            out = enlazar_identidad(_store, ids)
+            with _deshacer.paso(_st(), 'link identity', ids):
+                out = enlazar_identidad(_st(), ids)
         except ValueError as e:
             return _error(str(e), 400)
         _autosave()
@@ -2156,7 +2259,9 @@ def api_v2_identities_link():
 @app.route('/api/v2/relation/delete', methods=['POST'])
 def api_v2_relation_delete():
     with _almacen_lock:
-        if not _store.unrelate((request.json or {}).get('id', '')):
+        with _deshacer.paso(_st(), 'delete link'):
+            ok = _st().unrelate((request.json or {}).get('id', ''))
+        if not ok:
             return _error('relation not found', 404)
         _autosave()
     return jsonify({'ok': True})
@@ -2166,10 +2271,11 @@ def api_v2_note():
     """Analyst note on an entity (F6 step 88)."""
     d = request.json or {}
     with _almacen_lock:   # sin lock, el autosave podia correr a la vez que una mezcla de recon
-        e = _store.get(str(d.get('id', '')))
+        e = _st().get(str(d.get('id', '')))
         if not e:
             return _error('entity not found', 404)
-        e.properties['nota'] = str(d.get('nota', '') or '')[:1000]
+        with _deshacer.paso(_st(), f'note on {e.value[:60]}', [e.id]):
+            e.properties['nota'] = str(d.get('nota', '') or '')[:1000]
         _autosave()
     return jsonify({'ok': True})
 
@@ -2180,19 +2286,38 @@ def api_v2_tag():
     tag = str(d.get('tag', '') or '').strip()[:30]
     if not tag:
         return _error('missing tag', 400)
+    varios = isinstance(d.get('ids'), list)   # seleccion: pone el tag a todas (no alterna una por una)
     with _almacen_lock:
-        e = _store.get(str(d.get('id', '')))
-        if not e:
+        ents = [e for e in map(_st().get, (d['ids'][:5000] if varios else [str(d.get('id', ''))])) if e]
+        if not ents:
             return _error('entity not found', 404)
-        e.tags.discard(tag) if tag in e.tags else e.tags.add(tag)
-        tags = sorted(e.tags)
+        quitar = all(tag in e.tags for e in ents)
+        with _deshacer.paso(_st(), f'tag {tag} · {len(ents)} node(s)', [e.id for e in ents]):
+            for e in ents:
+                e.tags.discard(tag) if quitar else e.tags.add(tag)
+        tags = sorted(ents[0].tags)
         _autosave()
     return jsonify({'ok': True, 'tags': tags})
+
+@app.route('/api/v2/undo', methods=['GET', 'POST'])
+@app.route('/api/v2/redo', methods=['POST'], endpoint='api_v2_redo')
+def api_v2_undo():
+    """Undo/redo of graph edits, transforms, recons and imports of this case (in memory:
+    the stack is lost when the server restarts)."""
+    if request.method == 'GET':
+        return jsonify(_deshacer.estado(_st()))
+    fn = _deshacer.rehacer if request.endpoint == 'api_v2_redo' else _deshacer.deshacer
+    with _almacen_lock:
+        hecho = fn(_st())
+        if hecho is None:
+            return _error('nothing to redo' if request.endpoint == 'api_v2_redo' else 'nothing to undo', 400)
+        _autosave()
+        return jsonify({'ok': True, 'done': hecho, 'total_entities': len(_st()), **_deshacer.estado(_st())})
 
 @app.route('/api/v2/grafo')
 def api_v2_graph():
     """Typed graph of the active workspace."""
-    return jsonify(_store.to_dict())
+    return jsonify(_st().to_dict())
 
 def _n_modulos(e):
     hechos = set(e.properties.get('explorado') or ())   # lo que '▶ recon' aun no corrio
@@ -2201,85 +2326,116 @@ def _n_modulos(e):
 @app.route('/api/v2/grafo/insights')
 def api_v2_graph_insights():
     """Analisis estructural: convergencias, hubs, sin explorar, islas."""
-    return jsonify(_grafo.insights(_store, _n_modulos))
+    return jsonify(_grafo.insights(_st(), _n_modulos))
 
 @app.route('/api/v2/grafo/camino')
 def api_v2_graph_path():
     """Camino mas corto entre ?a=<id>&b=<id> (sin direccion)."""
-    return jsonify({'camino': _grafo.camino(_store, request.args.get('a', ''), request.args.get('b', ''))})
+    return jsonify({'camino': _grafo.camino(_st(), request.args.get('a', ''), request.args.get('b', ''))})
 
 def _activar(store, ws):
-    """Cambia el caso activo de forma atomica (store + nombre juntos), para el monitor
-    (seguia corriendo sobre el caso anterior y escribia/alertaba en el nuevo) y aplica
-    el perfil OPSEC del caso aqui, en un solo lugar: el monitor reanudado y la CLI no
-    lo aplicaban y salian con la IP real."""
+    """Hace de `ws` el caso POR DEFECTO (el de las peticiones que no dicen caso: pestana
+    nueva, curl, webhook, CLI) y le aplica su perfil OPSEC si la red esta libre. El caso
+    anterior sigue abierto para la pestana o el monitor que lo este usando."""
     global _store, _ws_activo
     with _almacen_lock:
+        _casos[_ws_activo or ''] = _store
         _store, _ws_activo = store, ws
-    if _monitor and _monitor.active:
-        _monitor.stop()
-        _monitor_guardar(None)
-    _apply_opsec_profile(ws)
+        _casos[ws or ''] = store
+        _podar_casos()
+    try:
+        _red_asegurar(ws, forzar=True)
+    except ValueError:   # otro caso esta usando la red con otro perfil: se aplicara al usarla
+        log.info("OPSEC: perfil de %s pendiente, la red la usa otro caso", ws)
 
 
-def _ocupado():
-    """Hay un recon/tarea en curso: SESSION (proxies/Tor) es global, cambiar de caso a
-    mitad cambiaba la identidad de red de los transforms que seguian en cola."""
-    return _tareas.activas() > 0
+_CASOS_MAX = 12
+
+def _podar_casos():
+    """Los casos abiertos viven en RAM: se sueltan los que llevan mas sin usarse (ya estan
+    en disco). Nunca el que tiene una tarea, el del monitor, el efimero ni el actual."""
+    for ws in list(_casos):
+        if len(_casos) <= _CASOS_MAX:
+            return
+        if ws and ws != _ws_activo and not _ocupado(ws):
+            del _casos[ws]
+
+
+def _ocupado(ws):
+    """Ese caso tiene un recon, un transform o el monitor escribiendo en el."""
+    return (_tareas.activas(ws) > 0 or _red['casos'].get(ws, 0) > 0
+            or bool(_monitor and _monitor.active and _monitor_caso and _monitor_caso.ws == ws))
+
+
+def _abrir_caso(ws):
+    """Store de un caso: el que ya esta abierto (dos pestanas en el mismo caso comparten
+    memoria) o el de disco. Si otro proceso (la CLI) lo cambio en disco, se recarga."""
+    with _almacen_lock:
+        store = _casos.pop(ws, None)
+        if store is not None and not _ocupado(ws) and cambio_en_disco(store, _gestor._path(ws)):
+            _gestor.save(ws, store)   # lo de memoria primero: recargar no pierde nada
+            store = None
+        if store is None:
+            store = _gestor.load(ws)
+        _casos[ws] = store   # al final del dict = usado mas recientemente
+        if ws == _ws_activo:
+            globals()['_store'] = store
+        return store
 
 
 @app.route('/api/v2/workspaces', methods=['GET', 'POST', 'DELETE'])
 def api_v2_workspaces():
     """Workspace CRUD (F3 step 44). Each one is an isolated SQLite case."""
     if request.method == 'GET':
-        return jsonify({'workspaces': _gestor.list_ws(), 'active': _ws_activo})
+        return jsonify({'workspaces': _gestor.list_ws(), 'active': _ws()})
     name = (request.json or {}).get('name', '')
-    if _ocupado() and (request.method == 'POST' or _ws_activo == _case_slug(name)):
-        return _error('a recon/task is running -- wait for it before switching case', 409)
+    slug = _case_slug(name)
     if request.method == 'POST':
         try:
             nuevo = _gestor.create(name)
         except ValueError as e:
             return _error(str(e), 400)
-        _activar(nuevo, _case_slug(name))
-        return jsonify({'ok': True, 'active': _ws_activo})
-    if request.method == 'DELETE':
-        if not _gestor.delete(name):
-            return _error('workspace not found', 404)
-        if _ws_activo == _case_slug(name):
-            _activar(Store(), None)
-        return jsonify({'ok': True, 'active': _ws_activo})
+        _activar(nuevo, slug)
+        return jsonify({'ok': True, 'active': slug})
+    if slug and _ocupado(slug):
+        return _error('a recon, task or monitor is using this case -- stop it or wait before deleting', 409)
+    if not _gestor.delete(name):
+        return _error('workspace not found', 404)
+    with _almacen_lock:
+        _casos.pop(slug, None)
+    if _ws_activo == slug:
+        _activar(Store(), None)
+        _casos.pop(slug, None)
+    return jsonify({'ok': True, 'active': None if _ws() == slug else _ws()})
 
 @app.route('/api/v2/workspaces/open', methods=['POST'])
 def api_v2_workspace_abrir():
-    """Loads a workspace into memory and makes it the active one (F3 step 45)."""
-    name = (request.json or {}).get('name', '')
-    if _ocupado():
-        return _error('a recon/task is running -- wait for it before switching case', 409)
-    try:
-        cargado = _gestor.load(name)
-    except KeyError:
+    """Opens a workspace (F3 step 45). The tab that asked keeps working on it by sending
+    X-Obsidian-Case; other tabs stay on theirs."""
+    slug = _case_slug((request.json or {}).get('name', ''))
+    if not slug or not _gestor.exists(slug):
         return _error('workspace not found', 404)
-    _activar(cargado, _case_slug(name))
-    return jsonify({'ok': True, 'active': _ws_activo, 'total_entities': len(_store)})
+    store = _abrir_caso(slug)
+    _activar(store, slug)
+    return jsonify({'ok': True, 'active': slug, 'total_entities': len(store)})
 
 @app.route('/api/v2/workspaces/history')
 def api_v2_ws_historial():
     """Transform history of the active workspace (F3 step 48)."""
-    return jsonify({'history': _gestor.history(_ws_activo) if _ws_activo else []})
+    return jsonify({'history': _gestor.history(_ws()) if _ws() else []})
 
 @app.route('/api/v2/workspaces/snapshot', methods=['GET', 'POST'])
 def api_v2_ws_snapshot():
     """Create (POST) or list (GET) snapshots of the active workspace (F3 step 49)."""
-    if not _ws_activo:
+    if not _ws():
         return _error('no active workspace', 400)
     if request.method == 'POST':
         try:
-            sid = _gestor.snapshot(_ws_activo)
+            sid = _gestor.snapshot(_ws())
         except KeyError:
             return _error('workspace not found', 404)
         return jsonify({'ok': True, 'snapshot': sid})
-    return jsonify({'snapshots': _gestor.list_snapshots(_ws_activo)})
+    return jsonify({'snapshots': _gestor.list_snapshots(_ws())})
 
 _OPSEC = {'anonimo': False}
 
@@ -2493,10 +2649,14 @@ def api_v2_opsec_perfil():
                 json.dump(perfiles, f, indent=2, ensure_ascii=False)
         except Exception as e:
             return _error(f'could not save: {e}', 500)
-        if ws == _ws_activo:
-            _apply_opsec_profile(ws)
+        with _red_lock:
+            if ws == _red['ws'] or ws == _ws():
+                if _red['casos']:
+                    return _error('profile saved, but the network is in use -- reopen the case when it finishes to apply it', 409)
+                _apply_opsec_profile(ws)
+                _red['ws'] = ws
         return jsonify({'ok': True})
-    return jsonify({'perfil': _read_profiles().get(_ws_activo, {}), 'active': _ws_activo,
+    return jsonify({'perfil': _read_profiles().get(_ws(), {}), 'active': _ws(),
                     'estado': {'anonimo': _OPSEC['anonimo'], 'higiene': _OPSEC_HIGIENE['on'],
                                'proxies': len(_PROXIES['pool']), 'person': _OPSEC.get('person')}})
 
@@ -2564,7 +2724,12 @@ def api_v2_playbook():
         _rotate_proxy()
     _record_footprint(f"playbook:{pb['name']}", pb['input'], value)
     # red fuera del lock (Store aislado), igual que _run_transform_internal
-    store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd))
+    try:
+        with _red_de(_ws()):
+            store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd),
+                                                  f"playbook {pb['name']} · {value[:60]}")
+    except ValueError as e:   # otro caso usa la red con otro perfil OPSEC
+        return _error(str(e), 409)
     if ws:
         with _almacen_lock:
             try:
@@ -2604,16 +2769,12 @@ def api_v2_import():
             try:
                 e = Entity(t, v)
                 if e.well_formed():
-                    _store.add(e)
+                    _st().add(e)
                     added += 1
             except ValueError:
                 continue
-        if _ws_activo and added:
-            try:
-                _gestor.save(_ws_activo, _store)
-            except Exception as _e:
-                log.warning("autosave failed: %s", _e)
-    return jsonify({'added': added, 'total_entities': len(_store)})
+        _autosave()
+    return jsonify({'added': added, 'total_entities': len(_st())})
 
 _IMPORT_MAX = 25 * 1024 * 1024
 
@@ -2635,16 +2796,13 @@ def api_v2_import_file():
     except Exception as e:   # archivo hostil/corrupto (zlib, recursion, tipos raros): 400, nunca 500
         return _error(f'import failed: {e.__class__.__name__}: {str(e)[:200]}', 400)
     with _almacen_lock:
-        for e in nuevo.entities:
-            _store.add(e)
-        for r in nuevo.relations:
-            _store.relate(r.source, r.target, r.label)
-        if _ws_activo:
-            try:
-                _gestor.save(_ws_activo, _store)
-            except Exception as _e:
-                log.warning("autosave import failed: %s", _e)
-        st['total_entities'] = len(_store)
+        with _deshacer.paso(_st(), f'import {(f.filename or "file")[:60]}', [e.id for e in nuevo.entities]):
+            for e in nuevo.entities:
+                _st().add(e)
+            for r in nuevo.relations:
+                _st().relate(r.source, r.target, r.label)
+        _autosave()
+        st['total_entities'] = len(_st())
     return jsonify(st)
 
 # ── Extreme OPSEC: kill-switch, paranoid mode, shield status, Tor identity ────
@@ -2685,10 +2843,56 @@ def _opsec_endpoint_guard():
         return _error(str(e), 403)
 
 
+# SESSION (proxies/Tor) es UNA para todo el proceso, pero cada caso puede exigir su propia
+# identidad de red. Mientras un caso la usa, otro con distinto perfil no puede cambiarla.
+_red_lock = threading.RLock()
+_red = {'ws': None, 'casos': {}}   # ws del perfil aplicado; usos en curso por caso
+
+def _red_asegurar(ws, forzar=False):
+    """Aplica el perfil OPSEC de `ws` si hace falta. ValueError si otro caso esta usando la
+    red con una identidad distinta (cambiarla a mitad sacaria su trafico por otra IP)."""
+    with _red_lock:
+        if _red['ws'] == ws and not forzar:
+            return
+        perfiles = _read_profiles()
+        distinto = _red['ws'] != ws and (ws in perfiles or _red['ws'] in perfiles)
+        if (distinto or forzar) and _red['casos']:
+            if not distinto:
+                return
+            raise ValueError(f'OPSEC: case "{_red["ws"] or "ephemeral"}" is using the network with a different '
+                             'profile -- wait for it to finish')
+        if distinto or forzar:
+            _apply_opsec_profile(ws)
+        _red['ws'] = ws
+
+def _red_tomar(ws):
+    """Reserva la red para `ws` hasta _red_soltar(ws)."""
+    with _red_lock:
+        _red_asegurar(ws)
+        _red['casos'][ws] = _red['casos'].get(ws, 0) + 1
+
+def _red_soltar(ws):
+    with _red_lock:
+        n = _red['casos'].get(ws, 0) - 1
+        if n > 0:
+            _red['casos'][ws] = n
+        else:
+            _red['casos'].pop(ws, None)
+
+@contextlib.contextmanager
+def _red_de(ws):
+    _red_tomar(ws)
+    try:
+        yield
+    finally:
+        _red_soltar(ws)
+
+
 def _opsec_guard():
     """Kill-switch (fail-CLOSED): refuse to run a transform unless traffic is provably
     anonymized. Prevents leaking your real IP to a target because Tor/proxy silently
-    dropped. No-op when the kill-switch is off."""
+    dropped. No-op when the kill-switch is off. Primero pone la red con el perfil del caso."""
+    _red_asegurar(_ws())
     if _OPSEC.get('requiere_anon') and not _anon_engaged():
         raise ValueError('OPSEC: el perfil del caso exige anonimato y Tor/proxy no esta activo -- bloqueado')
     if not _OPSEC.get('killswitch'):
@@ -2998,7 +3202,12 @@ def _webhook_execute(token):
     _record_footprint(f"webhook:{pb['name']}", pb['input'], value)
     from core.transforms import Machine, Runner
     machine = Machine(name=pb['name'], steps=tuple(pb['steps']))
-    store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd))
+    try:
+        with _red_de(_ws()):
+            store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd),
+                                                  f"playbook {pb['name']} · {value[:60]}")
+    except ValueError as e:   # otro caso usa la red con otro perfil OPSEC
+        return _error(str(e), 409)
     if ws:
         with _almacen_lock:
             try:
@@ -3049,7 +3258,7 @@ def api_v2_map():
     Feeds the live map. Coordinates are REAL (geo_ip lat/lon, EXIF GPS) — IP geo is
     city/datacenter-accurate, not household-accurate."""
     pts, by_id = [], {}
-    for e in _store.entities:
+    for e in _st().entities:
         c = _coords_of(e)
         if not c:
             continue
@@ -3059,13 +3268,13 @@ def api_v2_map():
                     'city': (e.properties or {}).get('city'),
                     'country': (e.properties or {}).get('country')})
     arcs = []
-    for r in _store.relations:
+    for r in _st().relations:
         if r.source in by_id and r.target in by_id and r.source != r.target:
             s, t = by_id[r.source], by_id[r.target]
             arcs.append({'from': {'lat': s[0], 'lon': s[1]},
                          'to': {'lat': t[0], 'lon': t[1]}, 'label': r.label})
     return jsonify({'points': pts, 'arcs': arcs,
-                    'located': len(pts), 'total': len(_store)})
+                    'located': len(pts), 'total': len(_st())})
 
 _LAYER_CACHE = {}
 _LAYER_TTL = 60
@@ -3393,11 +3602,11 @@ def api_v2_stats():
     """Live numbers for the current case: risk score, entity counts by type, findings by
     severity, and headline metrics (open ports, CVEs incl. actively-exploited, exposed
     files/secrets, subdomains, located entities)."""
-    ents = _store.entities
+    ents = _st().entities
     by_type = {}
     for e in ents:
         by_type[e.type] = by_type.get(e.type, 0) + 1
-    findings = correlate(_store)
+    findings = correlate(_st())
     sev = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
     for h in findings:
         if h.severity in sev:
@@ -3421,7 +3630,7 @@ def api_v2_stats():
         'exposed_secrets': _tagged('exposed-secret'),
         'located_on_map': located,
     }
-    return jsonify({'workspace': _ws_activo, 'headline': headline,
+    return jsonify({'workspace': _ws(), 'headline': headline,
                     'severity': sev, 'by_type': by_type, 'countries': countries})
 
 # ── Diff (compare two workspaces) ─────────────────────────────────────────────
@@ -3456,21 +3665,18 @@ def api_v2_triage():
         if status not in _TRIAGE:
             return _error('bad status', 400)
         with _almacen_lock:
-            e = _store.get(d.get('id'))
+            e = _st().get(d.get('id'))
             if not e:
                 return _error('entity not found', 404)
-            for t in [t for t in e.tags if t.startswith('triage:')]:
-                e.untag(t)
-            if status != 'new':
-                e.tag(f'triage:{status}')
-            if _ws_activo:
-                try:
-                    _gestor.save(_ws_activo, _store)
-                except Exception as _e:
-                    log.warning("autosave failed: %s", _e)
+            with _deshacer.paso(_st(), f'triage {status} · {e.value[:60]}', [e.id]):
+                for t in [t for t in e.tags if t.startswith('triage:')]:
+                    e.untag(t)
+                if status != 'new':
+                    e.tag(f'triage:{status}')
+            _autosave()
         return jsonify({'ok': True, 'id': d.get('id'), 'status': status})
     cols = {s: [] for s in _TRIAGE}
-    for e in _store.entities:
+    for e in _st().entities:
         st = next((t.split(':', 1)[1] for t in e.tags if t.startswith('triage:')), 'new')
         if st not in cols:
             st = 'new'
@@ -3612,7 +3818,7 @@ def api_v2_inventario():
     """Inventory of the target's internet-facing assets, in one place (F12 step 144)."""
     inv = {}
     for t in _ACTIVE_TYPES:
-        ents = _store.of_type(t)
+        ents = _st().of_type(t)
         if ents:
             inv[t] = [{'value': e.value, 'tags': sorted(e.tags),
                        'props': {k: e.properties[k] for k in list(e.properties)[:4]}}
@@ -3625,27 +3831,27 @@ def api_v2_inventario():
 def api_v2_diff_historico():
     """How the target's surface changed vs an earlier snapshot (F12 step 151).
     Without ?snapshot it returns the list of available snapshots."""
-    if not _ws_activo:
+    if not _ws():
         return _error('no active workspace', 400)
     sid = request.args.get('snapshot')
     if not sid:
-        return jsonify({'snapshots': _gestor.list_snapshots(_ws_activo)})
+        return jsonify({'snapshots': _gestor.list_snapshots(_ws())})
     try:
-        viejo = _gestor.load_snapshot(_ws_activo, sid)
+        viejo = _gestor.load_snapshot(_ws(), sid)
     except KeyError:
         return _error('snapshot not found', 404)
     ids_v = {e.id: e for e in viejo.entities}
-    ids_n = {e.id: e for e in _store.entities}
+    ids_n = {e.id: e for e in _st().entities}
     agregados = [{'type': e.type, 'value': e.value} for i, e in ids_n.items() if i not in ids_v]
     removidos = [{'type': e.type, 'value': e.value} for i, e in ids_v.items() if i not in ids_n]
     return jsonify({'snapshot': sid, 'agregados': agregados, 'removidos': removidos,
-                    'total_antes': len(viejo), 'total_ahora': len(_store)})
+                    'total_antes': len(viejo), 'total_ahora': len(_st())})
 
 @app.route('/api/v2/exposure')
 def api_v2_exposicion():
     """Target exposure score: surface size + risk (F12 step 149)."""
-    counts = {t: len(_store.of_type(t)) for t in _ACTIVE_TYPES}
-    h = correlate(_store)
+    counts = {t: len(_st().of_type(t)) for t in _ACTIVE_TYPES}
+    h = correlate(_st())
     risk = risk_score(h)
     return jsonify({'exposicion': exposure_score(counts, risk), 'risk': risk,
                     'surface': counts, 'findings': len(h)})
@@ -3653,22 +3859,22 @@ def api_v2_exposicion():
 @app.route('/api/v2/findings')
 def api_v2_findings():
     """Runs the correlation engine on the active case (F4 steps 62, 64)."""
-    h = correlate(_store)
+    h = correlate(_st())
     return jsonify({'findings': [x.to_dict() for x in h], 'score': risk_score(h)})
 
 @app.route('/api/v2/attack_paths')
 def api_v2_attack_paths():
     """Findings chained into MITRE ATT&CK attack paths (core.ataque)."""
-    return jsonify({'paths': rutas_ataque(correlate(_store))})
+    return jsonify({'paths': rutas_ataque(correlate(_st()))})
 
 def _target_of_store():
     """Best 'target' candidate of the case for the report header. Prefers the SEED
     (entity with no provenance = added by hand, not derived by a transform), so the
     report shows the real target and not a child datum."""
-    ents = _store.entities
+    ents = _st().entities
     if not ents:
         return None
-    obj = _store.of_type('target')
+    obj = _st().of_type('target')
     if obj:
         return sorted(obj, key=lambda e: e.value)[0].value
     orden = {'domain': 0, 'ip': 1, 'email': 2, 'user': 3, 'url': 4, 'wallet': 5}
@@ -3681,7 +3887,7 @@ def _target_of_store():
 def api_v2_report():
     """Self-contained HTML report of the active case (F7 step 93): risk summary,
     findings, entity inventory and embedded graph. ?grafo=0 omits it (lighter)."""
-    h = correlate(_store)
+    h = correlate(_st())
     vis_js = None
     if request.args.get('grafo', '1') != '0':
         ruta_vis = os.path.join(STATIC_DIR, _VIS)
@@ -3689,8 +3895,8 @@ def api_v2_report():
             with open(ruta_vis, encoding='utf-8') as f:
                 vis_js = f.read()
     html_doc = generate_report(
-        _store, findings=h, score=risk_score(h),
-        meta={'workspace': _ws_activo, 'target': _target_of_store()},
+        _st(), findings=h, score=risk_score(h),
+        meta={'workspace': _ws(), 'target': _target_of_store()},
         vis_js=vis_js)
     return Response(html_doc, mimetype='text/html')
 
@@ -3701,20 +3907,23 @@ def api_v2_report():
 _monitor = None
 _monitor_tareas = []
 
+_monitor_caso = None   # Caso que vigila; None (CLI) = el caso por defecto
+
 def _monitor_snapshot():
-    with _almacen_lock:
-        return _snap_estado(_store)
+    with _almacen_lock, _en_caso(_monitor_caso):
+        return _snap_estado(_st())
 
 def _monitor_refrescar():
-    ws = _ws_activo
-    for t in list(_monitor_tareas):
-        if _ws_activo != ws or (_monitor is not None and not _monitor.active):
-            log.info("monitor: el caso cambio o el monitor paro a mitad de ciclo -- se corta")
-            return   # antes seguia y metia entidades del objetivo viejo en el caso nuevo
-        try:
-            _run_transform_internal(t['type'], t['value'], t['transform'])
-        except Exception as e:
-            log.debug("monitor: transform %s failed: %s", t.get('transform'), e)
+    caso = _monitor_caso
+    with _en_caso(caso):
+        for t in list(_monitor_tareas):
+            if _monitor_caso is not caso or (_monitor is not None and not _monitor.active):
+                log.info("monitor: paro o cambio de caso a mitad de ciclo -- se corta")
+                return
+            try:   # deshacible=False: lo que entra solo no debe tapar los pasos del analista
+                _run_transform_internal(t['type'], t['value'], t['transform'], deshacible=False)
+            except Exception as e:
+                log.debug("monitor: transform %s failed: %s", t.get('transform'), e)
 
 def _ntfy_topic():
     """ntfy topic: env OBSIDIAN_NTFY or the vault (key 'ntfy_topic')."""
@@ -3731,7 +3940,7 @@ def _clave_hallazgo(h):
 
 def _hallazgos_graves():
     with _almacen_lock:
-        return {_clave_hallazgo(h): h for h in correlate(_store) if h.severity in ('critical', 'high')}
+        return {_clave_hallazgo(h): h for h in correlate(_st()) if h.severity in ('critical', 'high')}
 
 _monitor_vistos = set()
 
@@ -3739,9 +3948,8 @@ def _monitor_alerta(changes):
     """Monitor alert hook (step 95): notifies the phone via ntfy (step 96). New
     high/critical findings go first and raise the priority: '3 new entities' is noise,
     'subdomain now vulnerable to takeover' is the reason to watch."""
-    if _monitor_ws is not None and _ws_activo != _monitor_ws:
-        return   # el ciclo era del caso anterior: su diff contra el caso nuevo es basura
-    graves = _hallazgos_graves()
+    with _en_caso(_monitor_caso):
+        graves = _hallazgos_graves()
     nuevos = [h for k, h in graves.items() if k not in _monitor_vistos]
     _monitor_vistos.update(graves)
     texto = changes.summary()
@@ -3772,14 +3980,12 @@ def _monitor_guardar(cfg):
     except OSError as e:
         log.warning("monitor: no se pudo guardar la config: %s", e)
 
-_monitor_ws = None
-
 def _monitor_arrancar(interval, tareas):
-    global _monitor, _monitor_tareas, _monitor_ws
-    _monitor_tareas = tareas
-    _monitor_ws = _ws_activo
+    global _monitor, _monitor_tareas, _monitor_caso
     if _monitor and _monitor.active:
         _monitor.stop()
+    _monitor_tareas = tareas
+    _monitor_caso = Caso(_st(), _ws())
     _monitor_vistos.clear()
     _monitor_vistos.update(_hallazgos_graves())   # solo avisa de lo que aparezca DESPUES
     _monitor = Monitor(_monitor_snapshot, _monitor_refrescar,
@@ -3811,11 +4017,11 @@ def _tareas_monitor_default():
     seed_valor = _target_of_store()
     if not seed_valor:
         return []
-    seed = next((e for e in _store.entities if e.value == seed_valor), None)
+    seed = next((e for e in _st().entities if e.value == seed_valor), None)
     if not seed:
         return []
     usados = set()
-    for e in _store.entities:
+    for e in _st().entities:
         usados |= set(e.sources)
     applicable = {t.name for t in REGISTRO.applicable(seed.type)}
     return [{'type': seed.type, 'value': seed.value, 'transform': n}
@@ -3829,6 +4035,7 @@ def api_v2_monitor():
         'interval': _monitor.interval if _monitor else None,
         'last_cycle': _monitor.last_cycle if _monitor else None,
         'tasks': _monitor_tareas,
+        'workspace': _monitor_caso.ws if _monitor_caso else None,
         'ntfy': bool(_ntfy_topic()),
         'persistent': os.path.exists(_MONITOR_FILE),
         'alerts': _monitor.alerts if _monitor else []})
@@ -3863,8 +4070,8 @@ def api_v2_monitor_start():
     if not tareas:
         return _error('nothing to monitor: add a target and run transforms first', 400)
     _monitor_arrancar(interval, tareas[:100])
-    persistente = bool(_ws_activo)
-    _monitor_guardar({'workspace': _ws_activo, 'interval': interval, 'tasks': _monitor_tareas}
+    persistente = bool(_ws())
+    _monitor_guardar({'workspace': _ws(), 'interval': interval, 'tasks': _monitor_tareas}
                      if persistente else None)
     return jsonify({'active': True, 'interval': interval, 'tasks': _monitor_tareas,
                     'persistent': persistente})
@@ -3932,13 +4139,13 @@ def api_v2_extraer_texto():
     with _almacen_lock:
         for type, value in extract_entities(text):
             try:
-                e = _store.create(type, value)
+                e = _st().create(type, value)
                 agregadas.append({'type': e.type, 'value': e.value})
             except Exception:
                 pass
-        if _ws_activo:
+        if _ws():
             try:
-                _gestor.save(_ws_activo, _store)
+                _gestor.save(_ws(), _st())
             except Exception as _e:
                 log.warning("autosave extraer_texto: %s", _e)
     return jsonify({'agregadas': agregadas, 'total': len(agregadas)})
@@ -3951,7 +4158,7 @@ def api_v2_chat():
     pregunta = ((request.json or {}).get('pregunta', '') or '').strip()
     if not pregunta:
         return _error('empty question', 400)
-    contexto = json.dumps(_store.to_dict(), default=str)[:3500]
+    contexto = json.dumps(_st().to_dict(), default=str)[:3500]
     prompt = (f'You are an analyst with access to this OSINT case. Answer the question using ONLY this '
               f'data; if the answer is not in it, say so clearly.\n\nData:\n{contexto}\n\n'
               f'Question: {pregunta}')
@@ -4020,7 +4227,7 @@ def api_v2_ia_modo(modo):
         return _error('invalid mode', 404)
     if not ia.available():
         return _error('AI (Ollama) unavailable', 503)
-    contexto = json.dumps(_store.to_dict(), default=str)[:3500]
+    contexto = json.dumps(_st().to_dict(), default=str)[:3500]
     prompt = _AI_PROMPTS[modo].format(target=_target_of_store() or 'el target', data=contexto)
     try:
         resp = ia.ask(prompt, max_tokens=700, temp=0.4)
@@ -4032,11 +4239,11 @@ def api_v2_ia_modo(modo):
 def api_v2_findings_ai():
     """AI-assisted correlation (F4 step 65): Ollama summarizes the risk and
     suggests the next step from the case findings."""
-    h = correlate(_store)
+    h = correlate(_st())
     if not h:
         return jsonify({'summary': 'No findings to analyze yet. Run more transforms.'})
     counts = {}
-    for e in _store.entities:
+    for e in _st().entities:
         counts[e.type] = counts.get(e.type, 0) + 1
     ents = ', '.join(f'{n} {t}' for t, n in counts.items())
     lista = '\n'.join(f'- [{x.severity}] {x.message}' for x in h)
@@ -4058,10 +4265,10 @@ def api_v2_verificar():
     """SECOND SHIELD: the AI reviews each finding with the real EVIDENCE, explains
     why it is (or is not) dangerous and flags likely false positives. It SUGGESTS,
     it does not delete -- the human confirms (LLM-as-verifier)."""
-    h = correlate(_store)
+    h = correlate(_st())
     if not h:
         return jsonify({'revisiones': []})
-    idmap = {e.id: e for e in _store.entities}
+    idmap = {e.id: e for e in _st().entities}
     revisiones = []
     for hall in h[:6]:
         ev = []

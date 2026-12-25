@@ -429,6 +429,10 @@ class Store:
         # antes el save repetia TODOS los DELETE de la sesion -> 17.8 s con 3000 borrados
         self._pend_db: set = set()
         self._pend_rels_db: set = set()
+        # que hay ya en disco y en que archivo (core.persistencia): guardar solo cambios
+        self._disco: dict | None = None
+        self.pasos: list = []      # core.deshacer: en memoria, no se guardan en el caso
+        self.rehechos: list = []
 
     def _publish(self, event, *args):
         if self._bus is not None:
@@ -476,19 +480,45 @@ class Store:
 
     def remove(self, id_: str) -> bool:
         """Deletes an entity and every relation touching it (manual graph editing)."""
+        return bool(self.remove_many([id_]))
+
+    def remove_many(self, ids) -> int:
+        """Borra varias de una pasada: recorrer todas las relaciones por cada nodo hacia
+        cuadratico el borrado de una seleccion grande. Devuelve cuantas existian."""
         with self._lock:
-            e = self._entities.pop(id_, None)
-            if e is None:
-                return False
-            self._by_type.get(e.type, set()).discard(id_)
-            for rid in [r.id for r in self._relations.values() if id_ in (r.source, r.target)]:
+            fuera = {i: self._entities.pop(i) for i in set(ids) if i in self._entities}
+            if not fuera:
+                return 0
+            for i, e in fuera.items():
+                self._by_type.get(e.type, set()).discard(i)
+            for rid in [r.id for r in self._relations.values() if r.source in fuera or r.target in fuera]:
                 self._relations.pop(rid)
                 self._rels_borradas.add(rid)
                 self._pend_rels_db.add(rid)
-            self._borradas.add(id_)
-            self._pend_db.add(id_)
-        self._publish('entity_removed', e)
-        return True
+            self._borradas |= fuera.keys()
+            self._pend_db |= fuera.keys()
+        for e in fuera.values():
+            self._publish('entity_removed', e)
+        return len(fuera)
+
+    def reponer(self, entity: Entity) -> None:
+        """Deja la entidad EXACTAMENTE asi (deshacer): sustituye en vez de fusionar, y ya no
+        cuenta como borrada por el analista."""
+        with self._lock:
+            viva = self._entities.get(entity.id)
+            if viva is None:
+                self._borradas.discard(entity.id)
+                self.add(entity)
+            else:   # mismo objeto: un transform en curso puede tener la referencia
+                viva.properties, viva.sources = entity.properties, entity.sources
+                viva.tags, viva.provenance = entity.tags, entity.provenance
+                viva.confidence, viva.created = entity.confidence, entity.created
+                viva._prov_n = -1
+
+    def reponer_relacion(self, rel: 'Relation') -> None:
+        with self._lock:
+            self._rels_borradas.discard(rel.id)
+            self._relations.setdefault(rel.id, rel)
 
     def unrelate(self, rel_id: str) -> bool:
         with self._lock:

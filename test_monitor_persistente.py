@@ -66,7 +66,7 @@ def test_alerta_destaca_hallazgo_grave_nuevo(cl, monkeypatch):
     s = Store(); sub = s.create('subdomain', 'a.example.com')
     monkeypatch.setattr(W, '_store', s)
     monkeypatch.setattr(W, '_ntfy_topic', lambda: 'topic')
-    monkeypatch.setattr(W, '_monitor_ws', None)
+    monkeypatch.setattr(W, '_monitor_caso', None)
     enviados = []
     monkeypatch.setattr(W, 'send_ntfy', lambda topic, texto, **k: enviados.append((texto, k)))
     W._monitor_vistos.clear(); W._monitor_vistos.update(W._hallazgos_graves())
