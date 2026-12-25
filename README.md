@@ -12,7 +12,7 @@
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
 ![Tests](https://img.shields.io/badge/tests-675%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
-![Transforms](https://img.shields.io/badge/transforms-134-orange)
+![Transforms](https://img.shields.io/badge/transforms-141-orange)
 
 OBSIDIAN takes two ideas that already work — Maltego's model (entities you expand
 with transforms into a graph) and SpiderFoot's (typed events feeding a correlation
@@ -76,7 +76,7 @@ username, wallet, and 18 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
-**Transform engine — 134 of them.** DNS, RDAP, Certificate Transparency, subdomain
+**Transform engine — 141 of them.** DNS, RDAP, Certificate Transparency, subdomain
 enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**), passive DNS
 (AlienVault OTX, free key), **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
@@ -109,7 +109,7 @@ scan export (SpiderFoot) and it becomes an OBSIDIAN case: typed entities, links,
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
 was reached, a timeline, and PNG export.
 
-**Risk correlation — 18 built-in rules + 20 YAML rules.** The engine reads the whole graph and flags patterns
+**Risk correlation — 18 built-in rules + 22 YAML rules.** The engine reads the whole graph and flags patterns
 no single transform sees on its own: a sensitive port exposed to the internet, an
 expired TLS certificate, a malicious IP, a leaked email next to an exposed login
 panel, software past its end-of-life. Findings are scored and sorted. Write your own

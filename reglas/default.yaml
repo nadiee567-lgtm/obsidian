@@ -138,3 +138,14 @@
   severity: low
   message: "{value} aparece en codigo publico de GitHub -- revisar si hay config o credenciales"
   when: {tag: github-mentioned}
+
+# --- t11 ---
+- name: spf-permerror
+  severity: medium
+  message: "{value}: el SPF pasa de 10 lookups DNS -- da permerror y deja de proteger contra suplantacion"
+  when: {type: domain, tag: spf-lookups-exceeded}
+
+- name: wp-user-enum
+  severity: medium
+  message: "{value} expone sus usuarios de WordPress por la REST API (nombres de login para fuerza bruta)"
+  when: {type: domain, tag: wp-user-enum}

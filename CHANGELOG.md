@@ -21,6 +21,12 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **7 transforms (t11, keyless)**: `cloud_provider` (IP in AWS / Google Cloud / Cloudflare /
+  Fastly published ranges -> tags `cloud` / `cdn`, provider, service, region),
+  `abuse_contact` (RIPEstat), `spf_includes` (expands the SPF chain, flags >10 lookups =
+  permerror), `github_commit_emails` (author emails from the user's own repos' commits),
+  `bluesky_user`, `npm_user` (packages + publisher email), and the active `wp_users`
+  (WordPress REST user enumeration; skipped by the passive profile). Total: 141.
 - **Maltego export (`/api/v2/export/mtgx`)**: native `.mtgx` with standard Maltego entity
   types; OBSIDIAN type and tags ride along as `obsidian.type` / `obsidian.tags`, so
   exporting and re-importing is lossless (types Maltego lacks, like `port`, survive).

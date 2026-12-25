@@ -93,7 +93,7 @@ def test_validacion_reporta_errores():
 
 
 def test_paquete_por_defecto_carga_y_dispara():
-    assert len(C._PACK_RULES) >= 20
+    assert len(C._PACK_RULES) >= 22
     nombres = [r['name'] for r in C._PACK_RULES]
     assert len(nombres) == len(set(nombres))
     s = Store()
