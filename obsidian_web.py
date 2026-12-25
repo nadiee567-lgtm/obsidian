@@ -448,8 +448,9 @@ def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
     '-' is read as a flag), validate the target by type with _validate() BEFORE
     calling here.
 
-    This is the ONLY way the app runs external commands -- there is no shell=True
-    anywhere. A few pentest tools are shell pipelines by design (echo | tool,
+    This is how transforms and tools run external commands -- no shell=True here. The
+    one deliberate exception is the loopback-gated web terminal (search 'deliberate
+    shell=True'), which runs what the analyst types. A few pentest tools are shell pipelines by design (echo | tool,
     tool | head): those pass the pipeline as an explicit run_tool(['bash','-c',
     pipeline]) with an arg already checked by _safe_target(), so the shell is
     localized and auditable, not a blanket helper.
@@ -2046,12 +2047,13 @@ def api_v2_entidad():
         return _error(str(e), 400)
     if not ent.well_formed():
         return _error(f'malformed value for {type}', 400)
-    ent = _store.add(ent)
-    if _ws_activo:
-        try:
-            _gestor.save(_ws_activo, _store)
-        except Exception as _e:
-            log.warning("autosave failed: %s", _e)
+    with _almacen_lock:   # sin lock competia con el merge de un recon y el autosave
+        ent = _store.add(ent)
+        if _ws_activo:
+            try:
+                _gestor.save(_ws_activo, _store)
+            except Exception as _e:
+                log.warning("autosave failed: %s", _e)
     return jsonify({'ok': True, 'id': ent.id})
 
 def _autosave():
