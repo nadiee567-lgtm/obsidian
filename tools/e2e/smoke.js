@@ -62,6 +62,26 @@ async function login(ctx) {
   const st = await p.innerText('#status');
   check(/done/.test(st) && (await p.innerText('#filtros')).includes('port'), `recon 1-click con progreso en vivo (${st})`);
 
+  // rutas de ataque + identidades: email filtrado + panel de login + usuario con el mismo nombre
+  const ids = await p.evaluate(async () => {
+    const post = (u, b) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+    const em = await post('/api/v2/entity', { type: 'email', value: 'ana_lopez@example.com' });
+    const sub = await post('/api/v2/entity', { type: 'subdomain', value: 'login.example.com' });
+    await post('/api/v2/entity', { type: 'user', value: 'ana_lopez' });
+    await post('/api/v2/entity/tag', { id: em.id, tag: 'leaked' });
+    await post('/api/v2/entity/tag', { id: sub.id, tag: 'login-panel' });
+    await pintarGrafo(); await pintarHallazgos();
+    return [em.id, sub.id];
+  });
+  check(ids.every(Boolean), 'API: crear entidades y etiquetarlas');
+  check(/PATH[\s\S]*Leaked or hardcoded credentials/.test(await p.innerText('#hallazgos')), 'hallazgos: fila PATH de ruta de ataque');
+  await p.click('#btnInsights'); await p.waitForTimeout(1200);
+  check(/IDENTITIES[\s\S]*ana_lopez/.test(await p.innerText('#insights')), 'insights: grupo de identidad ana_lopez');
+  await p.click('#btnPlaybooks'); await p.waitForTimeout(800);
+  const pb = await p.innerText('#playbooks');
+  check(/bug_bounty[\s\S]*ACTIVE/.test(pb) && /YOUR PLAYBOOKS/.test(pb), 'playbooks: integrados nuevos, ACTIVE marcado, editor YAML');
+  await p.click('#pbCerrar');
+
   // edicion manual del grafo: enlazar 2 nodos y borrar uno (doble confirmacion, sin dialogos)
   const par = await p.evaluate(() => { const ids = nodes.getIds().slice(0, 2); network.selectNodes(ids); return ids; });
   const antes = await p.evaluate(() => edges.length);
