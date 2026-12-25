@@ -308,7 +308,7 @@ def _t_darkweb(entity, ctx):
             break
 
 
-@transform(input='url', outputs=(), name='url_check',
+@transform(input='url', outputs=(), name='url_check', requires_key=True,
            description='URL reputation in URLhaus (abuse.ch, CC0, free key)')
 def _t_url_check(entity, ctx):
     # H4: URLhaus ya exige Auth-Key (401 sin ella). 'no_results' = no catalogada (empty legitimo)

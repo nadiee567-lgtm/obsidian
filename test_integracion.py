@@ -436,13 +436,6 @@ def test_v2_run_transform_inexistente():
     assert r.status_code == 400
 
 
-def test_v2_graph_migrate_empty():
-    c = _client()
-    r = c.get('/api/v2/grafo?migrar=1')
-    assert r.status_code == 200
-    assert r.get_json() == {'entities': [], 'relations': []}
-
-
 def test_auth_protege_v2():
     c = ob.app.test_client()
     r = c.get('/api/v2/transforms/domain')
@@ -494,12 +487,14 @@ def test_recon_no_se_pierde_si_cambian_de_workspace(monkeypatch, tmp_path):
         s['auth'] = True
     assert c.post('/api/v2/workspaces/open', json={'name': 'caso-a'}).status_code == 200
 
-    def batch_lento(tasks, store, lock=None, on_progreso=None):
+    def batch_lento(tasks, store, lock=None, on_progreso=None, **k):
         c.post('/api/v2/workspaces/open', json={'name': 'caso-b'})   # cambio a mitad
         store.create('ip', '93.184.216.34')
         return [('x', 1)]
-    monkeypatch.setattr(ob, 'run_batch', batch_lento)
-    monkeypatch.setattr(ob.REGISTRO, 'para_recon', lambda *a, **k: [])
+    import core.transforms as ct
+    monkeypatch.setattr(ct, 'run_batch', batch_lento)
+    from types import SimpleNamespace
+    monkeypatch.setattr(ob.REGISTRO, 'para_recon', lambda *a, **k: [SimpleNamespace(name='x')])
     r = c.post('/api/v2/recon', json={'type': 'domain', 'value': 'example.com'})
     assert r.status_code == 200 and r.get_json()['workspace'] == 'caso-a'
     assert g.load('caso-a').find('ip', '93.184.216.34') is not None

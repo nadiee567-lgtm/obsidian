@@ -617,11 +617,11 @@ def test_recon_no_escanea_terceros():
     import core.transforms as ct
     vistos = []
     orig = ct.run_batch
-    ob.run_batch = lambda tasks, *a, **k: vistos.extend(t[2] for t in tasks) or []
-    try:
-        c.post('/api/v2/recon', json={'type': 'ip', 'value': '127.0.0.1'})
+    ct.run_batch = lambda tasks, *a, **k: vistos.extend(t[2] for t in tasks) or []
+    try:   # activo: el caso peor (con escaneos) tampoco toca la /24
+        c.post('/api/v2/recon', json={'type': 'ip', 'value': '127.0.0.1', 'activo': True})
     finally:
-        ob.run_batch = orig
+        ct.run_batch = orig
     assert vistos and 'range_scan' not in vistos
 
 

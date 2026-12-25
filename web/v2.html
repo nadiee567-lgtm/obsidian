@@ -680,16 +680,19 @@ async function insights(silencioso){
 }
 
 async function reconNodo(type,value){
-  const pasivo=localStorage.getItem('reconPasivo')==='1';   // perfil pasivo: sin nmap/nuclei/rutas
-  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value,pasivo}))).job_id; }
+  const pasivo=localStorage.getItem('reconPasivo')!=='0';   // pasivo por defecto: sin nmap/nuclei/rutas
+  const profundidad=+(localStorage.getItem('reconSaltos')||'2');   // recon encadenado (saltos)
+  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value,pasivo,profundidad}))).job_id; }
   catch(e){ setStatus('recon not started: '+e.message,'err'); return; }
   if(!job){ setStatus('recon not started','err'); return; }
   setStatus('recon '+value+' …','run');
   const es=new EventSource('/api/v2/task/'+job+'/stream'); let fallos=0, ultimo=0;
+  let salto=1;
   es.onmessage=async m=>{ const ev=JSON.parse(m.data);
-    if(ev.type==='inicio') setStatus('recon '+value+': 0/'+ev.total,'run');
+    if(ev.type==='salto'){ salto=ev.salto; setStatus('recon '+value+' · hop '+salto+': 0/'+ev.total,'run'); }
+    if(ev.type==='inicio'&&!ev.total) setStatus('recon '+value+': nothing to run','err');
     if(ev.type==='progreso'){ if(ev.status==='error') fallos++;
-      setStatus('recon '+value+': '+ev.hechas+'/'+ev.total+' · '+ev.entities+' entities'+(fallos?' · '+fallos+' failed':''),'run');
+      setStatus('recon '+value+' · hop '+salto+': '+ev.hechas+'/'+ev.total+' · '+ev.entities+' entities'+(fallos?' · '+fallos+' failed':''),'run');
       if(Date.now()-ultimo>1500){ ultimo=Date.now(); pintarGrafo(); } }   // repintar sin ahogar el navegador
     if(ev.type==='fin'){ es.close(); const pintado=await pintarGrafo();
       if(ev.estado==='error'){   // el texto del error vive en el resultado de la tarea
@@ -749,10 +752,17 @@ function mostrarDetalle(id){
   rb.onclick=()=>reconNodo(e.type,e.value); d.appendChild(rb);
   const pl=el('label'); pl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
   const pc=document.createElement('input'); pc.type='checkbox'; pc.id='reconPasivo';
-  pc.checked=localStorage.getItem('reconPasivo')==='1';
+  pc.checked=localStorage.getItem('reconPasivo')!=='0';
   pc.onchange=()=>localStorage.setItem('reconPasivo',pc.checked?'1':'0');
-  pl.appendChild(pc); pl.appendChild(document.createTextNode(' passive only (no port scan / nuclei / sensitive paths)'));
+  pl.appendChild(pc); pl.appendChild(document.createTextNode(' passive only (uncheck = port scan / nuclei / sensitive paths: authorized targets only)'));
   d.appendChild(pl);
+  const sl=el('label'); sl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
+  sl.appendChild(document.createTextNode('chain hops '));
+  const ss=document.createElement('select'); ss.id='reconSaltos';
+  [1,2,3].forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n+(n===1?' (seed only)':''); ss.appendChild(o); });
+  ss.value=localStorage.getItem('reconSaltos')||'2';
+  ss.onchange=()=>localStorage.setItem('reconSaltos',ss.value);
+  sl.appendChild(ss); d.appendChild(sl);
   const modBox=el('div','modbox');
   const mt=el('div','modtit'); mt.textContent='MODULES · '+e.type; modBox.appendChild(mt);
   d.appendChild(modBox);

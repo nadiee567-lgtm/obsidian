@@ -220,6 +220,13 @@ def host_tipo(value: str) -> str:
     return 'subdomain'
 
 
+def registrable(value: str) -> str:
+    """eTLD+1 del host ('a.b.example.co.uk' -> 'example.co.uk'), misma tabla que host_tipo."""
+    labels = normalize('domain', value).split('.')
+    n = 3 if '.'.join(labels[-2:]) in _MULTI_SUFFIX else 2
+    return '.'.join(labels[-n:])
+
+
 def _now() -> str:
     return datetime.datetime.now().isoformat(timespec='seconds')
 

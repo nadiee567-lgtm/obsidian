@@ -55,7 +55,9 @@ async function login(ctx) {
   check(/select exactly 2/.test(await p.innerText('#status')), 'path: pide 2 nodos si no hay seleccion');
   await p.click('#grafo'); await p.keyboard.press('/');
   check(await p.evaluate(() => document.activeElement.id) === 'buscar', 'atajo / enfoca la busqueda');
-  await p.evaluate(() => reconNodo('ip', '127.0.0.1'));   // IP local: solo ports/deep_scan/ptr
+  check(await p.evaluate(() => localStorage.getItem('reconPasivo') !== '0'), 'recon pasivo por defecto');
+  // IP local = objetivo propio: aqui SI se prueba el perfil activo (ports/deep_scan/ptr)
+  await p.evaluate(() => { localStorage.setItem('reconPasivo', '0'); localStorage.setItem('reconSaltos', '1'); reconNodo('ip', '127.0.0.1'); });
   await p.waitForFunction(() => /recon 127\.0\.0\.1 done/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
   const st = await p.innerText('#status');
   check(/done/.test(st) && (await p.innerText('#filtros')).includes('port'), `recon 1-click con progreso en vivo (${st})`);

@@ -1,18 +1,17 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
-import subprocess, requests, json, os, re, threading, time, datetime, html, socket, hashlib, secrets
-import importlib.util, shutil, tempfile, glob, base64, sqlite3, ipaddress
+import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
+import importlib.util, shutil, tempfile, base64, sqlite3, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
 
 from core.config import HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
-from core.validacion import (_MODULE_TYPE, _validate,
-                             _safe_target, _tool_arg_ok, _case_slug, _safe_case_path, _public_url,
+from core.validacion import (_validate,
+                             _safe_target, _tool_arg_ok, _case_slug, _public_url,
                              _public_ip, pin_host)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES, host_tipo, normalize
-from core.transforms import REGISTRO, run_by_name, run_with_status, run_batch
-from core.migracion import migrate_case
+from core.transforms import REGISTRO, run_by_name, run_with_status, run_recursivo
 from core import grafo as _grafo
 from core.workspaces import Manager
 from core.boveda import Vault
@@ -72,43 +71,7 @@ def _db_init():
 
 _db_init()
 
-def _db_save_case(caso_dict):
-    """Mirror of the case in SQLite -- does not replace the JSON, only makes it searchable."""
-    try:
-        con = sqlite3.connect(CASES_DB)
-        con.execute(
-            "INSERT INTO casos (name, target, started, actualizado, datos_json) VALUES (?,?,?,?,?) "
-            "ON CONFLICT(name) DO UPDATE SET target=excluded.target, actualizado=excluded.actualizado, datos_json=excluded.datos_json",
-            (caso_dict.get('name'), caso_dict.get('target'), caso_dict.get('started'),
-             datetime.datetime.now().isoformat(), json.dumps(caso_dict.get('data', {}), default=str))
-        )
-        con.commit()
-        con.close()
-    except Exception as e:
-        log.error("error saving SQLite mirror: %s", e)
 
-def _db_find(termino):
-    """Searches a term (email, domain, username...) across all saved cases."""
-    con = sqlite3.connect(CASES_DB)
-    con.row_factory = sqlite3.Row
-    rows = con.execute(
-        "SELECT name, target, actualizado, datos_json FROM casos WHERE datos_json LIKE ? OR target LIKE ?",
-        (f'%{termino}%', f'%{termino}%')
-    ).fetchall()
-    con.close()
-    results = []
-    for fila in rows:
-        try:
-            data = json.loads(fila['datos_json'])
-        except Exception:
-            data = {}
-        modulos_con_match = [key for key, value in data.items()
-                              if termino.lower() in json.dumps(value, default=str).lower()]
-        results.append({
-            'caso': fila['name'], 'target': fila['target'],
-            'actualizado': fila['actualizado'], 'modulos_con_match': modulos_con_match
-        })
-    return results
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _WEB_DIR = os.path.join(_HERE, 'web')
 def _load_web(name):
@@ -384,8 +347,6 @@ try:
 except Exception as _e:
     log.warning("no se pudo montar backoff/retry en SESSION: %s", _e)
 
-case = {'name': None, 'target': None, 'data': {}, 'history': [], 'started': None}
-case_lock = threading.Lock()
 
 _store = Store()
 
@@ -520,32 +481,8 @@ def _ipapi_get(ip):
 def _which(cmd):
     return subprocess.run(['which',cmd], capture_output=True).returncode == 0
 
-def _save_datum(key, value):
-    with case_lock:
-        case['data'][key] = value
-        case['history'].append({'ts': time.time(), 'key': key, 'summary': str(value)[:100]})
 
-def _ai_stream(prompt):
-    try:
-        r = SESSION.post(f'{OLLAMA}/api/chat', json={
-            'model': MODEL,
-            'messages': [{'role':'system','content':SYSTEM},{'role':'user','content':prompt}],
-            'stream': True,
-            'options': {'num_ctx':2048,'num_predict':600,'temperature':0.4,'num_thread':4}
-        }, timeout=(10,120), stream=True)
-        for line in r.iter_lines():
-            if line:
-                try:
-                    chunk = json.loads(line)
-                    tok = chunk.get('message',{}).get('content','')
-                    if tok: yield tok
-                    if chunk.get('done'): break
-                except Exception: continue
-    except Exception as e:
-        yield f'[AI error: {e}]'
 
-def _ai(prompt):
-    return ''.join(_ai_stream(prompt))
 
 def _get_local_ip():
     try:
@@ -567,638 +504,24 @@ def _tailscale_ip():
         return None
 
 
-def _osint_person(name):
-    data = {'type':'person','target':name,'results':{}}
-    try:
-        r = SESSION.get(f"https://api.duckduckgo.com/?q={requests.utils.quote(name)}&format=json&no_html=1", timeout=8)
-        d = r.json()
-        if d.get('AbstractText'):
-            data['results']['summary'] = d['AbstractText'][:400]
-        topics = [t['Text'][:200] for t in d.get('RelatedTopics',[])[:5] if isinstance(t,dict) and t.get('Text')]
-        if topics: data['results']['temas'] = topics
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    data['results']['dorks'] = [
-        f'"{name}" site:linkedin.com',
-        f'"{name}" site:twitter.com OR site:x.com',
-        f'"{name}" email OR phone OR address',
-        f'"{name}" filetype:pdf',
-        f'"{name}" site:github.com',
-        f'"{name}" "date of birth" OR "birthday"',
-        f'"{name}" site:facebook.com',
-    ]
-    try:
-        r = SESSION.get(f"https://haveibeenpwned.com/unifiedsearch/{requests.utils.quote(name)}",
-                       timeout=6, headers={'User-Agent':'OSINT-Research'})
-        data['results']['hibp'] = 'Possible presence in HIBP' if r.status_code==200 else 'Not found in HIBP'
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    _save_datum(f'persona_{name}', data)
-    return data
 
-def _osint_user(username):
-    data = {'type':'user','target':username,'results':{}}
-    plataformas = {
-        'GitHub':    f'https://github.com/{username}',
-        'Twitter/X': f'https://x.com/{username}',
-        'Instagram': f'https://instagram.com/{username}',
-        'Reddit':    f'https://reddit.com/user/{username}',
-        'TikTok':    f'https://tiktok.com/@{username}',
-        'Telegram':  f'https://t.me/{username}',
-        'GitLab':    f'https://gitlab.com/{username}',
-        'HackerNews':f'https://news.ycombinator.com/user?id={username}',
-        'Medium':    f'https://medium.com/@{username}',
-        'Dev.to':    f'https://dev.to/{username}',
-    }
-    found_list = []
-    def _check(plat, url):
-        try:
-            r = SESSION.get(url, timeout=5, allow_redirects=True)
-            if r.status_code == 200 and 'not found' not in r.text.lower()[:300]:
-                found_list.append({'platform':plat,'url':url})
-        except Exception as _e: log.debug("source unavailable: %s", _e)
-    ths = [threading.Thread(target=_check, args=(p,u)) for p,u in plataformas.items()]
-    for t in ths: t.start()
-    for t in ths: t.join(timeout=8)
-    data['results']['plataformas'] = found_list
-    try:
-        gh = SESSION.get(f'https://api.github.com/users/{username}', timeout=8).json()
-        if gh.get('login'):
-            data['results']['github'] = {
-                'name': gh.get('name','?'), 'bio': gh.get('bio','?'),
-                'repos': gh.get('public_repos',0), 'seguidores': gh.get('followers',0),
-                'ubicacion': gh.get('location','?'), 'email': gh.get('email','hidden'),
-                'web': gh.get('blog','?'), 'created': gh.get('created_at','?')
-            }
-            repos_r = SESSION.get(f'https://api.github.com/users/{username}/repos?per_page=10&sort=updated', timeout=8)
-            if repos_r.status_code == 200:
-                repos = [{'name':r['name'],'url':r['html_url'],'stars':r['stargazers_count'],
-                          'lenguaje':r.get('language','?')} for r in repos_r.json()]
-                data['results']['github_repos'] = repos
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    if _which('sherlock'):
-        out = run_tool(['sherlock', username, '--timeout', '5', '--print-found'], timeout=60, discard_stderr=True)
-        encontrados_sh = [l.strip() for l in out.splitlines() if '[+]' in l]
-        data['results']['sherlock'] = encontrados_sh
-    if _which('maigret'):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            run_tool(['maigret', username, '--timeout', '8', '-J', 'ndjson', '-fo', tmpdir], timeout=90, discard_stderr=True)
-            encontrados_mg = []
-            for fpath in glob.glob(os.path.join(tmpdir, '*.ndjson')):
-                try:
-                    with open(fpath, encoding='utf-8', errors='ignore') as f:
-                        for line in f:
-                            line = line.strip()
-                            if not line: continue
-                            try: rec = json.loads(line)
-                            except Exception: continue
-                            estado = str(rec.get('status', '')).lower()
-                            if 'claim' not in estado: continue
-                            sitio = rec.get('sitename') or rec.get('site_name') or rec.get('name') or '?'
-                            url   = rec.get('url_user') or rec.get('url') or ''
-                            encontrados_mg.append({'platform': sitio, 'url': url})
-                except Exception as _e: log.debug("maigret parse: %s", _e)
-            if encontrados_mg:
-                data['results']['maigret'] = encontrados_mg
-    _save_datum(f'usuario_{username}', data)
-    return data
 
-def _osint_domain(domain):
-    domain = domain.replace('https://','').replace('http://','').split('/')[0]
-    data = {'type':'domain','target':domain,'results':{}}
-    whois_raw = run_tool(['whois', domain], discard_stderr=True)
-    whois_lines = [l.strip() for l in whois_raw.splitlines()
-                   if any(k in l.lower() for k in ['registr','creat','expir','name server','email','org','status'])]
-    data['results']['whois'] = whois_lines[:20]
-    dns = {}
-    for rtype in ['A','AAAA','MX','NS','TXT','CNAME']:
-        out = run_tool(['dig', domain, rtype, '+short'], discard_stderr=True)
-        if out.strip() and 'error' not in out.lower():
-            dns[rtype] = out.strip()
-    data['results']['dns'] = dns
-    try:
-        r = SESSION.get(f'https://crt.sh/?q=%.{domain}&output=json', timeout=12)
-        subs = set()
-        for cert in r.json():
-            for s in cert.get('name_value','').split('\n'):
-                s = s.strip().lstrip('*.')
-                if s.endswith(domain) and s != domain: subs.add(s)
-        data['results']['subdominios'] = sorted(list(subs))[:30]
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    try:
-        import urllib3; urllib3.disable_warnings()
-        r = _fetch_seguro(f'https://{domain}', timeout=8, verify=False)
-        h = r.headers
-        tech = {k:h[k] for k in ['Server','X-Powered-By','X-Generator','X-Framework'] if k in h}
-        missing_sec = [k for k in ['Strict-Transport-Security','Content-Security-Policy',
-                                    'X-Frame-Options','X-Content-Type-Options'] if k not in h]
-        data['results']['tecnologias'] = tech
-        data['results']['headers_faltantes'] = missing_sec
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    if _which('theHarvester'):
-        out = run_tool(['theHarvester', '-d', domain, '-b', 'duckduckgo', '-l', '50'], timeout=45, discard_stderr=True)
-        emails = list(set(re.findall(r'[\w\.-]+@[\w\.-]+', out)))
-        hosts  = list(set(re.findall(r'[\w\.-]+\.'+re.escape(domain), out)))
-        data['results']['emails']  = emails[:15]
-        data['results']['hosts']   = hosts[:15]
-    try:
-        r = SESSION.get(f'http://archive.org/wayback/available?url={domain}', timeout=8)
-        snap = r.json().get('archived_snapshots',{}).get('closest',{})
-        if snap.get('url'): data['results']['wayback'] = snap
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    _save_datum(f'dominio_{domain}', data)
-    return data
 
-def _osint_ip(ip):
-    data = {'type':'ip','target':ip,'results':{}}
-    try:
-        d = _ipapi_get(ip)   # caché TTL compartida (trans #3)
-        if d.get('status') == 'success': data['results']['geo'] = d
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    if _which('nmap'):
-        out = run_tool(['nmap','-T4','--top-ports','20','-sV','--open',ip], timeout=60)
-        ports = [l.strip() for l in out.splitlines() if '/tcp' in l or '/udp' in l]
-        data['results']['ports'] = ports
-    ptr = run_tool(['dig', '-x', ip, '+short'], discard_stderr=True).strip()
-    if ptr: data['results']['ptr'] = ptr
-    try:
-        r = SESSION.get(f'https://api.hackertarget.com/aslookup/?q={ip}', timeout=8)
-        data['results']['asn'] = r.text.strip()
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    _save_datum(f'ip_{ip}', data)
-    return data
 
-def _osint_email(email):
-    data = {'type':'email','target':email,'results':{}}
-    domain = email.split('@')[1] if '@' in email else ''
-    try:
-        r = SESSION.get(f'https://breachdirectory.p.rapidapi.com/?func=auto&term={email}',
-                       timeout=8, headers={'X-RapidAPI-Key':'demo','X-RapidAPI-Host':'breachdirectory.p.rapidapi.com'})
-        if r.status_code == 200:
-            data['results']['breach'] = r.json()
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    # HIBP es de pago desde 2019: el placeholder con la key literal "free" siempre
-    # daba 401 (codigo muerto). Usamos la key real si esta configurada (vault/env);
-    # si no, ni disparamos el request -- dejamos constancia de que falta la key.
-    hibp_key = _rotating_key('hibp') or os.environ.get('HIBP_API_KEY', '')
-    if hibp_key:
-        try:
-            r = SESSION.get(f'https://haveibeenpwned.com/api/v3/breachedaccount/{requests.utils.quote(email)}',
-                           timeout=8, headers={'hibp-api-key': hibp_key, 'User-Agent': 'OBSIDIAN-OSINT'})
-            if r.status_code == 200:
-                data['results']['hibp_breaches'] = [b.get('Name', '?') for b in r.json()]
-            elif r.status_code == 404:
-                data['results']['hibp_breaches'] = []
-        except Exception as _e: log.debug("source unavailable: %s", _e)
-    else:
-        data['results']['hibp_breaches'] = 'needs HIBP_API_KEY'
-    if domain:
-        try:
-            r = _spoof_eval(domain)
-            try:
-                dkim = ' '.join(_dig_txt(f'default._domainkey.{domain}'))[:200] or 'NOT CONFIGURED'
-            except Exception:
-                dkim = 'lookup failed'
-            data['results']['email_sec'] = {
-                'spf': r['spf'], 'dmarc': r['dmarc'], 'dkim': dkim,
-                'spoofable': bool(r['reasons']), 'spoofable_reasons': r['reasons'],
-            }
-        except Exception as _e:   # dig fallo: NO se comprobo -> decirlo, no inventar
-            data['results']['email_sec'] = {'error': f'DNS lookup failed, not checked: {_e}'}
-    _save_datum(f'email_{email}', data)
-    return data
 
-def _osint_phone(numero):
-    data = {'type':'phone','target':numero,'results':{}}
-    numero_limpio = re.sub(r'[^\d+]','',numero)
-    try:
-        r = SESSION.get(f'https://api.hackertarget.com/ipgeo/?q={numero_limpio}', timeout=8)
-        data['results']['raw'] = r.text.strip()
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    try:
-        r = SESSION.get(f'http://apilayer.net/api/validate?number={numero_limpio}', timeout=8)
-        if r.status_code == 200:
-            d = r.json()
-            data['results']['info'] = {
-                'valid': d.get('valid', False),
-                'country': d.get('country_name','?'),
-                'carrier': d.get('carrier','?'),
-                'type': d.get('line_type','?')
-            }
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    data['results']['busquedas'] = [
-        f'"{numero}" site:truecaller.com',
-        f'"{numero}" site:whitepages.com',
-        f'"{numero_limpio}"',
-        f'"{numero}" whatsapp OR telegram',
-    ]
-    _save_datum(f'telefono_{numero}', data)
-    return data
 
-def _recon_github_secrets(username_or_org):
-    data = {'type':'github_secrets','target':username_or_org,'results':{}}
-    patrones = [
-        ('API Key',      r'api[_-]?key\s*[=:]\s*["\']?([a-zA-Z0-9_\-]{20,})'),
-        ('Secret',       r'secret\s*[=:]\s*["\']?([a-zA-Z0-9_\-]{20,})'),
-        ('Password',     r'password\s*[=:]\s*["\']?([^\s"\']{8,})'),
-        ('Token',        r'token\s*[=:]\s*["\']?([a-zA-Z0-9_\-\.]{20,})'),
-        ('AWS Key',      r'AKIA[0-9A-Z]{16}'),
-        ('Private Key',  r'-----BEGIN (RSA|EC|OPENSSH) PRIVATE KEY-----'),
-    ]
-    try:
-        repos_r = SESSION.get(f'https://api.github.com/users/{username_or_org}/repos?per_page=20', timeout=8)
-        if repos_r.status_code != 200:
-            repos_r = SESSION.get(f'https://api.github.com/orgs/{username_or_org}/repos?per_page=20', timeout=8)
-        repos = repos_r.json()
-        findings = []
-        for repo in repos[:10]:
-            repo_name = repo.get('full_name','')
-            commits_r = SESSION.get(f'https://api.github.com/repos/{repo_name}/commits?per_page=5', timeout=8)
-            if commits_r.status_code != 200: continue
-            for commit in commits_r.json()[:3]:
-                sha = commit.get('sha','')
-                diff_r = SESSION.get(f'https://api.github.com/repos/{repo_name}/commits/{sha}', timeout=8)
-                if diff_r.status_code != 200: continue
-                files = diff_r.json().get('files',[])
-                for f in files[:5]:
-                    patch = f.get('patch','')
-                    for nombre_pat, patron in patrones:
-                        matches = re.findall(patron, patch, re.IGNORECASE)
-                        for m in matches:
-                            findings.append({
-                                'repo': repo_name, 'type': nombre_pat,
-                                'value': m[:50]+'...' if len(m)>50 else m,
-                                'commit': sha[:8], 'file': f.get('filename','?')
-                            })
-        data['results']['findings'] = findings
-        data['results']['repos_analizados'] = len(repos[:10])
-    except Exception as e:
-        data['results']['error'] = str(e)
-    _save_datum(f'github_secrets_{username_or_org}', data)
-    return data
 
-def _recon_ssl(domain):
-    data = {'type':'ssl','target':domain,'results':{}}
-    domain = domain.replace('https://','').replace('http://','').split('/')[0]
-    # openssl needs an empty stdin (was `echo | ...`) so s_client returns instead of hanging.
-    handshake = run_tool(['openssl', 's_client', '-connect', f'{domain}:443',
-                          '-servername', domain], stdin='', discard_stderr=True)
-    cert_info = run_tool(['openssl', 'x509', '-noout', '-subject', '-issuer',
-                          '-dates', '-fingerprint'], stdin=handshake, discard_stderr=True)
-    data['results']['certificado'] = cert_info
-    for cipher, vuln in [('RC4','OBSOLETE'),('DES','VULNERABLE'),('NULL','CRITICAL'),('EXPORT','CRITICAL')]:
-        out = '\n'.join(run_tool(['openssl', 's_client', '-connect', f'{domain}:443',
-                                  '-cipher', cipher], stdin='', discard_stderr=True).splitlines()[:3])
-        if 'Cipher' in out and 'NONE' not in out:
-            data['results'][f'cipher_{cipher}'] = f'VULNERABLE -- {vuln}'
-    try:
-        import urllib3; urllib3.disable_warnings()
-        r = _fetch_seguro(f'https://{domain}', timeout=8, verify=False)
-        data['results']['hsts'] = r.headers.get('Strict-Transport-Security','NOT CONFIGURED')
-        data['results']['ocsp'] = 'Verify manually'
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-    _save_datum(f'ssl_{domain}', data)
-    return data
 
-def _recon_favicon(domain):
-    """mmh3 hash of the favicon (Shodan algorithm) -- pivots to related infrastructure."""
-    data = {'type':'favicon','target':domain,'results':{}}
-    domain = domain.replace('https://','').replace('http://','').split('/')[0]
-    try:
-        import mmh3
-    except ImportError:
-        data['results']['error'] = "Missing the mmh3 library -- install with: pip install mmh3"
-        _save_datum(f'favicon_{domain}', data)
-        return data
-    favicon_bytes = None
-    for esquema in ('https', 'http'):
-        try:
-            r = _fetch_seguro(f'{esquema}://{domain}/favicon.ico', timeout=8, verify=False)
-            if r.status_code == 200 and r.content:
-                favicon_bytes = r.content
-                break
-        except Exception as _e: log.debug("source unavailable: %s", _e)
-    if not favicon_bytes:
-        data['results']['error'] = 'favicon.ico not found on the target (try another path manually)'
-        _save_datum(f'favicon_{domain}', data)
-        return data
-    favicon_b64 = base64.encodebytes(favicon_bytes)
-    hash_mmh3 = mmh3.hash(favicon_b64)
-    data['results']['hash'] = hash_mmh3
-    data['results']['tamano_bytes'] = len(favicon_bytes)
-    if SHODAN_KEY:
-        try:
-            r = SESSION.get(f'https://api.shodan.io/shodan/host/search?key={SHODAN_KEY}&query=http.favicon.hash:{hash_mmh3}', timeout=10)
-            d = r.json()
-            data['results']['total_relacionados'] = d.get('total', 0)
-            data['results']['relacionados'] = [{
-                'ip': m.get('ip_str'), 'port': m.get('port'),
-                'org': m.get('org'), 'country': m.get('location',{}).get('country_name'),
-                'hostnames': m.get('hostnames', [])
-            } for m in d.get('matches', [])[:15]]
-        except Exception as e:
-            data['results']['error_shodan'] = str(e)
-    else:
-        data['results']['nota'] = f'Computed hash: {hash_mmh3}. Add a Shodan API key (free at shodan.io) to search related infrastructure, or paste the hash manually into shodan.io/search?query=http.favicon.hash:{hash_mmh3}'
-    _save_datum(f'favicon_{domain}', data)
-    return data
 
-def _recon_typosquatting(domain):
-    data = {'type':'typosquatting','target':domain,'results':{}}
-    name, ext = domain.rsplit('.',1) if '.' in domain else (domain,'com')
-    variants = set()
-    subs = {'a':'4','e':'3','i':'1','o':'0','s':'5','l':'1'}
-    for i, c in enumerate(name):
-        if c in subs:
-            v = name[:i]+subs[c]+name[i+1:]
-            variants.add(f'{v}.{ext}')
-    teclado = {'q':'w','w':'e','e':'r','r':'t','t':'y','a':'s','s':'d','d':'f',
-               'f':'g','g':'h','z':'x','x':'c','c':'v','v':'b'}
-    for i, c in enumerate(name.lower()):
-        if c in teclado:
-            v = name[:i]+teclado[c]+name[i+1:]
-            variants.add(f'{v}.{ext}')
-    for i in range(len(name)):
-        variants.add(f'{name[:i]+name[i+1:]}.{ext}')
-        variants.add(f'{name[:i]+name[i]*2+name[i:]}.{ext}')
-    registered = []
-    def _check_domain(v):
-        out = run_tool(['dig', v, 'A', '+short'], timeout=3, discard_stderr=True)
-        if out.strip() and not 'error' in out.lower():
-            registered.append({'domain':v,'ip':out.strip()})
-    ths = [threading.Thread(target=_check_domain, args=(v,)) for v in list(variants)[:25]]
-    for t in ths: t.start()
-    for t in ths: t.join(timeout=10)
-    data['results']['variantes_totales'] = len(variants)
-    data['results']['registered'] = registered
-    _save_datum(f'typosquatting_{domain}', data)
-    return data
 
-def _recon_buckets(empresa):
-    data = {'type':'buckets','target':empresa,'results':{}}
-    name = empresa.lower().replace(' ','-').replace('_','-')
-    variants = [name, f'{name}-backup', f'{name}-dev', f'{name}-prod',
-                 f'{name}-staging', f'{name}-assets', f'{name}-media',
-                 f'backup-{name}', f'dev-{name}', f'assets-{name}']
-    found_list = []
-    def _check(bucket):
-        urls = [
-            f'https://{bucket}.s3.amazonaws.com',
-            f'https://storage.googleapis.com/{bucket}',
-            f'https://{bucket}.blob.core.windows.net',
-        ]
-        for url in urls:
-            try:
-                r = SESSION.get(url, timeout=5)
-                if r.status_code in [200, 403]:
-                    found_list.append({
-                        'bucket': bucket, 'url': url,
-                        'status': r.status_code,
-                        'public': r.status_code == 200
-                    })
-            except Exception as _e: log.debug("source unavailable: %s", _e)
-    ths = [threading.Thread(target=_check, args=(b,)) for b in variants]
-    for t in ths: t.start()
-    for t in ths: t.join(timeout=15)
-    data['results']['buckets'] = found_list
-    data['results']['variantes_probadas'] = variants
-    _save_datum(f'buckets_{empresa}', data)
-    return data
 
-def _recon_subdomain_takeover(domain):
-    data = {'type':'subdomain_takeover','target':domain,'results':{}}
-    try:
-        r = SESSION.get(f'https://crt.sh/?q=%.{domain}&output=json', timeout=12)
-        subs = set()
-        for cert in r.json():
-            for s in cert.get('name_value','').split('\n'):
-                s = s.strip().lstrip('*.')
-                if s.endswith(domain) and s != domain: subs.add(s)
-    except Exception:
-        subs = set()
-    FINGERPRINTS = {
-        'github.io':          'There isn\'t a GitHub Pages site here',
-        'herokuapp.com':      'No such app',
-        'amazonaws.com':      'NoSuchBucket',
-        'azurewebsites.net':  '404 Web Site not found',
-        'netlify.app':        'Not Found',
-        'surge.sh':           'project not found',
-        'readme.io':          'Project doesnt exist',
-        'zendesk.com':        'Help Center Closed',
-        'shopify.com':        "Sorry, this shop is currently unavailable",
-    }
-    vulnerables = []
-    def _check_sub(sub):
-        cname = run_tool(['dig', sub, 'CNAME', '+short'], discard_stderr=True).strip()
-        if not cname: return
-        for service, fp in FINGERPRINTS.items():
-            if service in cname:
-                try:
-                    r = _fetch_seguro(f'http://{sub}', timeout=5)
-                    if fp.lower() in r.text.lower():
-                        vulnerables.append({'subdomain':sub,'cname':cname,'service':service,'status':'VULNERABLE'})
-                except Exception:
-                    vulnerables.append({'subdomain':sub,'cname':cname,'service':service,'status':'POSSIBLE'})
-    ths = [threading.Thread(target=_check_sub, args=(s,)) for s in list(subs)[:20]]
-    for t in ths: t.start()
-    for t in ths: t.join(timeout=20)
-    data['results']['subdominios_analizados'] = len(list(subs)[:20])
-    data['results']['vulnerables'] = vulnerables
-    _save_datum(f'takeover_{domain}', data)
-    return data
 
-def _recon_passivedns(domain):
-    """History of IPs the domain has resolved to, via VirusTotal (reuses the Analyze key)."""
-    data = {'type':'passivedns','target':domain,'results':{}}
-    domain = domain.replace('https://','').replace('http://','').split('/')[0]
-    vt_key = os.environ.get('VT_API_KEY','')
-    if not vt_key:
-        data['results']['nota'] = 'Add a VirusTotal API key (free, Analyze tab) to see the IP history'
-        _save_datum(f'passivedns_{domain}', data)
-        return data
-    try:
-        r = SESSION.get(f'https://www.virustotal.com/api/v3/domains/{domain}/resolutions',
-                       headers={'x-apikey': vt_key}, params={'limit': 20}, timeout=12)
-        d = r.json()
-        history = []
-        for item in d.get('data', []):
-            attr = item.get('attributes', {})
-            date = attr.get('date')
-            history.append({
-                'ip': attr.get('ip_address', '?'),
-                'date': datetime.datetime.utcfromtimestamp(date).strftime('%Y-%m-%d') if date else '?'
-            })
-        data['results']['history'] = history
-        data['results']['total'] = len(history)
-    except Exception as e:
-        data['results']['error'] = str(e)
-    _save_datum(f'passivedns_{domain}', data)
-    return data
 
-def _recon_metadata(url):
-    if '://' not in url:
-        url = 'https://' + url
-    data = {'type':'metadata','target':url,'results':{}}
-    try:
-        r = _fetch_seguro(url, timeout=10, stream=True)
-        content_type = r.headers.get('Content-Type','')
-        if 'image' in content_type:
-            import tempfile
-            with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg') as f:
-                for chunk in r.iter_content(8192):
-                    f.write(chunk)
-                    if f.tell() > 5_000_000: break
-                fname = f.name
-            if _which('exiftool'):
-                exif = run_tool(['exiftool', fname], discard_stderr=True)
-                data['results']['exif'] = exif[:2000]
-                gps = re.findall(r'GPS.*?:\s*(.+)', exif)
-                if gps: data['results']['gps'] = gps
-            os.unlink(fname)
-        else:
-            from bs4 import BeautifulSoup
-            soup = BeautifulSoup(r.text[:50000], 'html.parser')
-            metas = {}
-            for tag in soup.find_all('meta'):
-                name = tag.get('name') or tag.get('property','')
-                content = tag.get('content','')
-                if name and content: metas[name] = content[:200]
-            data['results']['meta_tags'] = metas
-            data['results']['titulo'] = soup.title.string if soup.title else '?'
-    except Exception as e:
-        data['results']['error'] = str(e)
-    _save_datum(f'metadata_{url[:50]}', data)
-    return data
 
-def _recon_render_js(url):
-    """Renders the page with a headless browser -- sees what loads via JS, screenshot included."""
-    data = {'type':'render_js','target':url,'results':{}}
-    if not url.startswith(('http://','https://')):
-        url = 'https://' + url
-    if not _public_url(url):  # SSRF: chromium resolveria por su cuenta, validar IP publica antes
-        data['results']['error'] = 'URL blocked (SSRF): internal/private network or disallowed scheme'
-        _save_datum(f'render_{url[:50]}', data)
-        return data
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        data['results']['error'] = 'Missing playwright -- install with: pip install playwright && playwright install chromium'
-        _save_datum(f'render_{url[:50]}', data)
-        return data
-    shots_dir = os.path.join(STATIC_DIR, 'screenshots')
-    os.makedirs(shots_dir, exist_ok=True)
-    nombre_img = f"{hashlib.md5(url.encode()).hexdigest()[:10]}.png"
-    ruta_img = os.path.join(shots_dir, nombre_img)
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={'width':1280,'height':900})
-            page.goto(url, timeout=20000, wait_until='networkidle')
-            data['results']['titulo'] = page.title()
-            html_render = page.content()
-            page.screenshot(path=ruta_img, full_page=False)
-            browser.close()
-        data['results']['screenshot'] = f'/static/screenshots/{nombre_img}'
-        data['results']['emails_en_render'] = list(set(re.findall(
-            r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', html_render)))[:15]
-        data['results']['tamano_html_render'] = len(html_render)
-    except Exception as e:
-        data['results']['error'] = f'Render error: {e}'
-    _save_datum(f'render_{url[:50]}', data)
-    return data
 
-def _recon_yara_bulk(folder):
-    """Scans every file in a folder with yara-rules -- only makes sense on a full PC."""
-    data = {'type':'yara_bulk','target':folder,'results':{}}
-    if not os.path.isdir(folder):
-        data['results']['error'] = f'Not a valid folder: {folder}'
-        _save_datum(f'yara_bulk_{folder}', data)
-        return data
-    if not _which('yara-rules'):
-        data['results']['error'] = 'yara-rules is not installed'
-        _save_datum(f'yara_bulk_{folder}', data)
-        return data
-    archivos = []
-    for root, _dirs, files in os.walk(folder):
-        for f in files:
-            archivos.append(os.path.join(root, f))
-            if len(archivos) >= 200: break
-        if len(archivos) >= 200: break
-    findings = []
-    for archivo in archivos:
-        try:
-            if os.path.getsize(archivo) > 50_000_000: continue
-        except OSError:
-            continue
-        try:
-            r = subprocess.run(['yara-rules', '/etc/yara/', archivo],
-                              capture_output=True, text=True, timeout=15)
-            salida = (r.stdout + r.stderr).strip()
-        except subprocess.TimeoutExpired:
-            continue
-        except Exception as _e:
-            log.warning("yara error: %s", _e)
-            continue
-        if salida and 'no rules matched' not in salida.lower():
-            findings.append({'file': archivo, 'result': salida[:500]})
-            if len(findings) >= 50: break
-    data['results']['total_escaneados'] = len(archivos)
-    data['results']['con_coincidencias'] = findings
-    _save_datum(f'yara_bulk_{folder}', data)
-    return data
 
-def _gen_wordlist(target):
-    data = {'type':'wordlist','target':target,'results':{}}
-    datos_osint = json.dumps(case['data'], default=str)[:3000]
-    prompt = f"""Based on the OSINT data collected about "{target}", generate a likely password wordlist.
-Include variations of:
-- Proper names found
-- Important dates
-- Company/organization
-- Terms related to the target
-- Common combinations (name+year, name+123, etc.)
-- Leet speak of key terms
 
-Available OSINT data:
-{datos_osint}
 
-Generate 30-50 entries. One per line. Only the passwords, no explanation."""
-    wordlist = _ai(prompt).strip().split('\n')
-    wordlist = [w.strip() for w in wordlist if w.strip() and len(w.strip()) >= 6]
-    data['results']['wordlist'] = wordlist
-    data['results']['total'] = len(wordlist)
-    path = os.path.join(CASES_DIR, f'wordlist_{re.sub(r"[^a-z0-9]","_",target.lower())}.txt')
-    with open(path,'w') as f:
-        f.write('\n'.join(wordlist))
-    data['results']['file'] = path
-    _save_datum(f'wordlist_{target}', data)
-    return data
-
-def _sim_scenario(target):
-    datos_osint = json.dumps(case['data'], default=str)[:3500]
-    prompt = f"""OSINT collected on "{target}". Generate ethical pentesting scenario:
-
-1. ENTRY VECTORS identified (with evidence from data)
-2. PROBABLE KILL CHAIN step by step
-3. RELEVANT MITRE ATT&CK TECHNIQUES (with IDs)
-4. TOP 3 MOST CRITICAL VULNERABILITIES found
-5. SPECIFIC COUNTERMEASURES for each vector
-6. NEXT ACTIVE RECONNAISSANCE STEPS
-
-Data: {datos_osint}"""
-    return _ai(prompt)
-
-def _sim_surface(target):
-    datos_osint = json.dumps(case['data'], default=str)[:3500]
-    prompt = f"""Attack surface map for "{target}":
-
-1. EXPOSED ASSETS (IPs, domains, services, technologies)
-2. LEAKED DATA found
-3. TECHNOLOGIES with known CVEs (check versions in data)
-4. WEAK CONFIGURATIONS detected
-5. RISK SCORE 0-10 with justification
-6. HARDENING RECOMMENDATIONS
-
-Data: {datos_osint}"""
-    return _ai(prompt)
 
 KALI_TOOLS = {
     'recon': [
@@ -1363,674 +686,32 @@ def _distro_exists(distro):
     return distro.lower() in _DISTRO_CACHE['names']
 
 
-def _distrobox_run(distro, tool_dict, tool_id, arg):
-    """Runs a tool inside a distrobox container"""
-    if not _distro_exists(distro):
-        return {'error': f'The "{distro}" distrobox container is not created yet',
-                'needs_distro': distro}
-    tool = None
-    for cat in tool_dict.values():
-        for t in cat:
-            if t['id'] == tool_id:
-                tool = t
-                break
-    if not tool:
-        return {'error': f'Unknown tool: {tool_id}'}
-    if not _safe_target(arg):
-        return {'error': 'Invalid argument: contains disallowed characters'}
-    ok, motivo, arg = _tool_arg_ok(arg)   # distrobox monta $HOME: misma regla de rutas que el host
-    if not ok:
-        return {'error': f'Invalid argument: {motivo}'}
-    cmd = tool['cmd'].replace('{arg}', arg)
-    # The tool template is a shell pipeline, so bash -c is needed INSIDE the
-    # container -- but distro/cmd go as separate argv, no host shell (arg was
-    # already checked by _safe_target above).
-    result = run_tool(['distrobox', 'enter', distro, '--', 'bash', '-c', cmd], timeout=90)
-    return {'tool': tool['name'], 'cmd': cmd, 'output': result}
-
-def _kali_run(tool_id, arg):
-    """Runs a Kali tool inside the distrobox container"""
-    if not _distro_exists('kali'):
-        return {'error': 'The "kali" distrobox container is not created yet',
-                'needs_distro': 'kali'}
-    tool = None
-    for cat in KALI_TOOLS.values():
-        for t in cat:
-            if t['id'] == tool_id:
-                tool = t
-                break
-
-    if not tool:
-        return {'error': f'Unknown tool: {tool_id}'}
-
-    cmd_template = tool['cmd']
-    if not _safe_target(arg):
-        return {'error': 'Invalid argument: contains disallowed characters'}
-    ok, motivo, arg = _tool_arg_ok(arg)
-    if not ok:
-        return {'error': f'Invalid argument: {motivo}'}
-    cmd = cmd_template.replace('{arg}', arg)
-
-    # bash -c runs the tool pipeline inside the container; argv keeps the host shell out.
-    result = run_tool(['distrobox', 'enter', 'kali', '--', 'bash', '-c', cmd], timeout=60)
-    return {
-        'tool': tool['name'],
-        'cmd': cmd,
-        'output': result
-    }
-
-def _check_url(url):
-    """Analyzes a URL with VirusTotal (if a key exists) or local heuristics"""
-    data = {'type': 'url_check', 'url': url, 'results': {}}
-    score = 0
-    flags = []
-
-    u = url.lower()
-    dominios_legitimos = ['paypal','amazon','google','facebook','microsoft','apple','netflix','bancomer','banamex','bbva','santander']
-    for marca in dominios_legitimos:
-        if marca in u and marca + '.com' not in u:
-            flags.append(f'Possible phishing of {marca} (brand in URL but different domain)')
-            score += 30
-
-    suspicious = ['login','secure','verify','account','update','confirm','signin','banking','wallet','password']
-    for kw in suspicious:
-        if kw in u:
-            flags.append(f'Suspicious keyword: {kw}')
-            score += 10
-
-    if u.count('.') > 4:
-        flags.append(f'Many subdomains ({u.count(".")} dots)')
-        score += 15
-
-    if any(x in u for x in ['-paypal','-amazon','-google','-apple','-microsoft']):
-        flags.append('Hyphen with a known brand -- probable phishing')
-        score += 40
-
-    if re.search(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', u):
-        flags.append('URL with a direct IP (not a domain)')
-        score += 25
-
-    if len(url) > 100:
-        flags.append(f'Very long URL ({len(url)} characters)')
-        score += 10
-
-    tlds_raros = ['.xyz','.top','.gq','.ml','.cf','.tk','.pw','.cc']
-    for tld in tlds_raros:
-        if tld in u:
-            flags.append(f'Suspicious TLD: {tld}')
-            score += 20
-
-    vt_key = os.environ.get('VT_API_KEY','')
-    if vt_key:
-        try:
-            import base64
-            url_b64 = base64.urlsafe_b64encode(url.encode()).decode().rstrip('=')
-            r = SESSION.get(f'https://www.virustotal.com/api/v3/urls/{url_b64}',
-                          headers={'x-apikey': vt_key}, timeout=10)
-            if r.status_code == 200:
-                stats = r.json().get('data',{}).get('attributes',{}).get('last_analysis_stats',{})
-                malicious = stats.get('malicious', 0)
-                suspicious = stats.get('suspicious', 0)
-                data['results']['virustotal'] = {
-                    'malicious': malicious, 'suspicious': suspicious,
-                    'limpio': stats.get('undetected', 0)
-                }
-                if malicious > 0:
-                    flags.append(f'VirusTotal: {malicious} engines flag it as MALICIOUS')
-                    score += 50
-        except Exception as _e: log.debug("source unavailable: %s", _e)
-
-    try:
-        domain = re.sub(r'^https?://', '', url).split('/')[0].split(':')[0]
-        ip_check = socket.gethostbyname(domain)
-        abuse_key = os.environ.get('ABUSEIPDB_KEY','')
-        if abuse_key:
-            r = SESSION.get('https://api.abuseipdb.com/api/v2/check',
-                          headers={'Key': abuse_key, 'Accept': 'application/json'},
-                          params={'ipAddress': ip_check, 'maxAgeInDays': 90}, timeout=8)
-            if r.status_code == 200:
-                d2 = r.json().get('data', {})
-                ab_score = d2.get('abuseConfidenceScore', 0)
-                data['results']['abuseipdb'] = {'ip': ip_check, 'abuse_score': ab_score, 'reportes': d2.get('totalReports',0)}
-                if ab_score > 50:
-                    flags.append(f'AbuseIPDB: IP with {ab_score}% abuse confidence')
-                    score += 30
-        else:
-            data['results']['ip_dominio'] = ip_check
-    except Exception as _e: log.debug("source unavailable: %s", _e)
-
-    score = min(score, 100)
-    nivel = 'CRITICAL' if score >= 70 else 'HIGH' if score >= 40 else 'MEDIUM' if score >= 20 else 'LOW'
-    data['results']['score_phishing'] = score
-    data['results']['nivel_riesgo'] = nivel
-    data['results']['flags'] = flags
-    _save_datum(f'url_check_{url[:50]}', data)
-    return data
-
-def _analizar_password(password):
-    """Analyze password strength locally without sending it to any server"""
-    data = {'type': 'password', 'results': {}}
-    score = 0
-    problemas = []
-    puntos_fuertes = []
-
-    long = len(password)
-    if long < 8:
-        problemas.append(f'Too short ({long} chars — minimum 8)')
-    elif long < 12:
-        puntos_fuertes.append(f'Acceptable length ({long} chars)')
-        score += 10
-    else:
-        puntos_fuertes.append(f'Good length ({long} chars)')
-        score += 20
-
-    if re.search(r'[a-z]', password): score += 10; puntos_fuertes.append('Lowercase letters')
-    else: problemas.append('No lowercase letters')
-    if re.search(r'[A-Z]', password): score += 15; puntos_fuertes.append('Uppercase letters')
-    else: problemas.append('No uppercase letters')
-    if re.search(r'[0-9]', password): score += 10; puntos_fuertes.append('Numbers')
-    else: problemas.append('No numbers')
-    if re.search(r'[!@#$%^&*()_+\-=\[\]{}|;:,.<>?/~`]', password): score += 20; puntos_fuertes.append('Special symbols')
-    else: problemas.append('No special symbols')
-
-    comunes = ['123456','password','qwerty','abc123','111111','letmein','admin','welcome','monkey','dragon']
-    if password.lower() in comunes:
-        problemas.append('Password found in most common passwords list')
-        score = max(0, score - 40)
-
-    if re.search(r'(.)\1{2,}', password):
-        problemas.append('Repeated characters (aaa, 111)')
-        score = max(0, score - 10)
-
-    if re.search(r'(012|123|234|345|456|567|678|789|890|abc|bcd|cde|def)', password.lower()):
-        problemas.append('Obvious sequence (123, abc)')
-        score = max(0, score - 10)
-
-    charset = 0
-    if re.search(r'[a-z]', password): charset += 26
-    if re.search(r'[A-Z]', password): charset += 26
-    if re.search(r'[0-9]', password): charset += 10
-    if re.search(r'[^a-zA-Z0-9]', password): charset += 32
-    import math
-    entropia = round(long * math.log2(charset), 1) if charset > 0 else 0
-
-    combinaciones = charset ** long if charset > 0 else 1
-    segundos = combinaciones / 20000
-    if segundos < 60: tiempo = f'{int(segundos)}s'
-    elif segundos < 3600: tiempo = f'{int(segundos/60)}min'
-    elif segundos < 86400: tiempo = f'{int(segundos/3600)}h'
-    elif segundos < 31536000: tiempo = f'{int(segundos/86400)} days'
-    else: tiempo = f'{int(segundos/31536000)} years'
-
-    score = min(score, 100)
-    nivel = 'VERY STRONG' if score >= 75 else 'STRONG' if score >= 55 else 'MEDIUM' if score >= 35 else 'WEAK'
-
-    data['results'] = {
-        'score': score, 'nivel': nivel, 'longitud': long,
-        'entropia_bits': entropia, 'tiempo_crackeo': tiempo,
-        'puntos_fuertes': puntos_fuertes, 'problemas': problemas
-    }
-    return data
-
-def _cve_correlation(tecnologias):
-    prompt = f"""For the following technologies found in OSINT, list the most critical known CVEs:
-{tecnologias}
-
-For each technology:
-- CVE ID
-- Severity (CVSS)
-- Brief description
-- Whether it is remotely exploitable
-
-Only real, documented CVEs."""
-    return _ai(prompt)
-
-def _analizar_todo():
-    if not case['data']:
-        return 'No data collected yet.'
-    datos_str = json.dumps(case['data'], default=str)[:4500]
-    prompt = f"""Full OSINT intelligence analysis on "{case.get('target','?')}":
-
-1. EXECUTIVE SUMMARY (3 lines max)
-2. CRITICAL FINDINGS [!]
-3. CONNECTIONS AND PATTERNS in the data
-4. COMPLETE TARGET PROFILE
-5. SECURITY RISKS identified and prioritized
-6. RECOMMENDED NEXT STEPS
-
-Data: {datos_str}"""
-    return _ai(prompt)
-
-def _build_graph():
-    """Converts case['data'] into nodes and edges for vis.js"""
-    nodes = {}
-    edges = []
-    eid   = [0]
-
-    COLORES = {
-        'target':   '#d99a4e',
-        'domain':    '#5b9bd5',
-        'subdomain': '#7fb8d9',
-        'ip':         '#d9564b',
-        'email':      '#6fae7c',
-        'user':    '#cc9a3c',
-        'platform': '#c17a52',
-        'org':        '#b07a9e',
-        'country':       '#7a85b0',
-        'bucket':     '#d9564b',
-        'repo':       '#d99a4e',
-        'cve':        '#d9564b',
-        'subdominio_vuln': '#d9564b',
-        'tech':       '#5fa8a0',
-    }
-
-    def nid(val):
-        return hashlib.md5(str(val).encode()).hexdigest()[:10]
-
-    def add_node(id_, label, grupo, title='', size=20):
-        label = str(label) if label is not None else '?'
-        if id_ not in nodes:
-            nodes[id_] = {
-                'id': id_, 'label': label[:30], 'title': title or label,
-                'group': grupo, 'color': COLORES.get(grupo,'#8b8b98'),
-                'size': size, 'font': {'color':'#e8e8ee','size':11}
-            }
-
-    def add_edge(src, dst, label=''):
-        eid[0] += 1
-        edges.append({'id': eid[0], 'from': src, 'to': dst,
-                      'label': label, 'color': '#3a3a46',
-                      'font': {'color':'#8b8b98','size':9}})
-
-    obj = case.get('target') or '?'
-    obj_id = nid(obj)
-    add_node(obj_id, obj, 'target', f'Target: {obj}', size=35)
-
-    for key, value in case['data'].items():
-        if not isinstance(value, dict): continue
-        res = value.get('results', {})
-        type = value.get('type', '')
-
-        if type == 'domain':
-            dom = value.get('target','')
-            dom_id = nid('dom_'+dom)
-            add_node(dom_id, dom, 'domain', f'Domain: {dom}', size=28)
-            add_edge(obj_id, dom_id, 'domain')
-
-            for ip in re.findall(r'\d+\.\d+\.\d+\.\d+', str(res.get('dns',{}).get('A',''))):
-                iid = nid('ip_'+ip)
-                add_node(iid, ip, 'ip', f'IP: {ip}')
-                add_edge(dom_id, iid, 'A')
-
-            for sub in res.get('subdominios',[])[:15]:
-                sid = nid('sub_'+sub)
-                add_node(sid, sub, 'subdomain', f'Subdomain: {sub}')
-                add_edge(dom_id, sid, 'subdomain')
-
-            for email in res.get('emails',[])[:10]:
-                eid2 = nid('mail_'+email)
-                add_node(eid2, email, 'email', f'Email: {email}')
-                add_edge(dom_id, eid2, 'email')
-
-            for h, v2 in res.get('tecnologias',{}).items():
-                tid = nid('tech_'+v2)
-                add_node(tid, v2[:20], 'tech', f'{h}: {v2}')
-                add_edge(dom_id, tid, h.lower())
-
-        elif type == 'passivedns':
-            dom = value.get('target','')
-            dom_id = nid('dom_'+dom)
-            add_node(dom_id, dom, 'domain', f'Domain: {dom}', size=28)
-            for h in res.get('history', [])[:15]:
-                ip_h = h.get('ip')
-                if not ip_h: continue
-                iid3 = nid('ip_'+ip_h)
-                add_node(iid3, ip_h, 'ip', f'historical IP ({h.get("date","?")})')
-                add_edge(dom_id, iid3, f'resolved {h.get("date","?")}')
-
-        elif type == 'ip':
-            ip = value.get('target','')
-            iid = nid('ip_'+ip)
-            add_node(iid, ip, 'ip', f'IP: {ip}', size=25)
-            add_edge(obj_id, iid, 'ip')
-            geo = res.get('geo',{})
-            if geo.get('country'):
-                cid = nid('pais_'+geo['country'])
-                add_node(cid, geo['country'], 'country', f"Country: {geo['country']}")
-                add_edge(iid, cid, 'location')
-            if geo.get('org'):
-                oid2 = nid('org_'+geo['org'])
-                add_node(oid2, geo['org'][:25], 'org', f"Org: {geo['org']}")
-                add_edge(iid, oid2, 'org')
-            if res.get('ptr'):
-                pid = nid('ptr_'+res['ptr'])
-                add_node(pid, res['ptr'][:25], 'domain', f"PTR: {res['ptr']}")
-                add_edge(iid, pid, 'PTR')
-
-        elif type == 'favicon':
-            dom = value.get('target','')
-            for m in res.get('relacionados', [])[:15]:
-                ip_f = m.get('ip')
-                if not ip_f: continue
-                iid2 = nid('favinfra_'+ip_f)
-                org = m.get('org') or '?'
-                add_node(iid2, ip_f, 'ip', f"Same favicon as {dom} -- {org}", size=22)
-                add_edge(obj_id, iid2, 'shared favicon')
-
-        elif type == 'user':
-            user = value.get('target','')
-            uid = nid('user_'+user)
-            add_node(uid, '@'+user, 'user', f'User: {user}', size=28)
-            add_edge(obj_id, uid, 'user')
-            for p in res.get('plataformas',[]) + res.get('maigret',[]):
-                plat = p.get('platform','?')
-                pid2 = nid('plat_'+plat+user)
-                add_node(pid2, plat, 'platform', p.get('url',''))
-                add_edge(uid, pid2, 'profile')
-            gh = res.get('github',{})
-            if gh.get('email') and gh['email'] != 'hidden':
-                eid3 = nid('mail_'+gh['email'])
-                add_node(eid3, gh['email'], 'email', f"GitHub email: {gh['email']}")
-                add_edge(uid, eid3, 'email')
-            for repo in res.get('github_repos',[])[:5]:
-                rid = nid('repo_'+repo['name'])
-                add_node(rid, repo['name'][:20], 'repo', f"⭐{repo['stars']} {repo['lenguaje']}")
-                add_edge(uid, rid, 'repo')
-
-        elif type == 'email':
-            email = value.get('target','')
-            eid4 = nid('mail_'+email)
-            add_node(eid4, email, 'email', f'Email: {email}', size=25)
-            add_edge(obj_id, eid4, 'email')
-            sec = res.get('email_sec',{})
-            if sec.get('spoofable'):
-                sid2 = nid('spoof_'+email)
-                add_node(sid2, '⚠ Spoofable', 'cve', 'Domain vulnerable to spoofing')
-                add_edge(eid4, sid2, 'risk')
-            for breach in res.get('hibp_breaches',[])[:5]:
-                bid = nid('breach_'+breach)
-                add_node(bid, breach, 'cve', f'Breach: {breach}')
-                add_edge(eid4, bid, 'leaked in')
-
-        elif type == 'buckets':
-            for bucket in res.get('buckets',[]):
-                bid2 = nid('bucket_'+bucket['bucket'])
-                label = ('🔓 ' if bucket['public'] else '🔒 ') + bucket['bucket']
-                add_node(bid2, label, 'bucket', bucket['url'])
-                add_edge(obj_id, bid2, 'bucket')
-
-        elif type == 'subdomain_takeover':
-            for v2 in res.get('vulnerables',[]):
-                vid = nid('vuln_'+v2['subdomain'])
-                add_node(vid, '💀 '+v2['subdomain'][:20], 'subdominio_vuln',
-                         f"Takeover via {v2['service']}: {v2['status']}")
-                add_edge(obj_id, vid, 'takeover')
-
-        elif type == 'typosquatting':
-            for dom2 in res.get('registered',[]):
-                tid2 = nid('typo_'+dom2['domain'])
-                add_node(tid2, '🎭 '+dom2['domain'], 'subdomain',
-                         f"IP: {dom2['ip']}")
-                add_edge(obj_id, tid2, 'typosquat')
-
-        elif type == 'github_secrets':
-            for h in res.get('findings',[])[:8]:
-                hid = nid('secret_'+h['repo']+h['type'])
-                add_node(hid, f"🔑 {h['type']}", 'cve',
-                         f"{h['repo']} @{h['commit']}: {h['value']}")
-                add_edge(obj_id, hid, 'exposed secret')
-
-    return {
-        'nodes': list(nodes.values()),
-        'edges': edges,
-        'stats': {
-            'nodos': len(nodes),
-            'conexiones': len(edges),
-            'target': obj
-        }
-    }
 
 
-def _darkweb_search(query):
-    data = {'type': 'darkweb', 'target': query, 'results': {}}
 
-    try:
-        r = SESSION.get(f'https://ahmia.fi/search/?q={requests.utils.quote(query)}', timeout=12)
-        results = []
-        for match in re.finditer(r'<h4[^>]*><a href="([^"]+)"[^>]*>([^<]+)</a></h4>.*?<p[^>]*>([^<]*)</p>',
-                                  r.text, re.DOTALL):
-            results.append({'url': match.group(1), 'titulo': match.group(2).strip(),
-                               'description': match.group(3).strip()[:200]})
-        data['results']['ahmia'] = results[:15]
-    except Exception as e:
-        data['results']['ahmia_error'] = str(e)
 
-    try:
-        r = SESSION.get(f'https://psbdmp.ws/api/v3/search/{requests.utils.quote(query)}', timeout=8)
-        if r.status_code == 200:
-            pastes = r.json().get('data', [])[:10]
-            data['results']['pastes'] = [{'id': p.get('id'), 'title': p.get('title','?'),
-                                               'url': f"https://pastebin.com/{p.get('id')}"} for p in pastes]
-    except Exception as _e: log.debug("source unavailable: %s", _e)
 
-    try:
-        r = SESSION.post('https://2.intelx.io/intelligent/search',
-            json={'term': query, 'maxresults': 10, 'media': 0, 'sort': 2, 'terminate': []},
-            headers={'x-key': 'PUBLIC'}, timeout=10)
-        if r.status_code == 200:
-            data['results']['intelx_id'] = r.json().get('id','')
-    except Exception as _e: log.debug("source unavailable: %s", _e)
 
-    _save_datum(f'darkweb_{query}', data)
-    return data
+
+
 
 
 NETLAS_KEY = os.environ.get('NETLAS_API_KEY', '')
 
-def _netlas_search(query):
-    data = {'type': 'netlas', 'target': query, 'results': {}}
-    if not NETLAS_KEY:
-        data['results']['nota'] = 'Add a free Netlas API key (50 searches/day at netlas.io) for infrastructure search'
-        _save_datum(f'netlas_{query}', data)
-        return data
-    try:
-        r = SESSION.get('https://app.netlas.io/api/responses/',
-                       params={'q': query, 'fields': 'ip,host,port,protocol,geo,whois'},
-                       headers={'Authorization': f'Bearer {NETLAS_KEY}'}, timeout=15)
-        d = r.json()
-        items = d.get('items', [])
-        data['results']['total'] = len(items)
-        data['results']['matches'] = [{
-            'ip': it.get('data',{}).get('ip'),
-            'host': it.get('data',{}).get('host'),
-            'port': it.get('data',{}).get('port'),
-            'protocolo': it.get('data',{}).get('protocol'),
-            'country': (it.get('data',{}).get('geo') or {}).get('country_name'),
-            'org': (it.get('data',{}).get('whois') or {}).get('org'),
-        } for it in items[:10]]
-    except Exception as e:
-        data['results']['error'] = str(e)
-    _save_datum(f'netlas_{query}', data)
-    return data
 
 
 SHODAN_KEY = os.environ.get('SHODAN_API_KEY', '')
 
-def _shodan_search(query):
-    data = {'type': 'shodan', 'target': query, 'results': {}}
-    if not SHODAN_KEY:
-        try:
-            r = SESSION.get(f'https://search.censys.io/api/v1/search/ipv4?q={requests.utils.quote(query)}&fields=ip,ports,autonomous_system.name,location.country',
-                          timeout=10)
-            if r.status_code == 200:
-                d = r.json()
-                data['results']['censys'] = d.get('results', [])[:10]
-            else:
-                r2 = SESSION.get(f'https://internetdb.shodan.io/{query}', timeout=8)
-                if r2.status_code == 200:
-                    data['results']['internetdb'] = r2.json()
-                else:
-                    data['results']['nota'] = 'Add a Shodan API key (free at shodan.io) for full search results'
-        except Exception:
-            try:
-                r2 = SESSION.get(f'https://internetdb.shodan.io/{query}', timeout=8)
-                if r2.status_code == 200:
-                    data['results']['internetdb'] = r2.json()
-                else:
-                    data['results']['nota'] = 'Add Shodan API key for full search results'
-            except Exception as e2:
-                data['results']['error'] = f'Shodan unavailable: {e2}. (With a free API key at shodan.io you get full search.)'
-        ips = []
-        for module in case['data'].values():
-            if isinstance(module, dict):
-                res = module.get('results', {})
-                for k, v in res.items():
-                    if 'dns' in k.lower() or 'ip' in k.lower():
-                        encontradas = re.findall(r'\d+\.\d+\.\d+\.\d+', str(v))
-                        ips.extend(encontradas)
-        ips = list(set(ips))[:5]
-        banners = {}
-        for ip in ips:
-            # nc -v writes the banner to stderr, so keep it merged (no discard).
-            out = '\n'.join(run_tool(['nc', '-w2', '-z', '-v', ip, port], timeout=4)
-                            for port in ('80', '443', '22'))
-            banners[ip] = out[:300]
-        data['results']['banners'] = banners
-    else:
-        try:
-            r = SESSION.get(f'https://api.shodan.io/shodan/host/search?key={SHODAN_KEY}&query={requests.utils.quote(query)}', timeout=10)
-            d = r.json()
-            data['results']['total'] = d.get('total', 0)
-            data['results']['matches'] = [{
-                'ip': m.get('ip_str'), 'port': m.get('port'),
-                'org': m.get('org'), 'country': m.get('location',{}).get('country_name'),
-                'banner': m.get('data','')[:200]
-            } for m in d.get('matches', [])[:10]]
-        except Exception as e:
-            data['results']['error'] = str(e)
-    _save_datum(f'shodan_{query}', data)
-    return data
-
-def _shodan_ip(ip):
-    data = {'type': 'shodan_ip', 'target': ip, 'results': {}}
-    if not SHODAN_KEY:
-        out = run_tool(['nmap','-sV','-T4','--top-ports','50',ip], timeout=60)
-        data['results']['nmap_full'] = out
-    else:
-        try:
-            r = SESSION.get(f'https://api.shodan.io/shodan/host/{ip}?key={SHODAN_KEY}', timeout=10)
-            d = r.json()
-            data['results'] = {
-                'org': d.get('org'), 'country': d.get('country_name'),
-                'ports': d.get('ports', []),
-                'vulns': list(d.get('vulns', {}).keys()),
-                'servicios': [{'port': s.get('port'), 'banner': s.get('data','')[:150]}
-                              for s in d.get('data', [])[:10]]
-            }
-        except Exception as e:
-            data['results']['error'] = str(e)
-    _save_datum(f'shodan_ip_{ip}', data)
-    return data
 
 
-def _build_timeline():
-    eventos = []
-    DATE_PATTERNS = [
-        r'(\d{4}-\d{2}-\d{2})',
-        r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})',
-        r'(\d{2}/\d{2}/\d{4})',
-        r'(\d{4}\d{2}\d{2})',
-    ]
-    for key, value in case['data'].items():
-        text = json.dumps(value, default=str)
-        type  = value.get('type', key) if isinstance(value, dict) else key
-        target = value.get('target', '') if isinstance(value, dict) else ''
-        for pat in DATE_PATTERNS:
-            for date in re.findall(pat, text):
-                try:
-                    if len(date) == 8:
-                        fecha_fmt = f"{date[:4]}-{date[4:6]}-{date[6:]}"
-                    else:
-                        fecha_fmt = date[:10]
-                    dt = datetime.datetime.strptime(fecha_fmt[:10], '%Y-%m-%d')
-                    eventos.append({
-                        'date': fecha_fmt[:10], 'timestamp': dt.timestamp(),
-                        'module': type, 'target': target,
-                        'description': f'{type}: {target or key}'
-                    })
-                except Exception as _e: log.debug("source unavailable: %s", _e)
-    for h in case.get('history', []):
-        ts = h.get('ts', 0)
-        eventos.append({
-            'date': datetime.datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M'),
-            'timestamp': ts, 'module': 'ejecucion',
-            'target': h.get('key',''), 'description': f"Module run: {h.get('key','')}"
-        })
-    seen = set()
-    unicos = []
-    for e in eventos:
-        k = e['date'] + e['description']
-        if k not in seen:
-            seen.add(k)
-            unicos.append(e)
-    return sorted(unicos, key=lambda x: x['timestamp'])
+
 
 
 monitor_state = {'active': False, 'thread': None, 'alerts': [], 'target': None, 'interval': 3600}
 
-def _monitor_loop():
-    while monitor_state['active']:
-        target = monitor_state['target']
-        if not target:
-            time.sleep(60); continue
-        try:
-            type = 'domain' if re.match(r'^[\w\.-]+\.[a-z]{2,}$', target) else 'person'
-            if type == 'domain':
-                new = _osint_domain(target)
-                viejo = case['data'].get(f'dominio_{target}', {})
-                if str(new) != str(viejo):
-                    monitor_state['alerts'].append({
-                        'ts': datetime.datetime.now().isoformat(),
-                        'type': 'cambio_dominio',
-                        'message': f'Change detected on {target}',
-                        'new': new
-                    })
-        except Exception as _e: log.debug("source unavailable: %s", _e)
-        time.sleep(monitor_state['interval'])
 
-def _monitor_start(target, interval=3600):
-    if monitor_state['active']: return False
-    monitor_state.update({'active': True, 'target': target,
-                          'interval': interval, 'alerts': []})
-    t = threading.Thread(target=_monitor_loop, daemon=True)
-    monitor_state['thread'] = t
-    t.start()
-    return True
 
-def _monitor_stop():
-    monitor_state['active'] = False
 
-def _generate_html_report():
-    name = case['name'] or f'reporte_{int(time.time())}'
-    path = _safe_case_path(name, '_reporte.html') or os.path.join(CASES_DIR, f'reporte_{int(time.time())}_reporte.html')
-    ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-    secciones = ''
-    for key, value in case['data'].items():
-        v = json.dumps(value, ensure_ascii=False, indent=2, default=str) if isinstance(value,(dict,list)) else str(value)
-        secciones += f'<div class="section"><h2>{html.escape(key.replace("_"," ").upper())}</h2><pre>{html.escape(v[:3000])}</pre></div>'
-    contenido = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
-<title>OBSIDIAN — {html.escape(str(case.get('target','?')))}</title>
-<style>body{{background:#0d0d1a;color:#cdd6f4;font-family:monospace;padding:40px}}
-h1{{color:#cba6f7;letter-spacing:.2em;border-bottom:2px solid #313244;padding-bottom:12px}}
-h2{{color:#89b4fa;font-size:.9rem;margin:20px 0 6px}}.meta{{color:#6c7086;margin-bottom:28px;font-size:.82rem}}
-.section{{background:#1e1e2e;border:1px solid #313244;border-radius:8px;padding:14px;margin:10px 0}}
-pre{{color:#a6e3a1;font-size:.78rem;white-space:pre-wrap;word-break:break-all}}
-.badge{{background:#f38ba822;color:#f38ba8;padding:3px 10px;border-radius:20px;font-size:.72rem;font-weight:700}}</style>
-</head><body><h1>⬛ OBSIDIAN REPORT <span class="badge">CONFIDENTIAL</span></h1>
-<div class="meta"><b>Target:</b> {html.escape(str(case.get('target','?')))} | <b>Case:</b> {html.escape(name)} | <b>Generated:</b> {ts}</div>
-{secciones}</body></html>"""
-    with open(path,'w') as f: f.write(contenido)
-    return path
 
 
 @app.route('/cert.pem')
@@ -2095,118 +776,14 @@ def index():
 
 @app.route('/api/status')
 def api_status():
-    with case_lock:
-        return jsonify({'caso': case['name'], 'target': case['target'],
-                       'modulos': len(case['data']), 'ok': True})
-
-@app.route('/api/case', methods=['GET','POST','DELETE'])
-def api_case():
-    if request.method == 'GET':
-        archivos = [f[:-5] for f in os.listdir(CASES_DIR) if f.endswith('.json')]
-        return jsonify({'casos': archivos, 'actual': case['name']})
-    d = request.json or {}
-    if request.method == 'POST':
-        slug = _case_slug(d.get('name','caso1'))
-        if not slug:
-            return jsonify({'error':'Invalid case name'}), 400
-        with case_lock:
-            case.update({'name':slug, 'target':d.get('target',''),
-                         'data':{}, 'history':[], 'started':datetime.datetime.now().isoformat()})
-        return jsonify({'ok':True})
-    if request.method == 'DELETE':
-        with case_lock:
-            case.update({'name':None,'target':None,'data':{},'history':[]})
-        return jsonify({'ok':True})
-
-@app.route('/api/case/save', methods=['POST'])
-def api_save():
-    if not case['name']: return jsonify({'error':'No active case'}), 400
-    path = _safe_case_path(case['name'])
-    if not path: return jsonify({'error':'Invalid case name'}), 400
-    # tmp + replace: si el dump falla a medias ya no trunca el JSON bueno
-    with open(path + '.tmp', 'w') as f: json.dump(case, f, ensure_ascii=False, indent=2, default=str)
-    os.replace(path + '.tmp', path)
-    _db_save_case(case)
-    return jsonify({'ok':True, 'path':path})
-
-@app.route('/api/find')
-def api_find():
-    termino = request.args.get('q','').strip()
-    if not termino: return jsonify({'error':'No search term'}), 400
-    return jsonify({'results': _db_find(termino)})
-
-@app.route('/api/case/load', methods=['POST'])
-def api_load():
-    name = (request.json or {}).get('name','')
-    path = _safe_case_path(name)
-    if not path: return jsonify({'error':'Invalid case name'}), 400
-    if not os.path.exists(path): return jsonify({'error':'Not found'}), 404
-    with open(path) as f: data = json.load(f)
-    with case_lock: case.update(data)
-    return jsonify({'ok':True, 'modulos':len(case['data'])})
+    with _almacen_lock:
+        return jsonify({'ok': True, 'workspace': _ws_activo, 'entities': len(_store)})
 
 
-@app.route('/api/run', methods=['POST'])
-def api_run():
-    d    = request.json or {}
-    mod  = d.get('module','')
-    arg  = d.get('argument','').strip()
 
-    MODULOS = {
-        'person':    lambda: _osint_person(arg),
-        'user':    lambda: _osint_user(arg),
-        'domain':    lambda: _osint_domain(arg),
-        'ip':         lambda: _osint_ip(arg),
-        'email':      lambda: _osint_email(arg),
-        'phone':   lambda: _osint_phone(arg),
-        'github_sec': lambda: _recon_github_secrets(arg),
-        'ssl':        lambda: _recon_ssl(arg),
-        'favicon':    lambda: _recon_favicon(arg),
-        'typosquatting': lambda: _recon_typosquatting(arg),
-        'buckets':    lambda: _recon_buckets(arg),
-        'takeover':   lambda: _recon_subdomain_takeover(arg),
-        'metadata':   lambda: _recon_metadata(arg),
-        'passivedns': lambda: _recon_passivedns(arg),
-        'wordlist':   lambda: _gen_wordlist(arg or case.get('target','')),
-        'yara_bulk':  lambda: _recon_yara_bulk(arg),
-        'render_js':  lambda: _recon_render_js(arg),
-        'cve':        lambda: {'type':'cve','results':{'analisis':_cve_correlation(arg)}},
-        'escenario':  lambda: {'type':'escenario','results':{'analisis':_sim_scenario(arg or case.get('target',''))}},
-        'surface': lambda: {'type':'surface','results':{'analisis':_sim_surface(arg or case.get('target',''))}},
-        'analizar':   lambda: {'type':'analisis','results':{'analisis':_analizar_todo()}},
-        'darkweb':    lambda: _darkweb_search(arg),
-        'shodan':     lambda: _shodan_search(arg),
-        'netlas':     lambda: _netlas_search(arg),
-        'url_check':  lambda: _check_url(arg),
-        'password':   lambda: _analizar_password(arg),
-    }
 
-    if mod not in MODULOS:
-        return jsonify({'error': f'Unknown module: {mod}'}), 400
-    if not arg and mod not in ('wordlist','escenario','surface','analizar'):
-        return jsonify({'error': 'Argument required'}), 400
-    if mod in _MODULE_TYPE and not _validate(arg, _MODULE_TYPE[mod]):
-        return jsonify({'error': f'Invalid target: not shaped like {_MODULE_TYPE[mod]}'}), 400
-    # Los modulos tipados (user/domain/ip/email/ssl/...) que van a subprocess ya se
-    # validan arriba con _validate. Los freeform (person/phone/darkweb/password/...)
-    # NO pasan por shell -- usan requests+quote y su salida se guarda y se renderiza
-    # (ese sink XSS ya se escapa en v2.html). Lo unico que nunca es
-    # legitimo en NINGUN arg y puede corromper el JSON del caso / los logs son los
-    # caracteres de control: los rechazamos para todos.
-    if arg and any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in arg):
-        return jsonify({'error': 'Invalid target: control characters not allowed'}), 400
 
-    def _run_stream():
-        yield f"data: {json.dumps({'status':'starting','module':mod})}\n\n"
-        try:
-            result = MODULOS[mod]()
-            yield f"data: {json.dumps({'status':'completed','result':result})}\n\n"
-        except Exception as e:
-            yield f"data: {json.dumps({'status':'error','message':str(e)})}\n\n"
 
-    return Response(stream_with_context(_run_stream()),
-                   mimetype='text/event-stream',
-                   headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 
 def _get_json(fuente, url, **kw):
@@ -3059,14 +1636,12 @@ def v2_estado():
     """System status page (step 105)."""
     return Response(render_estado(_status_data()), mimetype='text/html')
 
-@app.route('/api/v2/recon', methods=['POST'])
-def api_v2_recon():
-    """Runs all transforms applicable to the seed in parallel (step 102)."""
-    d = request.json or {}
+def _recon_params(d):
+    """Valida el cuerpo de recon y recon_async. Devuelve (params, None) o (None, respuesta 400)."""
     type = d.get('type', '')
     value = (d.get('value', '') or '').strip()
     if not valid_type(type):
-        return _error('invalid entity type', 400)
+        return None, _error('invalid entity type', 400)
     # igual que /run: sin esto '-oN/tmp/x' llegaba a nmap como flag (inyeccion de argumentos)
     try:
         # '-' inicial: email/phone/person lo aceptan y llegaria a holehe/nmap como flag
@@ -3074,26 +1649,45 @@ def api_v2_recon():
     except ValueError:   # valor vacio: antes 500 en recon y 'hecho' falso en async
         ok = False
     if not ok:
-        return _error(f'malformed value for {type}', 400)
-    con_keys = bool(d.get('con_keys'))
-    pasivo = bool(d.get('pasivo'))   # perfil pasivo: sin nmap/nuclei/rutas sensibles
-    with _almacen_lock:   # caso fijado al inicio: si abren otro a media corrida no se pierde
-        store, ws = _store, _ws_activo
-        store.create(type, value)
-    ts = REGISTRO.para_recon(type, value, con_keys, pasivo)
-    tasks = [(type, value, t.name) for t in ts]
-    errores = {}
-    def _prog(name, n, hechas, total, status, error):
-        if status == 'error':
-            errores[name] = error
-    res = run_batch(tasks, store, lock=_almacen_lock, on_progreso=_prog)
+        return None, _error(f'malformed value for {type}', 400)
+    try:
+        prof = int(d.get('profundidad', 1))
+        pres = int(d.get('presupuesto', 40))
+    except (TypeError, ValueError):
+        return None, _error('profundidad/presupuesto must be integers', 400)
+    return {'type': type, 'value': value, 'con_keys': bool(d.get('con_keys')),
+            # pasivo POR DEFECTO: nmap/nuclei/rutas sensibles solo si piden activo
+            'pasivo': bool(d.get('pasivo', True)) and not d.get('activo'),
+            'profundidad': max(1, min(prof, 4)), 'presupuesto': max(1, min(pres, 300))}, None
+
+
+def _guardar_recon(ws, store, donde):
     if ws:
         with _almacen_lock:
             try:
                 _gestor.save(ws, store)
             except Exception as _e:
-                log.warning("autosave recon failed: %s", _e)
-    return jsonify({'results': res, 'errors': errores, 'total_entities': len(store), 'workspace': ws})
+                log.warning("autosave %s failed: %s", donde, _e)
+
+
+@app.route('/api/v2/recon', methods=['POST'])
+def api_v2_recon():
+    """Runs all transforms applicable to the seed in parallel (step 102); with
+    profundidad>1 it chains onto the new in-scope entities (run_recursivo)."""
+    p, err = _recon_params(request.json or {})
+    if err:
+        return err
+    with _almacen_lock:   # caso fijado al inicio: si abren otro a media corrida no se pierde
+        store, ws = _store, _ws_activo
+    errores = {}
+    def _prog(name, n, hechas, total, status, error):
+        if status == 'error':
+            errores[name] = error
+    r = run_recursivo(store, p['type'], p['value'], p['profundidad'], p['presupuesto'],
+                      p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=_prog)
+    _guardar_recon(ws, store, 'recon')
+    return jsonify({'results': r['results'], 'errors': errores, 'saltos': r['saltos'],
+                    'agotado': r['agotado'], 'total_entities': len(store), 'workspace': ws})
 
 _tareas = TaskManager()
 
@@ -3101,44 +1695,29 @@ _tareas = TaskManager()
 def api_v2_recon_async():
     """Launches the recon in the background (step 37) and returns a job_id. Progress
     is listened to on /api/v2/task/<id>/stream (SSE). Does not block the request."""
-    d = request.json or {}
-    type = d.get('type', '')
-    value = (d.get('value', '') or '').strip()
-    if not valid_type(type):
-        return _error('invalid entity type', 400)
-    # igual que /run: sin esto '-oN/tmp/x' llegaba a nmap como flag (inyeccion de argumentos)
-    try:
-        # '-' inicial: email/phone/person lo aceptan y llegaria a holehe/nmap como flag
-        ok = Entity(type, value).well_formed() and not value.startswith('-')
-    except ValueError:   # valor vacio: antes 500 en recon y 'hecho' falso en async
-        ok = False
-    if not ok:
-        return _error(f'malformed value for {type}', 400)
-    con_keys = bool(d.get('con_keys'))
-    pasivo = bool(d.get('pasivo'))   # perfil pasivo: sin nmap/nuclei/rutas sensibles
-
+    p, err = _recon_params(request.json or {})
+    if err:
+        return err
     with _almacen_lock:   # caso fijado al lanzar (ver api_v2_recon)
         store, ws = _store, _ws_activo
 
     def trabajo(emit):
-        with _almacen_lock:
-            store.create(type, value)
-        ts = REGISTRO.para_recon(type, value, con_keys, pasivo)
-        tasks = [(type, value, t.name) for t in ts]
-        emit({'type': 'inicio', 'total': len(tasks)})
+        def salto(n, frontera, tareas):
+            emit({'type': 'salto', 'salto': n, 'frontera': frontera, 'total': tareas})
+            if n == 1:
+                emit({'type': 'inicio', 'total': tareas})
 
-        def prog(name, n, hechas, total, status='ok', error=None):
+        def prog(name, n, h, total, status='ok', error=None):
             emit({'type': 'progreso', 'transform': name, 'nuevas': n,
-                  'hechas': hechas, 'total': total, 'entities': len(store),
+                  'hechas': h, 'total': total, 'entities': len(store),
                   'status': status, 'error': error})
-        res = run_batch(tasks, store, lock=_almacen_lock, on_progreso=prog)
-        if ws:
-            with _almacen_lock:
-                try:
-                    _gestor.save(ws, store)
-                except Exception as _e:
-                    log.warning("autosave recon_async: %s", _e)
-        return {'results': res, 'total_entities': len(store)}
+        r = run_recursivo(store, p['type'], p['value'], p['profundidad'], p['presupuesto'],
+                          p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=prog, on_salto=salto)
+        if not r['saltos']:
+            emit({'type': 'inicio', 'total': 0})
+        _guardar_recon(ws, store, 'recon_async')
+        return {'results': r['results'], 'saltos': r['saltos'], 'agotado': r['agotado'],
+                'total_entities': len(store)}
 
     return jsonify({'job_id': _tareas.create(trabajo)})
 
@@ -3215,9 +1794,7 @@ def api_v2_tag():
 
 @app.route('/api/v2/grafo')
 def api_v2_graph():
-    """Typed graph. ?migrar=1 converts the old case['data'] to the new model."""
-    if request.args.get('migrar') == '1':
-        return jsonify(migrate_case(case).to_dict())
+    """Typed graph of the active workspace."""
     return jsonify(_store.to_dict())
 
 def _n_modulos(e):
@@ -3606,8 +2183,7 @@ def _verify_anon(force=False):
 
 # rutas que salen a la red y no pasan por _run_transform: el kill-switch se aplica
 # aqui, en un solo lugar, para que ninguna se le escape (recon corria sin guardia)
-_OPSEC_ENDPOINTS = {'api_run', 'api_v2_recon', 'api_v2_recon_async', 'api_v2_keys_probar',
-                    'api_darkweb', 'api_shodan', 'api_netlas', 'api_monitor'}
+_OPSEC_ENDPOINTS = {'api_v2_recon', 'api_v2_recon_async', 'api_v2_keys_probar'}
 
 
 @app.before_request
@@ -4906,136 +3482,31 @@ def v2_page():
                     headers={'Cache-Control': 'no-cache, no-store, must-revalidate'})
 
 
-@app.route('/api/report', methods=['POST'])
-def api_report():
-    if not case['data']: return jsonify({'error':'No data collected yet'}), 400
-    path = _generate_html_report()
-    return jsonify({'ok':True, 'path':path})
 
-@app.route('/report_pdf')
-def report_pdf():
-    path = _generate_html_report()
-    with open(path) as f: contenido = f.read()
-    contenido = contenido.replace('</head>',
-        '<style>@media print{body{background:#fff!important;color:#000!important}.section{border:1px solid #ccc!important;background:#f9f9f9!important}pre{color:#333!important}h1,h2{color:#333!important}}</style></head>')
-    return contenido
 
-@app.route('/api/darkweb', methods=['POST'])
-def api_darkweb():
-    q = (request.json or {}).get('query','')
-    if not q: return jsonify({'error':'No query'}), 400
-    return jsonify(_darkweb_search(q))
 
-@app.route('/api/shodan', methods=['POST'])
-def api_shodan():
-    d = request.json or {}
-    if d.get('ip'):
-        if not _safe_target(d['ip']):
-            return jsonify({'error': 'Invalid IP: disallowed characters'}), 400
-        return jsonify(_shodan_ip(d['ip']))
-    q = d.get('query','')
-    if not q: return jsonify({'error':'No query'}), 400
-    return jsonify(_shodan_search(q))
 
-@app.route('/api/netlas', methods=['POST'])
-def api_netlas():
-    q = (request.json or {}).get('query','')
-    if not q: return jsonify({'error':'No query'}), 400
-    return jsonify(_netlas_search(q))
 
-@app.route('/api/kali', methods=['POST'])
-def api_kali():
-    if not _terminal_allowed():
-        return _error('distro tool execution is disabled on a non-loopback bind '
-                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
-    d = request.json or {}
-    tool_id = d.get('tool', '')
-    arg = d.get('arg', '').strip()
-    def _stream():
-        yield f"data: {json.dumps({'status':'starting','tool':tool_id})}\n\n"
-        try:
-            result = _kali_run(tool_id, arg)
-            yield f"data: {json.dumps({'status':'completed','result':result})}\n\n"
-        except Exception as e:
-            yield f"data: {json.dumps({'status':'error','message':str(e)})}\n\n"
-    return Response(stream_with_context(_stream()),
-                   mimetype='text/event-stream',
-                   headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 @app.route('/api/kali/tools')
 def api_kali_tools():
     return jsonify(KALI_TOOLS)
 
-@app.route('/api/parrot', methods=['POST'])
-def api_parrot():
-    if not _terminal_allowed():
-        return _error('distro tool execution is disabled on a non-loopback bind '
-                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
-    d = request.json or {}
-    tool_id = d.get('tool','')
-    arg = d.get('arg','').strip()
-    def _stream():
-        yield f"data: {json.dumps({'status':'starting','tool':tool_id})}\n\n"
-        try:
-            result = _distrobox_run('parrot', PARROT_TOOLS, tool_id, arg)
-            yield f"data: {json.dumps({'status':'completed','result':result})}\n\n"
-        except Exception as e:
-            yield f"data: {json.dumps({'status':'error','message':str(e)})}\n\n"
-    return Response(stream_with_context(_stream()),
-                   mimetype='text/event-stream',
-                   headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 @app.route('/api/parrot/tools')
 def api_parrot_tools():
     return jsonify(PARROT_TOOLS)
 
-@app.route('/api/remnux', methods=['POST'])
-def api_remnux():
-    if not _terminal_allowed():
-        return _error('distro tool execution is disabled on a non-loopback bind '
-                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
-    d = request.json or {}
-    tool_id = d.get('tool','')
-    arg = d.get('arg','').strip()
-    def _stream():
-        yield f"data: {json.dumps({'status':'starting','tool':tool_id})}\n\n"
-        try:
-            result = _distrobox_run('remnux', REMNUX_TOOLS, tool_id, arg)
-            yield f"data: {json.dumps({'status':'completed','result':result})}\n\n"
-        except Exception as e:
-            yield f"data: {json.dumps({'status':'error','message':str(e)})}\n\n"
-    return Response(stream_with_context(_stream()),
-                   mimetype='text/event-stream',
-                   headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 @app.route('/api/remnux/tools')
 def api_remnux_tools():
     return jsonify(REMNUX_TOOLS)
 
-@app.route('/api/blackarch', methods=['POST'])
-def api_blackarch():
-    if not _terminal_allowed():
-        return _error('distro tool execution is disabled on a non-loopback bind '
-                      '(set OBSIDIAN_TERMINAL_EXPOSED=1 to opt in)', 403)
-    d       = request.json or {}
-    tool_id = d.get('tool','')
-    arg     = d.get('arg','')
-    try:
-        result = _distrobox_run('blackarch', BLACKARCH_TOOLS, tool_id, arg)
-        return jsonify({'ok': True, 'result': result})
-    except Exception as e:
-        return jsonify({'ok': False, 'error': str(e)}), 500
 
 @app.route('/api/blackarch/tools')
 def api_blackarch_tools():
     return jsonify(BLACKARCH_TOOLS)
 
-@app.route('/api/apikeys', methods=['POST'])
-def api_keys():
-    d = request.json or {}
-    if 'vt_key' in d: os.environ['VT_API_KEY'] = d['vt_key']
-    if 'abuse_key' in d: os.environ['ABUSEIPDB_KEY'] = d['abuse_key']
-    return jsonify({'ok': True})
 
 @app.route('/api/shodan/key', methods=['POST'])
 def api_shodan_key():
@@ -5049,34 +3520,9 @@ def api_netlas_key():
     NETLAS_KEY = (request.json or {}).get('key','')
     return jsonify({'ok': True})
 
-@app.route('/api/timeline')
-def api_timeline():
-    return jsonify({'eventos': _build_timeline()})
 
-@app.route('/api/monitor', methods=['GET','POST','DELETE'])
-def api_monitor():
-    if request.method == 'GET':
-        return jsonify({'active': monitor_state['active'],
-                       'target': monitor_state['target'],
-                       'alerts': monitor_state['alerts'][-20:],
-                       'interval': monitor_state['interval']})
-    if request.method == 'POST':
-        d = request.json or {}
-        ok = _monitor_start(d.get('target', case.get('target','')),
-                            int(d.get('interval', 3600)))
-        return jsonify({'ok': ok})
-    if request.method == 'DELETE':
-        _monitor_stop()
-        return jsonify({'ok': True})
 
-@app.route('/api/grafo')
-def api_graph():
-    return jsonify(_build_graph())
 
-@app.route('/api/data')
-def api_data():
-    with case_lock:
-        return jsonify({'data': case['data'], 'history': case['history'][-20:]})
 
 
 from core.transforms import set_limite as _set_limite

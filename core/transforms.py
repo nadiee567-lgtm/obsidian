@@ -343,6 +343,89 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
     return results
 
 
+# tipos que el recon encadenado sigue: los demas (port, cve, tech, country...) son hojas
+_SIGUE_HOST = ('domain', 'subdomain', 'url', 'email', 'ip')
+_SIGUE_IDENTIDAD = ('user', 'email')
+# proveedores de correo masivo: seguir @gmail.com seria hacer recon de Google
+FREEMAIL = frozenset("""gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com
+ymail.com icloud.com me.com mac.com aol.com proton.me protonmail.com gmx.com gmx.net mail.com
+yandex.com yandex.ru zoho.com tutanota.com tuta.io fastmail.com hey.com qq.com 163.com""".split())
+
+
+def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
+    """Puede el recon encadenado seguir desde `e`? Semilla con dominio (domain,
+    subdomain, url, email corporativo): solo hosts/emails/urls bajo SU dominio
+    registrable; IPs solo en pasivo (en activo nmap terminaria en CDNs ajenas).
+    Semilla de identidad (user, person, phone, wallet, email freemail): solo
+    user/email, nunca dominios (el dominio de un gmail es Google)."""
+    from core.modelo import registrable
+    from urllib.parse import urlsplit
+
+    def _host(x):
+        if x.type in ('domain', 'subdomain'):
+            return x.value
+        if x.type == 'url':
+            return urlsplit(x.value).hostname or ''
+        if x.type == 'email':
+            return x.value.rpartition('@')[2]
+        return ''
+
+    raiz = _host(seed)
+    raiz = registrable(raiz) if raiz else ''
+    if raiz and raiz not in FREEMAIL:
+        if e.type == 'ip':
+            return pasivo
+        if e.type not in _SIGUE_HOST:
+            return False
+        h = _host(e)
+        return bool(h) and (h == raiz or h.endswith('.' + raiz))
+    if e.type not in _SIGUE_IDENTIDAD:
+        return False
+    return e.type != 'email' or e.value.rpartition('@')[2] in FREEMAIL or not raiz
+
+
+def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, presupuesto: int = 40,
+                  con_keys: bool = False, pasivo: bool = True, lock=None, on_progreso=None,
+                  on_salto=None, task_timeout: float = 90) -> dict:
+    """Recon que se encadena solo (lo que SpiderFoot hace por eventos): salto 1 =
+    transforms sobre la semilla; salto N = sobre las entidades NUEVAS del salto
+    N-1 que esten en_alcance. Tope duro `presupuesto` = transforms totales, asi
+    un dominio con 300 subdominios no lanza 3000 peticiones. Desde el salto 2 no
+    repite lo ya `explorado`. on_salto(n, frontera, tareas) avisa cada salto."""
+    import contextlib
+    ctx = lock if lock is not None else contextlib.nullcontext()
+    profundidad = max(1, min(int(profundidad), 4))
+    presupuesto = max(1, int(presupuesto))
+    with ctx:
+        seed = store.create(type, value)
+    frontera, vistos = [seed], {seed.id}
+    gastado, saltos, results = 0, [], []
+    for n in range(1, profundidad + 1):
+        tasks = []
+        for e in frontera:
+            hechos = set(e.properties.get('explorado') or ()) if n > 1 else set()
+            tasks += [(e.type, e.value, t.name) for t in REGISTRO.para_recon(e.type, e.value, con_keys, pasivo)
+                      if t.name not in hechos]
+        tasks = tasks[:presupuesto - gastado]
+        if not tasks:
+            break
+        if on_salto:
+            on_salto(n, len(frontera), len(tasks))
+        with ctx:
+            antes = {x.id for x in store.entities}
+        results += run_batch(tasks, store, lock=lock, on_progreso=on_progreso, task_timeout=task_timeout)
+        gastado += len(tasks)
+        with ctx:
+            nuevas = [x for x in store.entities if x.id not in antes]
+        saltos.append({'salto': n, 'frontera': len(frontera), 'transforms': len(tasks), 'nuevas': len(nuevas)})
+        frontera = [x for x in nuevas if x.id not in vistos and en_alcance(seed, x, pasivo)]
+        vistos |= {x.id for x in frontera}
+        if gastado >= presupuesto or not frontera:
+            break
+    return {'results': results, 'saltos': saltos, 'transforms': gastado,
+            'agotado': gastado >= presupuesto}
+
+
 @dataclass
 class Machine:
     """A recipe: transforms in order that cascade from one type to the next.

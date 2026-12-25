@@ -40,13 +40,13 @@ def _t_email_breaches(entity, ctx):
     entity.tag('leaked')
 
 
-@transform(input='domain', outputs=(), name='pastes_github',
+@transform(input='domain', outputs=(), name='pastes_github', requires_key=True,
            description='Domain mentions + secrets on GitHub (free token in the vault)')
 def _t_pastes_github_dom(entity, ctx):
     W._pastes_github(entity)
 
 
-@transform(input='email', outputs=(), name='pastes_github_email',
+@transform(input='email', outputs=(), name='pastes_github_email', requires_key=True,
            description='Email mentions in public GitHub code (free token in the vault)')
 def _t_pastes_github_email(entity, ctx):
     W._pastes_github(entity)

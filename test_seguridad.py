@@ -45,11 +45,6 @@ def test_edges():
     assert _is_ip('999.999.999.999') is False
 
 
-def test_modules_shell_have_type():
-    for mod in ('user', 'domain', 'ip', 'email', 'ssl', 'typosquatting', 'takeover'):
-        assert mod in ob._MODULE_TYPE
-
-
 def test_ssrf_urls_internas_bloqueadas():
     internas = [
         'http://127.0.0.1/', 'http://127.0.0.1:8767/api/status',
@@ -83,13 +78,17 @@ def test_ssrf_fetch_seguro_verify_false_sigue_bloqueando():
 
 
 def test_ssrf_render_js_bloquea_antes_de_navegar(monkeypatch):
-    """Regresion (auditoria 2, seg ALTO-1): render_js valida _public_url ANTES de
-    que chromium navegue -- chromium resuelve por su cuenta y el pin de socket no lo
+    """Regresion (auditoria 2, seg ALTO-1): render_js valida el host ANTES de que
+    chromium navegue -- chromium resuelve por su cuenta y el pin de socket no lo
     cubre, asi que un objetivo interno nunca llega al page.goto()."""
-    monkeypatch.setattr(ob, '_save_datum', lambda *a, **k: None)
-    d = ob._recon_render_js('http://169.254.169.254/latest/meta-data/')
-    assert 'SSRF' in d['results'].get('error', '')
-
+    import sys
+    monkeypatch.setitem(sys.modules, 'playwright', None)   # si llegara a importarlo, revienta distinto
+    from core.modelo import Store
+    from core.transforms import REGISTRO, run_with_status
+    s = Store()
+    e = s.create('url', 'http://169.254.169.254/latest/meta-data/')
+    ents, status, err = run_with_status(REGISTRO.by_name('render_js'), e, s)
+    assert ents == [] and 'playwright' not in (err or '')
 
 def test_ssrf_dns_rebinding_pin_defeats_toctou(monkeypatch):
     """seg #4: validation sees a public IP; a rebind would then return a private
@@ -125,17 +124,11 @@ def test_pin_host_restores_after_exit():
 def test_path_traversal_bloqueado():
     for malo in ['../../etc/passwd', '../../../home/user/.bashrc', '..', '.', '/etc/shadow',
                  'a/b', 'x\\y', '....//....//x']:
-        assert ob._safe_case_path(malo) is None, malo
+        assert ob._case_slug(malo) == '', malo
 
 def test_valid_case_names_ok():
     for bueno in ['caso1', 'target.com', 'Investigacion 2026', 'mi_caso-01']:
-        path = ob._safe_case_path(bueno)
-        assert path is not None
-        import os
-        assert os.path.realpath(path).startswith(os.path.realpath(ob.CASES_DIR) + os.sep)
-
-
-# ── seg #2 (HIGH): ejecucion de tools en host/distro gateada + sin lectura de archivos ──
+        assert ob._case_slug(bueno) == bueno
 
 def test_host_tool_run_bloquea_ruta_absoluta(monkeypatch):
     """_safe_target permite '/', asi que sin guard un arg = ruta de la llave del
@@ -177,8 +170,6 @@ def test_distro_y_tools_gateados_en_bind_no_loopback(monkeypatch):
     c = _auth()
     assert c.post('/api/v2/distro/run',
                   json={'distro': 'kali', 'tool': 'x', 'arg': 'example.com'}).status_code == 403
-    for ruta in ('/api/kali', '/api/parrot', '/api/remnux', '/api/blackarch'):
-        assert c.post(ruta, json={'tool': 'x', 'arg': 'example.com'}).status_code == 403, ruta
 
 
 def test_distro_run_permitido_en_loopback(monkeypatch):
@@ -237,15 +228,11 @@ def test_security_headers_presentes():
 
 # ── seg #7: XSS en UI legacy escapado + control chars rechazados en /api/run ──
 
-def test_api_run_rechaza_control_chars():
+def test_recon_rechaza_control_chars():
     c = _auth()
     for mal in ('a\nb', 'x\x00y', 'tar\rget'):
-        r = c.post('/api/run', json={'module': 'person', 'argument': mal})
+        r = c.post('/api/v2/recon', json={'type': 'domain', 'value': mal})
         assert r.status_code == 400, repr(mal)
-        assert 'control' in r.get_json().get('error', '').lower()
-
-
-# ── seg #6: _login_attempts se poda (no crece sin limite) ──
 
 def test_login_attempts_prune(monkeypatch):
     now = 1_000_000.0
@@ -335,26 +322,12 @@ def test_tool_arg_ok_muestra_dentro_de_samples_pasa_absoluta(tmp_path):
     assert ok and final == str(base / 'mal.exe')
 
 
-def test_distrobox_y_kali_no_leen_llave_del_vault(monkeypatch):
-    monkeypatch.setattr(ob, '_distro_exists', lambda d: True)
+def test_distro_run_no_lee_llave_del_vault(monkeypatch):
     ejecutado = []
     monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: ejecutado.append(a) or 'NUNCA')
     fake = {'cat': [{'id': 'strings_r', 'name': 'strings', 'cmd': 'strings {arg} | head'}]}
-    llave = ob.HOME + '/.obsidian/vault.key'
-    r = ob._distrobox_run('remnux', fake, 'strings_r', llave)
-    assert 'error' in r and 'samples folder' in r['error']
-    kali_id = next(t['id'] for cat in ob.KALI_TOOLS.values() for t in cat if '{arg}' in t['cmd'])
-    r = ob._kali_run(kali_id, llave)
-    assert 'error' in r and 'samples folder' in r['error']
-    assert ejecutado == []
-
-
-def test_distrobox_target_normal_sigue_pasando(monkeypatch):
-    monkeypatch.setattr(ob, '_distro_exists', lambda d: True)
-    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: 'OK')
-    fake = {'cat': [{'id': 'nm', 'name': 'nmap', 'cmd': 'nmap {arg}'}]}
-    r = ob._distrobox_run('parrot', fake, 'nm', 'example.com')
-    assert r.get('output') == 'OK' and r['cmd'] == 'nmap example.com'
+    r = ob._host_tool_run(fake, 'strings_r', ob.HOME + '/.obsidian/vault.key')
+    assert 'error' in r and ejecutado == []
 
 
 def test_tool_arg_ok_nombre_suelto_se_busca_en_samples(tmp_path):
@@ -427,7 +400,7 @@ def test_recon_rechaza_valores_que_parecen_flags(monkeypatch):
     """'-oN/tmp/pwn' en recon llegaba a nmap como flag; valor vacio daba 500."""
     import obsidian_web as ob
     llamadas = []
-    monkeypatch.setattr(ob, 'run_batch', lambda *a, **k: llamadas.append(a) or [])
+    monkeypatch.setattr(ob, 'run_recursivo', lambda *a, **k: llamadas.append(a) or {})
     c = ob.app.test_client()
     with c.session_transaction() as s:
         s['auth'] = True

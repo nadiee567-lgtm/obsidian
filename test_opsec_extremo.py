@@ -72,15 +72,13 @@ def test_killswitch_cubre_recon_y_rutas_de_red(monkeypatch):
     _reset()
     ob._OPSEC['killswitch'] = True
     llamadas = []
-    monkeypatch.setattr(ob, 'run_batch', lambda *a, **k: llamadas.append(1) or [])
+    monkeypatch.setattr(ob, 'run_recursivo', lambda *a, **k: llamadas.append(1) or {})
     c = ob.app.test_client()
     with c.session_transaction() as s:
         s['auth'] = True
     try:
         for url, body in (('/api/v2/recon', {'type': 'domain', 'value': 'example.com'}),
-                          ('/api/v2/recon_async', {'type': 'domain', 'value': 'example.com'}),
-                          ('/api/run', {'module': 'domain', 'argument': 'example.com'}),
-                          ('/api/shodan', {'query': 'x'})):
+                          ('/api/v2/recon_async', {'type': 'domain', 'value': 'example.com'})):
             r = c.post(url, json=body)
             assert r.status_code == 403 and 'kill-switch' in r.get_json()['error'], url
         assert llamadas == []

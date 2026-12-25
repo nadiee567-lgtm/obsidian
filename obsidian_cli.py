@@ -23,7 +23,7 @@ import sys
 import importlib
 W = importlib.import_module('obsidian_web')  # side effect: registra los transforms en REGISTRO
 from core.modelo import Entity, Store, valid_type
-from core.transforms import REGISTRO, run_batch, run_with_status
+from core.transforms import REGISTRO, run_recursivo, run_with_status
 from core.correlacion import correlate, risk_score
 
 from core.reporte import generate_report
@@ -115,19 +115,24 @@ def cmd_recon(a):
     if (msg := _preparar(a)):
         return _err(msg)
     store = _store(a.workspace)
-    store.create(a.type, a.value)
-    ts = REGISTRO.para_recon(a.type, a.value, a.with_keys, a.pasivo)
-    tasks = [(a.type, a.value, t.name) for t in ts]
-    print(f"recon on {a.type} {a.value} -- {len(tasks)} transform(s) in parallel")
+    pasivo = not a.activo
+    print(f"recon on {a.type} {a.value} -- {'passive' if pasivo else 'ACTIVE'}, "
+          f"depth {a.depth}, budget {a.budget} transform(s)")
     t0 = time.time()
     errores = {}
     def _prog(name, n, hechas, total, status, error):
         if status == 'error':
             errores[name] = error
+    def _salto(n, frontera, tareas):
+        print(f"  hop {n}: {tareas} transform(s) over {frontera} entity(ies)")
     try:
-        res = run_batch(tasks, store, on_progreso=_prog)
+        r = run_recursivo(store, a.type, a.value, a.depth, a.budget, a.with_keys, pasivo,
+                          on_progreso=_prog, on_salto=_salto)
     except KeyboardInterrupt:
         return _err("interrupted -- nothing saved (results merge at the end of the batch)")
+    res = r['results']
+    if r['agotado']:
+        print(f"  budget reached ({a.budget}): raise --budget to go deeper")
     for name, n in sorted(res):
         print(f"  {name:22} " + (f"ERROR {errores[name]}" if name in errores else f"+{n}"))
     _save(a.workspace, store)
@@ -245,8 +250,11 @@ def build_parser():
     s.add_argument('type'); s.add_argument('value')
     s.add_argument('-w', '--workspace')
     s.add_argument('--with-keys', action='store_true', help='include transforms that require a key')
-    s.add_argument('--pasivo', action='store_true',
-                   help='passive profile: skip active scans (nmap, nuclei, sensitive paths)')
+    s.add_argument('--pasivo', action='store_true', help='(default) passive profile')
+    s.add_argument('--activo', action='store_true',
+                   help='also run active scans (nmap, nuclei, sensitive paths) -- only on targets you are authorized to test')
+    s.add_argument('--depth', type=int, default=1, help='chain recon N hops over new in-scope entities (1-4)')
+    s.add_argument('--budget', type=int, default=40, help='max transforms in total (default 40)')
     s.set_defaults(fn=cmd_recon)
 
     s = sub.add_parser('insights', help='what the graph says: convergences, hubs, next moves')

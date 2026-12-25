@@ -7,15 +7,9 @@ argument injection, path traversal and SSRF. Tested in test_seguridad.py.
 import os, re, socket, ipaddress, threading
 from urllib.parse import urlparse
 
-from core.config import CASES_DIR
 from core import config as _cfg
 
 _SHELL_DANGEROUS = set(' \t\n\r;&|`$<>(){}[]!*?~"\'\\')
-
-_MODULE_TYPE = {
-    'user': 'user', 'domain': 'domain', 'ip': 'ip', 'email': 'email',
-    'ssl': 'domain', 'typosquatting': 'domain', 'takeover': 'domain',
-}
 
 _RE_DOMAIN = re.compile(r'^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$')
 _RE_USER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$')
@@ -97,18 +91,6 @@ def _case_slug(name):
     if not limpio or set(limpio) <= {'.'}:
         return ''
     return limpio
-
-
-def _safe_case_path(name, sufijo='.json'):
-    """Path inside CASES_DIR for a sanitized case, or None if invalid or it would
-    try to escape the directory (defense in depth with realpath)."""
-    slug = _case_slug(name)
-    if not slug:
-        return None
-    path = os.path.join(CASES_DIR, slug + sufijo)
-    if not os.path.realpath(path).startswith(os.path.realpath(CASES_DIR) + os.sep):
-        return None
-    return path
 
 
 # ── DNS-rebinding defense (seg #4): pin a validated IP for a single request ───

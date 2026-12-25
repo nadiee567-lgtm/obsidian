@@ -58,7 +58,8 @@ def _nmap(ip, *flags, timeout):
     que filtra el ping sale como 'seems down' con rc=0, igual que "sin puertos"."""
     if not W._which('nmap'):
         raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
-    out = W.run_tool(['nmap', *(['-6'] if ':' in ip else []), *flags, ip], timeout=timeout)
+    # -Pn: sin el, un host que filtra ICMP (casi todo en internet) salia como 'caido' sin escanear
+    out = W.run_tool(['nmap', '-Pn', *(['-6'] if ':' in ip else []), *flags, ip], timeout=timeout)
     W._check_tool(out)
     if re.search(r'Host seems down|\(0 hosts up\)|0 hosts scanned', out):
         raise RuntimeError('nmap: el host no responde al ping (caido o filtra ICMP) -- NO se escanearon puertos')
