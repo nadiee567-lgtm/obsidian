@@ -28,27 +28,27 @@
 # --- Ataque: lo que un atacante usaria primero ---
 - name: exposed-secret
   severity: critical
-  message: "Secreto expuesto publicamente: {value}"
+  message: "Secret publicly exposed: {value}"
   when: {tag: exposed-secret}
 
 - name: cve-actively-exploited
   severity: critical
-  message: "{value} esta en el catalogo KEV de CISA (explotado activamente)"
+  message: "{value} is in the CISA KEV catalog (exploited in the wild)"
   when: {type: cve, tag: actively-exploited}
 
 - name: cve-high-epss
   severity: high
-  message: "{value}: probabilidad alta de explotacion (EPSS)"
+  message: "{value}: high exploitation probability (EPSS)"
   when: {type: cve, tag: high-exploit-probability, not_tags: [actively-exploited]}
 
 - name: exposed-file
   severity: high
-  message: "Archivo sensible accesible: {value}"
+  message: "Sensitive file reachable: {value}"
   when: {tag: exposed-file}
 
 - name: dev-host-live
   severity: medium
-  message: "Entorno de desarrollo/staging publicado: {value}"
+  message: "Dev/staging environment on the internet: {value}"
   when:
     type: [subdomain]
     value_regex: '^(dev|stage|staging|test|qa|uat|beta|old|backup|tmp)[0-9-]*\.'
@@ -56,7 +56,7 @@
 
 - name: spoofable-with-leaks
   severity: high
-  message: "{value} se puede suplantar por correo y tiene cuentas filtradas: phishing creible"
+  message: "{value} can be spoofed by email and has leaked accounts: credible phishing"
   when:
     type: domain
     tag: spoofable
@@ -64,88 +64,88 @@
 
 - name: mass-leak
   severity: high
-  message: "{count} correos del caso aparecen en filtraciones: {values}"
+  message: "{count} emails of the case appear in breaches: {values}"
   when: {type: email, tag: leaked}
   min_count: 3
 
 # --- Defensa / postura ---
 - name: invalid-cert
   severity: medium
-  message: "Certificado TLS invalido en {value}"
+  message: "Invalid TLS certificate on {value}"
   when: {tag: invalid-cert}
 
 - name: dns-hardening
   severity: low
-  message: "{value} sin DNSSEC ni CAA (cualquier CA puede emitir; DNS sin firmar)"
+  message: "{value} has neither DNSSEC nor CAA (any CA may issue; unsigned DNS)"
   when: {type: domain, tags_all: [no-dnssec, no-caa]}
 
 - name: dangling-dns
   severity: low
-  message: "{count} subdominios conocidos ya no resuelven -- registros viejos, revisar takeover: {values}"
+  message: "{count} known subdomains no longer resolve -- stale records, check for takeover: {values}"
   when: {type: subdomain, tag: no-dns}
   min_count: 5
 
 - name: login-weak-headers
   severity: medium
-  message: "Panel de login sin cabeceras de seguridad: {value}"
+  message: "Login panel without security headers: {value}"
   when: {tags_all: [login-panel, weak-headers]}
 
 # --- Reputacion / amenazas ---
 - name: malicious-url
   severity: high
-  message: "URL marcada como maliciosa: {value}"
+  message: "URL flagged as malicious: {value}"
   when: {tag: malicious-url}
 
 - name: yara-match
   severity: high
-  message: "Coincidencia YARA en {value}"
+  message: "YARA match on {value}"
   when: {tag: yara-match}
 
 - name: typosquat
   severity: medium
-  message: "Dominio parecido registrado y resolviendo: {value} (posible phishing de marca)"
+  message: "Look-alike domain registered and resolving: {value} (possible brand phishing)"
   when: {type: domain, tag: typosquat}
 
 - name: hosted-on-bad-ip
   severity: medium
-  message: "{value} apunta a una IP con mala reputacion"
+  message: "{value} points to an IP with bad reputation"
   when:
     type: [domain, subdomain]
     related: {type: ip, tags_any: [abusive, malicious, threat-listed]}
 
 - name: ip-abusive
   severity: medium
-  message: "IP reportada por abuso: {value}"
+  message: "IP reported for abuse: {value}"
   when: {type: ip, tag: abusive}
 
 - name: ip-scanner
   severity: low
-  message: "{value} escanea internet (GreyNoise) -- probablemente infraestructura de ataque o investigacion"
+  message: "{value} scans the internet (GreyNoise) -- attack or research infrastructure"
   when: {type: ip, tag: internet-scanning}
 
 # --- Gris: darkweb y canales ---
 - name: leaks-channel
   severity: medium
-  message: "Canal dedicado a filtraciones: {value}"
+  message: "Channel dedicated to leaks: {value}"
   when: {tag: leaks-channel}
 
 - name: onion-live
   severity: low
-  message: "Servicio .onion activo: {value}"
+  message: "Live .onion service: {value}"
   when: {tag: onion-live}
 
 - name: github-mentioned
   severity: low
-  message: "{value} aparece en codigo publico de GitHub -- revisar si hay config o credenciales"
+  message: "{value} appears in public GitHub code -- check for configs or credentials"
   when: {tag: github-mentioned}
 
 # --- t11 ---
 - name: spf-permerror
   severity: medium
-  message: "{value}: el SPF pasa de 10 lookups DNS -- da permerror y deja de proteger contra suplantacion"
+  message: "{value}: SPF exceeds 10 DNS lookups -- permerror, it no longer protects against spoofing"
   when: {type: domain, tag: spf-lookups-exceeded}
 
 - name: wp-user-enum
   severity: medium
-  message: "{value} expone sus usuarios de WordPress por la REST API (nombres de login para fuerza bruta)"
+  message: "{value} exposes its WordPress users via the REST API (login names for brute force)"
   when: {type: domain, tag: wp-user-enum}

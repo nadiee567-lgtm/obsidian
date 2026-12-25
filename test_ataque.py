@@ -64,3 +64,28 @@ def test_reporte_y_api(monkeypatch):
         ses['auth'] = True
     paths = cl.get('/api/v2/attack_paths').get_json()['paths']
     assert any(p['id'] == 'leaked-creds' for p in paths)
+
+
+def test_toda_regla_conocida_tiene_remediacion():
+    import re
+    from core import correlacion as C
+    from core.remediacion import POR_REGLA as REM
+    src = open(C.__file__, encoding='utf-8').read()
+    reglas = set(re.findall(r"Finding\('([a-z0-9-]+)'", src)) | {t[1] for t in C._TAGS_HOST}
+    reglas |= {r['name'] for r in C._PACK_RULES}
+    assert not reglas - set(REM), sorted(reglas - set(REM))
+
+
+def test_reporte_pentest_secciones_y_evidencia():
+    from core.reporte import generate_report
+    s = Store()
+    e = s.create('email', 'a@example.com'); e.tag('leaked'); e.sources.add('breaches_xon')
+    s.create('subdomain', 'login.example.com').tag('login-panel')
+    hs = correlate(s, yaml_rules=[])
+    html = generate_report(s, hs, 50, {'target': 'example.com'})
+    for sec in ('Executive summary', 'Attack paths', 'Remediation plan', 'Fix:', 'via breaches_xon'):
+        assert sec in html, sec
+    assert html.index('Executive summary') < html.index('Attack paths') < html.index('Remediation plan')
+    assert 'enforce MFA' in html and 'now (24-72 h)' in html
+    vacio = generate_report(Store(), [], 0)
+    assert 'No risks were detected' in vacio and 'Nothing to remediate' in vacio

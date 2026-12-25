@@ -21,6 +21,11 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **Pentest-ready report**: executive summary (counts, worst attack path, what to fix first),
+  per-finding **fix** and **evidence** (entity + the transform that found it), and a
+  **remediation plan** (one row per issue, priority and deadline: critical now / high 1-2
+  weeks / medium 30 days). `core/remediacion.py` covers every known rule (enforced by a test).
+  Built-in YAML rule messages are now in English like the rest of the report.
 - **YAML playbooks** (`core/playbooks.py`, `~/.obsidian/playbooks.yaml`): your own transform
   chains, validated up front (an unknown step rejects the playbook instead of being skipped
   silently). Editor in Playbooks, `/api/v2/playbooks/yaml`, CLI `obsidian playbooks` /

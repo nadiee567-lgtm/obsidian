@@ -72,21 +72,34 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
     elif score >= 15: score_col = _SEV_COLOR['medium']
     else:             score_col = _SEV_COLOR['low']
 
+    from core.remediacion import para as remediacion_de
+
+    def _evidencia(h):
+        partes = []
+        for eid in (getattr(h, 'entities', []) or [])[:5]:
+            ent = store.get(eid)
+            if ent is None:
+                continue
+            fuente = ', '.join(sorted(ent.sources)[:3]) or 'manual'
+            partes.append(f'{_e(ent.type)} <b>{_e(ent.value)}</b> <span class="rule">via {_e(fuente)}</span>')
+        resto = len(getattr(h, 'entities', []) or []) - len(partes)
+        return '<br>'.join(partes) + (f'<br><span class="rule">+{resto} more</span>' if resto > 0 else '')
+
     if findings:
         rows = []
         for h in findings:
             sev = getattr(h, 'severity', 'low')
             col = _SEV_COLOR.get(sev, '#8b8b98')
-            n_ent = len(getattr(h, 'entities', []) or [])
             rows.append(
                 f'<tr><td><span class="sev" style="background:{col}">{_e(sev)}</span></td>'
                 f'<td class="rule">{_e(getattr(h, "rule", ""))}</td>'
-                f'<td>{_e(getattr(h, "message", ""))}</td>'
+                f'<td>{_e(getattr(h, "message", ""))}'
+                f'<div class="fix"><b>Fix:</b> {_e(remediacion_de(getattr(h, "rule", "")))}</div></td>'
                 f'<td class="rule">{_e(" ".join(getattr(h, "mitre", []) or []))}</td>'
-                f'<td class="num">{n_ent}</td></tr>')
+                f'<td class="evid">{_evidencia(h)}</td></tr>')
         hallazgos_html = (
             '<table class="findings"><thead><tr><th>Severity</th><th>Rule</th>'
-            '<th>Detail</th><th>ATT&amp;CK</th><th>Entities</th></tr></thead><tbody>'
+            '<th>Detail &amp; fix</th><th>ATT&amp;CK</th><th>Evidence</th></tr></thead><tbody>'
             + ''.join(rows) + '</tbody></table>')
     else:
         hallazgos_html = '<p class="vacio">No risks detected by the correlation engine.</p>'
@@ -107,6 +120,41 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
                       'not proof it was exploited.</p>' + ''.join(piezas))
     else:
         rutas_html = '<p class="vacio">No multi-step attack path assembled from the current findings.</p>'
+
+    # resumen ejecutivo: para quien no va a leer la tabla
+    graves = [h for h in findings if getattr(h, 'severity', '') in ('critical', 'high')]
+    if findings:
+        frases = [f'The assessment of <b>{_e(target)}</b> mapped <b>{len(store)}</b> assets and produced '
+                  f'<b>{len(findings)}</b> finding(s): {counts.get("critical", 0)} critical, '
+                  f'{counts.get("high", 0)} high, {counts.get("medium", 0)} medium, {counts.get("low", 0)} low '
+                  f'(risk score {int(score)}/100).']
+        if rts:
+            r0 = rts[0]
+            frases.append(f'The most serious attack path is <b>{_e(r0["name"])}</b> '
+                          f'({r0["stages_hit"]}/{r0["stages_total"]} stages present).')
+        if graves:
+            frases.append('Fix first: ' + '; '.join(_e(getattr(h, 'message', '')) for h in graves[:3]) + '.')
+        else:
+            frases.append('No critical or high findings: the exposure is mostly hygiene.')
+        resumen_html = '<p class="resumen">' + ' '.join(frases) + '</p>'
+    else:
+        resumen_html = '<p class="resumen">No risks were detected by the correlation engine on the collected data.</p>'
+
+    # plan: una fila por regla (no por entidad), por prioridad
+    plan, vistas = [], set()
+    for h in findings:
+        regla = getattr(h, 'rule', '')
+        if regla in vistas:
+            continue
+        vistas.add(regla)
+        n = sum(1 for x in findings if getattr(x, 'rule', '') == regla)
+        sev = getattr(h, 'severity', 'low')
+        plazo = {'critical': 'now (24-72 h)', 'high': '1-2 weeks', 'medium': '30 days'}.get(sev, 'next cycle')
+        plan.append(f'<tr><td><span class="sev" style="background:{_SEV_COLOR.get(sev, "#8b8b98")}">{_e(sev)}</span></td>'
+                    f'<td>{_e(plazo)}</td><td class="rule">{_e(regla)} ×{n}</td><td>{_e(remediacion_de(regla))}</td></tr>')
+    plan_html = ('<table class="findings"><thead><tr><th>Priority</th><th>When</th><th>Issue</th>'
+                 '<th>Action</th></tr></thead><tbody>' + ''.join(plan) + '</tbody></table>') if plan else \
+        '<p class="vacio">Nothing to remediate.</p>'
 
     bloques = []
     for type, info in TYPES.items():
@@ -187,6 +235,7 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
   .tag{{display:inline-block;background:#2a2a36;color:var(--amber);border-radius:4px;padding:.02rem .4rem;font-size:.68rem;margin-left:.3rem}}
   .source,.props{{color:var(--muted);font-size:.72rem;margin-top:.3rem;word-break:break-all}}
   .vacio{{color:var(--muted);font-style:italic}}
+  .resumen{{font-size:.95rem;line-height:1.55;max-width:70rem}} .fix{{margin-top:.3rem;color:var(--muted);font-size:.8rem}} .evid{{font-size:.75rem}}
   .ruta{{border-left:3px solid var(--line,#333);padding:.4rem .8rem;margin:.6rem 0}} .ruta ol{{margin:.3rem 0 0 1.2rem}} .ruta li{{margin:.2rem 0}}
   #grafo{{height:520px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:.5rem}}
   footer{{margin-top:3rem;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.78rem}}
@@ -215,11 +264,17 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
   </div>
   <div class="chips">{chips}</div>
 
+  <h2>Executive summary</h2>
+  {resumen_html}
+
   <h2>Attack paths</h2>
   {rutas_html}
 
   <h2>Findings</h2>
   {hallazgos_html}
+
+  <h2>Remediation plan</h2>
+  {plan_html}
 
   <h2>Entity inventory</h2>
   {inventario_html}
