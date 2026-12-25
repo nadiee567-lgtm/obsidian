@@ -996,7 +996,7 @@ def _nxdomain(host):
 def _muerto(entity):
     """Marca el host como sin DNS y devuelve True: para un probe es una respuesta."""
     if _nxdomain(entity.value):
-        entity.properties['resuelve'] = False
+        entity.properties['resolves'] = False
         entity.tag('no-dns')
         return True
     return False

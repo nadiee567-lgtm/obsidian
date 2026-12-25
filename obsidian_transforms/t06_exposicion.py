@@ -87,7 +87,7 @@ def _t_typosquatting(entity, ctx):
     for v, ips in contestadas.items():
         if not ips:
             continue
-        d = ctx.emit('domain', v, label='typosquat', resuelve=ips[0])
+        d = ctx.emit('domain', v, label='typosquat', resolves=ips[0])
         if d:
             d.tag('typosquat')
 
