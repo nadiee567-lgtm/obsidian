@@ -23,6 +23,10 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- `ip_blocklist` checks 5 keyless feeds instead of 1: Feodo C2, Spamhaus DROP, Emerging
+  Threats compromised (-> `threat-listed`) and CINS Army, blocklist.de (attacking honeypots,
+  noisier -> `abusive`). ~44k entries, O(1) lookup for single IPs; feeds that failed are
+  recorded on the entity (`blocklist_feeds_caidos`) so a "clean" result says what it covers.
 - **Pentest-ready report**: executive summary (counts, worst attack path, what to fix first),
   per-finding **fix** and **evidence** (entity + the transform that found it), and a
   **remediation plan** (one row per issue, priority and deadline: critical now / high 1-2

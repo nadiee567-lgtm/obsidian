@@ -245,3 +245,32 @@ def test_host_tool_blackarch_registered():
     # masscan lives in the blackarch catalog
     ids = {t['id'] for grp in ob.BLACKARCH_TOOLS.values() for t in grp}
     assert 'masscan' in ids
+
+
+def test_ip_blocklist_varios_feeds_y_confianza(monkeypatch):
+    ob._BLOCKLIST['nets'] = None
+    ob._BLOCKLIST['ts'] = 0
+    feeds = {
+        'feodotracker': '# c\n1.2.3.4\n',
+        'spamhaus': '; Spamhaus DROP\n10.20.0.0/16 ; SBL1\n',
+        'emergingthreats': '5.6.7.8\n',
+        'cinsscore': '1.2.3.4\n9.9.9.9\n',
+    }
+    def get(url, **k):
+        for clave, txt in feeds.items():
+            if clave in url:
+                r = _Rj(None); r.text = txt
+                return r
+        return _Rj('', status_code=503)          # blocklist.de caido
+    monkeypatch.setattr(ob.SESSION, 'get', get)
+    try:
+        _, e, _ = _run('ip_blocklist', 'ip', '1.2.3.4')
+        assert {'threat-listed', 'abusive'} <= e.tags and 'Feodo' in e.properties['threat_source']
+        _, e, _ = _run('ip_blocklist', 'ip', '10.20.5.5')
+        assert 'threat-listed' in e.tags and 'Spamhaus' in e.properties['threat_source']
+        _, e, _ = _run('ip_blocklist', 'ip', '9.9.9.9')
+        assert e.tags == {'abusive'}
+        _, e, _ = _run('ip_blocklist', 'ip', '8.8.4.4')
+        assert not e.tags and e.properties['blocklist_feeds_caidos'] == ['blocklist.de (attacking servers)']
+    finally:
+        ob._BLOCKLIST['nets'] = None

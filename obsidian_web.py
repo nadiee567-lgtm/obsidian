@@ -1370,35 +1370,49 @@ def _ransom_addrs():
 
 _BLOCKLIST = {'nets': None, 'ts': 0}
 
+# (nombre, url, tag). threat-listed = alta confianza (C2, redes secuestradas, hosts
+# comprometidos); abusive = IP vista atacando honeypots (ruidoso: escaneo masivo, VPNs).
 _THREAT_FEEDS = [
-    ('Feodo Tracker (botnet C2)', 'https://feodotracker.abuse.ch/downloads/ipblocklist.txt'),
+    ('Feodo Tracker (botnet C2)', 'https://feodotracker.abuse.ch/downloads/ipblocklist.txt', 'threat-listed'),
+    ('Spamhaus DROP (hijacked netblocks)', 'https://www.spamhaus.org/drop/drop.txt', 'threat-listed'),
+    ('Emerging Threats compromised hosts', 'https://rules.emergingthreats.net/blockrules/compromised-ips.txt', 'threat-listed'),
+    ('CINS Army (attacking honeypots)', 'https://cinsscore.com/list/ci-badguys.txt', 'abusive'),
+    ('blocklist.de (attacking servers)', 'https://lists.blocklist.de/lists/all.txt', 'abusive'),
 ]
 
 def _load_blocklist():
+    """{'hosts': {ip: [(fuente, tag)]}, 'nets': [(red, fuente, tag)], 'caidos': [fuente]}.
+    IPs sueltas en dict (O(1)): con ~50k entradas recorrer la lista por IP era lento."""
     if _BLOCKLIST['nets'] is not None and time.time() - _BLOCKLIST['ts'] < 21600:
         return _BLOCKLIST['nets']
-    nets = []
+    hosts, redes, caidos = {}, [], []
     ok = 0
-    for source, url in _THREAT_FEEDS:
+    for source, url, tag in _THREAT_FEEDS:
         try:
             r = SESSION.get(url, timeout=15)
             if r.status_code != 200:
                 raise RuntimeError(f'HTTP {r.status_code}')
             for linea in r.text.splitlines():
-                linea = linea.strip()
-                if not linea or linea.startswith('#'):
+                linea = linea.split(';', 1)[0].split('#', 1)[0].strip()   # Spamhaus usa ';'
+                if not linea:
                     continue
                 try:
-                    nets.append((ipaddress.ip_network(linea, strict=False), source))
+                    red = ipaddress.ip_network(linea.split()[0], strict=False)
                 except ValueError:
-                    pass
+                    continue
+                if red.num_addresses == 1:
+                    hosts.setdefault(str(red.network_address), []).append((source, tag))
+                else:
+                    redes.append((red, source, tag))
             ok += 1
         except Exception as _e:
+            caidos.append(source)
             log.debug("feed %s unavailable: %s", url, _e)
     # H4: si NINGUN feed cargo, no se puede afirmar "IP no listada". No cachear el
     # fallo (si lo cacheaba, toda IP salia "limpia" 6h) y propagar como error.
     if ok == 0:
         raise RuntimeError('no se pudo cargar ningun feed de amenazas -- la IP NO quedo "limpia"')
+    nets = {'hosts': hosts, 'nets': redes, 'caidos': caidos}
     _BLOCKLIST['nets'] = nets
     _BLOCKLIST['ts'] = time.time()
     return nets

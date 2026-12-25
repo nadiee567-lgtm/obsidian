@@ -57,17 +57,24 @@ def _t_plataformas_regionales(entity, ctx):
 
 
 @transform(input='ip', outputs=(), name='ip_blocklist',
-           description='Is the IP in high-confidence CC0 threat feeds? (abuse.ch, keyless)')
+           description='Is the IP in public threat feeds? Feodo C2, Spamhaus DROP, ET compromised -> threat-listed; '
+                       'CINS Army, blocklist.de (attacking honeypots) -> abusive (keyless, cached 6 h)')
 def _t_ip_blocklist(entity, ctx):
     try:
         ip = ipaddress.ip_address(entity.value)
     except ValueError:
         return
-    for red, source in W._load_blocklist():
-        if ip in red:
-            entity.tag('threat-listed')
-            entity.properties['threat_source'] = source
-            return
+    bl = W._load_blocklist()
+    hits = list(bl['hosts'].get(str(ip), [])) + [(src, tag) for red, src, tag in bl['nets'] if ip in red]
+    if not hits:
+        if bl['caidos']:   # limpio solo en los feeds que SI cargaron: que se vea cuales no
+            entity.properties['blocklist_feeds_caidos'] = bl['caidos']
+        return
+    for tag in sorted({t for _, t in hits}):
+        entity.tag(tag)
+    fuentes = sorted({s for s, _ in hits})
+    entity.properties['threat_source'] = ', '.join(fuentes)
+    entity.properties['blocklists'] = fuentes
 
 
 @transform(input='ip', outputs=('org',), name='greynoise',
