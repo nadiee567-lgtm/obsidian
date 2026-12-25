@@ -1026,19 +1026,24 @@ def _dig_lote(nombres, rtype):
     return ok
 
 
+# RFC 2606 / 6761: reservados por IANA, nadie los puede registrar para un ataque
+_RESERVADOS_IANA = {'example.com', 'example.net', 'example.org', 'example.edu'}
+
+
 def _variantes_mismo_dueno(original, variantes):
     """Variantes registradas cuyo NS es identico al del original: registro defensivo del
     mismo dueno (example.org/.net de IANA), no typosquat. Solo NS: por IP no sirve
     (un CDN compartido haria 'mismo dueno' a cualquiera). Fallo de DNS -> set() (no se
     descarta nada)."""
+    reservadas = {v for v in variantes if v.lower() in _RESERVADOS_IANA}
     try:
         ns = {x.lower().rstrip('.') for x in _dig(original, 'NS')}
     except Exception:
-        return set()
+        return reservadas
     if not ns:
-        return set()
+        return reservadas
     lote = _dig_lote(sorted(variantes), 'NS') if variantes else {}
-    return {v for v, rr in lote.items() if rr and {x.lower().rstrip('.') for x in rr} == ns}
+    return reservadas | {v for v, rr in lote.items() if rr and {x.lower().rstrip('.') for x in rr} == ns}
 
 
 _comodin_cache: dict = {}

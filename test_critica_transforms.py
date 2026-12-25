@@ -150,3 +150,8 @@ def test_github_sec_no_guarda_secreto_en_claro():
     import inspect
     fuente = inspect.getsource(REGISTRO.by_name('github_sec').fn)
     assert "ctx.emit('credential', oculto" in fuente
+
+
+def test_variantes_reservadas_iana_no_son_typosquat(monkeypatch):
+    monkeypatch.setattr(ob, '_dig', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('sin red')))
+    assert ob._variantes_mismo_dueno('example.com', ['example.org', 'exampel.com']) == {'example.org'}
