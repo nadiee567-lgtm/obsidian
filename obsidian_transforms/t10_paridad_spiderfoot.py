@@ -319,7 +319,8 @@ def _t_dnsbl_ip(entity, ctx):
         entity.properties['dnsbl_sin_respuesta'] = fallos
     if listado:
         entity.properties['dnsbl'] = listado
-        entity.tag('blacklisted')
+        entity.properties['threat_source'] = 'DNSBL ' + ', '.join(sorted(listado))
+        entity.tag('threat-listed')
 
 
 @transform(input='domain', outputs=(), name='dnsbl_domain', requires_key=True,
@@ -330,7 +331,8 @@ def _t_dnsbl_domain(entity, ctx):
         entity.properties['dnsbl_sin_respuesta'] = fallos
     if listado:
         entity.properties['dnsbl'] = listado
-        entity.tag('blacklisted')
+        entity.properties['threat_source'] = 'DNSBL ' + ', '.join(sorted(listado))
+        entity.tag('threat-listed')
 
 
 @transform(input='ip', outputs=(), name='tor_exit',

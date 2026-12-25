@@ -155,8 +155,9 @@ _SF_TIPO = {
     'HASH': 'hash', 'CLOUD_STORAGE_BUCKET': 'bucket',
 }
 # eventos que no son entidad sino veredicto sobre la entidad origen
-_SF_ETIQUETA = (('MALICIOUS_', 'malicious'), ('BLACKLISTED_', 'blacklisted'),
-                ('VULNERABILITY_', 'vulnerable'), ('DEFACED_', 'defaced'))
+# mismos tags que los transforms propios, para que las reglas de correlacion disparen
+_SF_ETIQUETA = (('MALICIOUS_', 'threat-listed'), ('BLACKLISTED_', 'threat-listed'),
+                ('VULNERABILITY_', None), ('DEFACED_', 'defaced'))
 
 
 def _sf_valor(kind, data):
@@ -186,14 +187,16 @@ def _spiderfoot_filas(filas, store: Store, st: Counter):
         if tipo in ('', 'ROOT') or fp in ('1', 'True', 'true'):
             st['saltadas'] += tipo != 'ROOT'
             continue
-        etiqueta = next((t for pre, t in _SF_ETIQUETA if tipo.startswith(pre)), None)
-        if etiqueta:
+        pre = next((p for p, _ in _SF_ETIQUETA if tipo.startswith(p)), None)
+        etiqueta = dict(_SF_ETIQUETA).get(pre)
+        if pre:
             if tipo.startswith('VULNERABILITY_CVE'):
                 e = _tipo_valor('cve', data)
                 if e:
                     pendientes.append((store.add(e), fuente, 'cve'))
                     st['entidades'] += 1
-            pendientes.append((etiqueta, fuente, None))
+            if etiqueta:
+                pendientes.append((etiqueta, fuente, tipo))
             continue
         kind = _SF_TIPO.get(tipo)
         valor = _sf_valor(kind, data) if kind else ''
@@ -217,6 +220,8 @@ def _spiderfoot_filas(filas, store: Store, st: Counter):
             continue
         if isinstance(x, str):
             padre.tag(x)
+            if x == 'threat-listed':
+                padre.properties['threat_source'] = f'SpiderFoot {label}'
         elif padre.id != x.id:
             store.relate(padre, x, label)
             st['relaciones'] += 1

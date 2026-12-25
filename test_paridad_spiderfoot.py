@@ -103,7 +103,7 @@ def test_dnsbl_codigos(monkeypatch):
                                                            ['127.255.255.254'] if 'spamhaus' in n else
                                                            ['127.0.0.2']) for n in ns})
     e, _, st, _ = _run('dnsbl_domain', 'domain', 'example.com')
-    assert e.properties['dnsbl'] == {'multi.surbl.org': '127.0.0.2'}
+    assert e.properties['dnsbl'] == {'multi.surbl.org': '127.0.0.2'} and 'threat-listed' in e.tags
     assert sorted(e.properties['dnsbl_sin_respuesta']) == ['dbl.spamhaus.org', 'multi.uribl.com']
     monkeypatch.setattr(ob, '_dig_lote', lambda ns, t: {n: ['127.255.255.254'] for n in ns})
     assert _run('dnsbl_ip', 'ip', '8.8.8.8')[2] == 'error'
@@ -176,3 +176,15 @@ def test_activos_cors_y_metodos(monkeypatch):
         raise RuntimeError('HTTP 405')
     monkeypatch.setattr(ob, '_fetch_ok', no_options)
     assert _run('http_methods', 'domain', 'example.com')[2] == 'empty'
+
+
+def test_tags_nuevos_generan_hallazgos():
+    from core.correlacion import correlate
+    s = Store()
+    d = s.create('domain', 'example.com')
+    d.tag('spoofable', 'cors-reflects-origin', 'phishing', 'threat-listed')
+    s.create('email', 'a@mailinator.com').tag('disposable')
+    s.create('ip', '1.2.3.4').tag('tor-exit')
+    ids = {h.rule for h in correlate(s)}
+    assert {'domain-spoofable', 'cors-reflects-origin', 'phishing-hosted', 'host-listed',
+            'disposable-email', 'tor-exit'} <= ids, ids

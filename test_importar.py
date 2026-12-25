@@ -74,7 +74,7 @@ def test_spiderfoot_csv():
     assert s.find('subdomain', 'mail.example.com') and s.find('port', '93.184.216.34:443')
     assert s.find('email', 'admin@example.com') and not s.find('email', 'falso@example.com')
     ip = s.find('ip', '93.184.216.34')
-    assert 'malicious' in ip.tags and 'vulnerable' in ip.tags
+    assert 'threat-listed' in ip.tags and ip.properties['threat_source'] == 'SpiderFoot MALICIOUS_IPADDR'
     assert s.find('cve', 'CVE-2021-44228')
     pares = {(s.get(r.source).value, s.get(r.target).value) for r in s.relations}
     assert ('mail.example.com', '93.184.216.34') in pares and ('93.184.216.34', 'CVE-2021-44228') in pares

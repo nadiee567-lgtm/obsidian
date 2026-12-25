@@ -357,3 +357,37 @@ def r_software_eol(store):
             yield Finding('software-eol', 'high',
                            f'{t.value} is end-of-life (no security patches)'
                            + (f' since {since}' if since else ''), [t.id])
+
+
+# tag -> (finding, severidad, texto). Hosts: lo que ponen dns_posture, security_headers,
+# cors_check, http_methods, openphish, dnsbl_domain y la importacion de SpiderFoot
+_TAGS_HOST = (
+    ('phishing', 'phishing-hosted', 'critical', '{v} hosts live phishing (OpenPhish)'),
+    ('defaced', 'defaced', 'high', '{v} reported defaced'),
+    ('threat-listed', 'host-listed', 'high', '{v} listed in {src} -- verify (possible false positive)'),
+    ('cors-credentials', 'cors-credentials', 'high',
+     '{v} reflects any Origin WITH credentials: cross-site reads of user data'),
+    ('risky-methods', 'risky-http-methods', 'medium', '{v} allows risky HTTP methods'),
+    ('spoofable', 'domain-spoofable', 'medium', '{v}: weak SPF/DMARC -- mail can be spoofed'),
+    ('trace-enabled', 'http-trace', 'low', '{v} echoes TRACE (cross-site tracing)'),
+    ('weak-headers', 'weak-security-headers', 'low', '{v} lacks HSTS/CSP security headers'),
+    ('version-leak', 'version-leak', 'low', '{v} discloses software versions in headers'),
+)
+
+
+@rule
+def r_postura(store):
+    """Defensive posture and reputation signals from the parity modules (t10)."""
+    for e in store.of_type('domain') + store.of_type('subdomain'):
+        for tag, fid, sev, txt in _TAGS_HOST:
+            if tag == 'cors-credentials' and tag not in e.tags and 'cors-reflects-origin' in e.tags:
+                yield Finding('cors-reflects-origin', 'medium', f'{e.value} reflects any Origin (CORS)', [e.id])
+            if tag in e.tags:
+                yield Finding(fid, sev, txt.format(v=e.value, src=e.properties.get('threat_source', 'a blocklist')),
+                              [e.id])
+    for e in store.of_type('email'):
+        if 'disposable' in e.tags:
+            yield Finding('disposable-email', 'low', f'{e.value} uses a disposable mail domain', [e.id])
+    for ip in store.of_type('ip'):
+        if 'tor-exit' in ip.tags:
+            yield Finding('tor-exit', 'low', f'{ip.value} is a Tor exit node (traffic origin hidden)', [ip.id])
