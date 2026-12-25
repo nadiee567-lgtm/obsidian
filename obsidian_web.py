@@ -17,6 +17,7 @@ from core import grafo as _grafo
 from core.workspaces import Manager
 from core.boveda import Vault
 from core.correlacion import correlate, risk_score, load_yaml_rules, exposure_score
+from core.identidad import resolver as resolver_identidades, enlazar as enlazar_identidad
 from core.reporte import generate_report
 from core.monitor import Monitor, snapshot as _snap_estado
 from core.notificar import send_ntfy
@@ -1829,6 +1830,26 @@ def api_v2_relation_add():
         r = _store.relate(a, b, label)
         _autosave()
     return jsonify({'ok': True, 'id': r.id})
+
+@app.route('/api/v2/identities')
+def api_v2_identities():
+    """Groups of user/email/person that are probably the same person, with evidence."""
+    with _almacen_lock:
+        return jsonify({'grupos': resolver_identidades(_store)})
+
+@app.route('/api/v2/identities/link', methods=['POST'])
+def api_v2_identities_link():
+    """Ties a group under one person with 'same identity' links (non-destructive)."""
+    ids = (request.json or {}).get('ids')
+    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 50:
+        return _error('ids must be a list of entity ids (max 50)', 400)
+    with _almacen_lock:
+        try:
+            out = enlazar_identidad(_store, ids)
+        except ValueError as e:
+            return _error(str(e), 400)
+        _autosave()
+    return jsonify({'ok': True, **out})
 
 @app.route('/api/v2/relation/delete', methods=['POST'])
 def api_v2_relation_delete():

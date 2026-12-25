@@ -672,6 +672,17 @@ async function insights(silencioso){
     const r=filaEnt(x,'← '+x.desde.map(p=>p.value).join(', '));
     r.onclick=()=>{ const ids=[x.id,...x.desde.map(p=>p.id)]; network.selectNodes(ids); network.fit({nodes:ids,animation:true}); mostrarDetalle(x.id); };
     return r; });
+  let ids=[]; try{ ids=(await api('/api/v2/identities')).grupos; }catch(e){ ids=[]; setStatus('identities not loaded: '+e.message,'err'); }
+  sec('IDENTITIES (probably the same person)',ids,g=>{
+    const r=el('div','kv'); r.style.cursor='pointer'; r.title=g.evidencia.join('\n');
+    r.innerHTML='<b>'+Math.round(g.confianza*100)+'%</b> '+g.miembros.map(m=>esc(m.type)+':'+esc(m.value)).join(' · ');
+    r.onclick=()=>{ network.selectNodes(g.ids); network.fit({nodes:g.ids,animation:true}); };
+    const b=el('button','tagbtn'); b.textContent='▶ link'; b.style.marginLeft='.4rem';
+    b.onclick=async ev=>{ ev.stopPropagation();
+      try{ const x=await api('/api/v2/identities/link',jsonOpts({ids:g.ids}));
+        setStatus('✓ '+x.enlaces+' links under '+x.valor); await pintarGrafo(); insights(true); }
+      catch(e){ setStatus('link failed: '+e.message,'err'); } };
+    r.appendChild(b); return r; });
   sec('HUBS (most connected)',d.hubs,x=>filaEnt(x,x.grado+' links'));
   sec('NEXT MOVES (never pivoted, has modules)',d.sin_explorar,x=>{
     const r=filaEnt(x,x.modulos+' modules');

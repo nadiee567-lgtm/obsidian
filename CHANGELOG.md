@@ -21,6 +21,11 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **Identity resolution** (`core/identidad.py`, Insights → IDENTITIES): groups user / email /
+  person that are probably one person (email local part = username, name = username,
+  graph links...), with evidence and a confidence (weakest link). `▶ link` ties the group
+  under one person with `same identity` edges — nothing is merged or deleted. API:
+  `GET /api/v2/identities`, `POST /api/v2/identities/link`.
 - **7 transforms (t11, keyless)**: `cloud_provider` (IP in AWS / Google Cloud / Cloudflare /
   Fastly published ranges -> tags `cloud` / `cdn`, provider, service, region),
   `abuse_contact` (RIPEstat), `spf_includes` (expands the SPF chain, flags >10 lookups =
