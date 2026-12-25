@@ -8,6 +8,7 @@ No home-made crypto.
 PURE module (no Flask). Class parameterized by directory, so it's testable."""
 import os
 import json
+import threading
 
 from cryptography.fernet import Fernet
 
@@ -18,12 +19,16 @@ class Vault:
         os.makedirs(self.dir, exist_ok=True)
         self.key_file = os.path.join(self.dir, 'vault.key')
         self.enc_file = os.path.join(self.dir, 'vault.enc')
+        self._lock = threading.RLock()   # save/delete son leer-modificar-escribir: sin lock se perdian keys
 
     def _fernet(self):
         if not os.path.exists(self.key_file):
-            with open(self.key_file, 'wb') as f:
-                f.write(Fernet.generate_key())
-            os.chmod(self.key_file, 0o600)
+            try:   # 0600 desde el open: antes habia una ventana con permisos del umask
+                fd = os.open(self.key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(Fernet.generate_key())
+            except FileExistsError:
+                pass   # otro hilo la creo primero
         with open(self.key_file, 'rb') as f:
             return Fernet(f.read())
 
@@ -46,9 +51,10 @@ class Vault:
         os.replace(tmp, self.enc_file)   # atomico: un crash no deja la boveda a medias
 
     def save(self, service, value):
-        d = self._read()
-        d[service] = value
-        self._escribir(d)
+        with self._lock:
+            d = self._read()
+            d[service] = value
+            self._escribir(d)
 
     def get(self, service):
         return self._read().get(service)
@@ -58,9 +64,10 @@ class Vault:
         return sorted(self._read().keys())
 
     def delete(self, service):
-        d = self._read()
-        if service in d:
-            del d[service]
-            self._escribir(d)
-            return True
+        with self._lock:
+            d = self._read()
+            if service in d:
+                del d[service]
+                self._escribir(d)
+                return True
         return False

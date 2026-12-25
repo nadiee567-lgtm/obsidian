@@ -161,7 +161,7 @@ def _t_range_scan(entity, ctx):
 def _t_holehe(entity, ctx):
     if not W._which('holehe'):
         raise RuntimeError('holehe no instalado -- NO se corrio, no es "sin resultados"')
-    out = W.run_tool(['holehe', '--no-color', entity.value], timeout=150)
+    out = W.run_tool(['holehe', '--no-color', '--', entity.value], timeout=150)   # '--': un email '-x@..' no es flag
     W._check_tool(out)
     # tras el dominio puede venir " correo / telefono / FullName ..."
     marcas = re.findall(r'^\s*\[([+x-])\]\s+([a-zA-Z0-9.-]+\.[a-z]{2,})(?=\s|$)', out, re.M)

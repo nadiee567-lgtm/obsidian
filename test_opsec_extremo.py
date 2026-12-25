@@ -7,6 +7,7 @@ def _reset():
     ob._OPSEC['anonimo'] = False
     ob._OPSEC['killswitch'] = False
     ob._OPSEC['paranoid'] = False
+    ob._OPSEC['requiere_anon'] = False
     ob._PROXIES['pool'] = []
     ob._OPSEC_HIGIENE['on'] = False
     ob._OPSEC_JITTER['min'] = ob._OPSEC_JITTER['max'] = 0.0

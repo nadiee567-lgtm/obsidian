@@ -114,6 +114,8 @@ def _t_dns_txt(entity, ctx):
 def _t_ssl(entity, ctx):
     if W._bloqueo_directo('tls-socket'):
         raise RuntimeError(W._bloqueo_directo('tls-socket'))
+    if not W._host_publico('https://' + entity.value):
+        return   # host interno: guard SSRF (el socket TLS no pasaba por _fetch_seguro)
     try:
         contexto = ssl.create_default_context()
         with socket.create_connection((entity.value, 443), timeout=8) as sock:
@@ -141,7 +143,7 @@ def _t_ssl(entity, ctx):
            description='IPs with the same TLS cert (CN) across FOFA/Shodan -- same infra (F8)')
 def _t_cert_pivot(entity, ctx):
     cn = entity.properties.get('cert_cn')
-    if not cn and not W._bloqueo_directo('tls-socket'):
+    if not cn and not W._bloqueo_directo('tls-socket') and W._host_publico('https://' + entity.value):
         try:
             contexto = ssl.create_default_context()
             with socket.create_connection((entity.value, 443), timeout=8) as sock:

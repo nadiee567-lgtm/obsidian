@@ -192,6 +192,36 @@ def _public_ip(url):
     return first
 
 
+_NOMBRES_INTERNOS = ('.localhost', '.local', '.internal', '.lan', '.home.arpa', '.intranet', '.corp')
+
+
+def _public_url_sin_dns(url):
+    """Igual que _public_ip pero SIN resolver: para cuando el trafico sale por Tor/proxy.
+    Resolver aqui con el DNS del sistema filtraba el objetivo al ISP (fuga DNS); el
+    proxy (socks5h / HTTP) resuelve del otro lado. Una IP literal se valida igual;
+    un nombre interno obvio se rechaza. True si se puede pedir por el proxy."""
+    if not isinstance(url, str) or any(c == '\\' or ord(c) <= 0x20 or ord(c) == 0x7f for c in url):
+        return False
+    try:
+        p = urlparse(url)
+        from urllib3.util import parse_url
+        if (parse_url(url).host or '').strip('[]').lower() != (p.hostname or ''):
+            return False
+    except Exception:
+        return False
+    if p.scheme not in ('http', 'https') or not p.hostname:
+        return False
+    h = p.hostname.rstrip('.').lower()
+    try:
+        addr = ipaddress.ip_address(h)
+        return addr.is_global and not addr.is_multicast
+    except ValueError:
+        pass
+    if '.' not in h or h == 'localhost' or h.endswith(_NOMBRES_INTERNOS):
+        return False
+    return True
+
+
 def _public_url(url):
     """True only if `url` is http/https to a host that resolves to PUBLIC IP(s)."""
     return _public_ip(url) is not None

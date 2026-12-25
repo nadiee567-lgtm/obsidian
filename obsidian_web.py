@@ -1,6 +1,6 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
 import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
-import importlib.util, shutil, tempfile, base64
+import importlib.util, shutil, tempfile, base64, posixpath, contextlib
 import xml.etree.ElementTree as ET, sqlite3, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
@@ -9,7 +9,7 @@ from werkzeug.exceptions import HTTPException
 from core.config import VERSION, HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
 from core.validacion import (_validate,
                              _safe_target, _tool_arg_ok, _case_slug, _public_url,
-                             _public_ip, pin_host)
+                             _public_ip, _public_url_sin_dns, pin_host)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES, host_tipo, normalize
 from core.transforms import REGISTRO, run_by_name, run_with_status, run_recursivo
@@ -160,6 +160,8 @@ app.permanent_session_lifetime = datetime.timedelta(days=7)
 # sirve por HTTPS (OBSIDIAN_HTTPS=1); ponerlo siempre romperia el login sobre http
 # loopback/LAN, que es el modo por defecto.
 app.config.update(
+    # sin tope, un POST enorme SIN login se leia entero a memoria (DoS); 64 MB cubre imports de casos
+    MAX_CONTENT_LENGTH=int(os.environ.get('OBSIDIAN_MAX_BODY_MB', '64')) * 1024 * 1024,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Strict',
     SESSION_COOKIE_SECURE=(os.environ.get('OBSIDIAN_HTTPS') == '1'),
@@ -226,21 +228,40 @@ def _ws_origin_ok():
     Cross-Site WebSocket Hijacking hacia la PTY aunque SameSite fallara."""
     return _same_origin(request.headers.get('Origin'))
 
+def _host_permitido(h):
+    """Defensa DNS rebinding: un dominio del atacante que resuelve a 127.0.0.1 llegaba al
+    login (y podia bloquearlo o mandar bodies enormes). Se aceptan IPs literales, el
+    nombre de esta maquina, localhost, *.ts.net y lo que diga OBSIDIAN_ALLOWED_HOSTS."""
+    h = (h or '').lower()
+    if h.startswith('['):
+        h = h[1:].split(']')[0]
+    elif h.count(':') == 1:
+        h = h.split(':')[0]
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        pass
+    extra = {x.strip().lower() for x in os.environ.get('OBSIDIAN_ALLOWED_HOSTS', '').split(',') if x.strip()}
+    propio = socket.gethostname().lower()
+    return (h in {'localhost', propio, propio + '.local'} | extra or h.endswith('.ts.net')
+            or h.endswith('.localhost'))
+
+
 @app.before_request
-def _json_debe_ser_objeto():
-    """Toda ruta hace (request.json or {}).get(...): un body JSON valido que no es objeto
-    (5, "x", [..]) tronaba con AttributeError -> 500. Se rechaza aqui, una sola vez."""
-    if request.method in ('POST', 'PUT', 'DELETE') and request.is_json:
-        d = request.get_json(silent=True)
-        if request.get_data(cache=True) and not isinstance(d, dict):
-            return _error('JSON body must be an object', 400)
+def _host_guard():
+    if not _host_permitido(request.host):
+        return jsonify({'error': 'unknown Host header (DNS rebinding guard) -- set OBSIDIAN_ALLOWED_HOSTS'}), 403
+
 
 @app.before_request
 def _require_auth():
     # /static/ es publico (assets del login), pero ela/ y screenshots/ son evidencia del
     # caso con nombres derivados del objetivo: esas piden login
-    privado = request.path.startswith(('/static/ela/', '/static/screenshots/'))
-    if not privado and (request.path in _PUBLIC_PATHS or request.path.startswith(_PUBLIC_PREFIXES)):
+    # normpath: /static/./ela/x, /x/../static/ela/x y %2e (ya decodificado) se saltaban el chequeo
+    ruta = posixpath.normpath(request.path) + ('/' if request.path.endswith('/') else '')
+    privado = ruta.startswith(('/static/ela/', '/static/screenshots/')) or ruta in ('/static/ela', '/static/screenshots')
+    if not privado and (ruta in _PUBLIC_PATHS or ruta.startswith(_PUBLIC_PREFIXES)):
         return
     # 'epoch' ausente = cookie emitida antes de este cambio (o tests); se acepta
     if session.get('auth') and session.get('epoch', _epoch()) == _epoch():
@@ -249,6 +270,15 @@ def _require_auth():
         return jsonify({'error': 'Not authenticated'}), 401
     session['next'] = request.path
     return redirect('/login')
+
+@app.before_request
+def _json_debe_ser_objeto():
+    """Toda ruta hace (request.json or {}).get(...): un body JSON valido que no es objeto
+    (5, "x", [..]) tronaba con AttributeError -> 500. Se rechaza aqui, una sola vez."""
+    if request.method in ('POST', 'PUT', 'DELETE') and request.is_json:
+        d = request.get_json(silent=True)
+        if request.get_data(cache=True) and not isinstance(d, dict):
+            return _error('JSON body must be an object', 400)
 
 # CSP permite inline a proposito: la UI (v2.html) usa <script> inline,
 # style="" y onclick= por todas partes; quitarlos seria un refactor grande, no un
@@ -387,10 +417,15 @@ _OFFLINE_TOOLS = {'exiftool', 'tesseract', 'yara', 'which', 'file', 'strings'}
 
 def _bloqueo_directo(tool):
     """nmap/dig/sherlock... abren sus propios sockets sin pasar por Tor/proxy: con el
-    kill-switch ON saldrian desde la IP real. Devuelve el motivo del bloqueo o ''."""
-    if not _OPSEC.get('killswitch') or os.path.basename(tool) in _OFFLINE_TOOLS:
+    kill-switch ON, o con el modo anonimo/proxy activo, saldrian desde la IP real.
+    Devuelve el motivo del bloqueo o ''."""
+    if os.path.basename(tool) in _OFFLINE_TOOLS:
         return ''
-    return f'OPSEC kill-switch: {os.path.basename(tool)} sale directo (sin Tor/proxy) -- bloqueado'
+    if _OPSEC.get('killswitch'):
+        return f'OPSEC kill-switch: {os.path.basename(tool)} sale directo (sin Tor/proxy) -- bloqueado'
+    if SESSION.proxies:
+        return f'OPSEC: modo anonimo/proxy activo y {os.path.basename(tool)} saldria directo con tu IP real -- bloqueado'
+    return ''
 
 
 def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
@@ -447,12 +482,19 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, head
     if '://' not in url:
         url = 'https://' + url
     for _ in range(max_redirs + 1):
-        ip = _public_ip(url)
-        if ip is None:
-            raise ValueError('URL blocked (SSRF): internal/private network or disallowed scheme')
         p = urlparse(url)
         port = p.port or (443 if p.scheme == 'https' else 80)
-        with pin_host(p.hostname, port, ip):
+        if SESSION.proxies:
+            # por Tor/proxy: NO resolver localmente (fuga DNS); el proxy resuelve
+            if not _public_url_sin_dns(url):
+                raise ValueError('URL blocked (SSRF): internal/private network or disallowed scheme')
+            fijar = contextlib.nullcontext()
+        else:
+            ip = _public_ip(url)
+            if ip is None:
+                raise ValueError('URL blocked (SSRF): internal/private network or disallowed scheme')
+            fijar = pin_host(p.hostname, port, ip)
+        with fijar:
             kw = dict(timeout=timeout, stream=True, allow_redirects=False, verify=verify)
             if headers:
                 kw['headers'] = headers
@@ -462,7 +504,7 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, head
             url = urljoin(url, r.headers['Location'])
             continue
         if not stream:   # tope: un objetivo hostil mandaba 80 MB y se cargaban enteros
-            with pin_host(p.hostname, port, ip):
+            with (contextlib.nullcontext() if SESSION.proxies else pin_host(p.hostname, port, ip)):
                 datos = b''
                 for trozo in r.iter_content(65536):
                     datos += trozo
@@ -566,7 +608,7 @@ KALI_TOOLS = {
     ],
     'passwords': [
         {'id':'hashid',       'name':'hashid',       'desc':'Identify hash type',                    'cmd':'hashid {arg}',                             'placeholder':'paste hash here'},
-        {'id':'john',         'name':'john',         'desc':'Crack hash with rockyou',               'cmd':'echo {arg} > /tmp/hash.txt && john /tmp/hash.txt --wordlist=/usr/share/wordlists/rockyou.txt', 'placeholder':'paste hash here'},
+        {'id':'john',         'name':'john',         'desc':'Crack hash with rockyou',               'cmd':'f=$(mktemp) && echo {arg} > "$f" && john "$f" --wordlist=/usr/share/wordlists/rockyou.txt; rm -f "$f"', 'placeholder':'paste hash here'},
         {'id':'hashcat_md5',  'name':'hashcat MD5',  'desc':'Crack MD5 hash',                        'cmd':'hashcat -m 0 -a 0 {arg} /usr/share/wordlists/rockyou.txt --force', 'placeholder':'MD5 hash'},
         {'id':'hashcat_sha1', 'name':'hashcat SHA1', 'desc':'Crack SHA1 hash',                       'cmd':'hashcat -m 100 -a 0 {arg} /usr/share/wordlists/rockyou.txt --force', 'placeholder':'SHA1 hash'},
         {'id':'crunch',       'name':'crunch',       'desc':'Generate custom wordlist',              'cmd':'crunch {arg} | head -50',                  'placeholder':'6 8 abc123'},
@@ -621,7 +663,7 @@ REMNUX_TOOLS = {
         {'id':'capa',           'name':'capa',           'desc':'Detect malware capabilities',      'cmd':'capa {arg}',                               'placeholder':'malware.exe (in ~/obsidian-samples)'},
         {'id':'manalyze',       'name':'manalyze',       'desc':'Analyze PE binary for malware',    'cmd':'manalyze {arg}',                           'placeholder':'malware.exe (in ~/obsidian-samples)'},
         {'id':'peframe',        'name':'peframe',        'desc':'PE file internal structure',       'cmd':'peframe {arg}',                            'placeholder':'malware.exe (in ~/obsidian-samples)'},
-        {'id':'speakeasy',      'name':'speakeasy',      'desc':'Emulate malware without running',  'cmd':'speakeasy -t {arg} -o /tmp/speakeasy_out.json && cat /tmp/speakeasy_out.json', 'placeholder':'malware.exe (in ~/obsidian-samples)'},
+        {'id':'speakeasy',      'name':'speakeasy',      'desc':'Emulate malware without running',  'cmd':'f=$(mktemp --suffix=.json) && speakeasy -t {arg} -o "$f" && cat "$f"; rm -f "$f"', 'placeholder':'malware.exe (in ~/obsidian-samples)'},
         {'id':'flarestrings',   'name':'flarestrings',   'desc':'Smart string extraction from malware','cmd':'flarestrings {arg}',                    'placeholder':'malware.exe (in ~/obsidian-samples)'},
     ],
     'documents': [
@@ -829,9 +871,35 @@ def _fetch_ok(url, **kw):
     return r
 
 
+def _playwright_proxy():
+    """Chromium sale por el mismo Tor/proxy que SESSION (antes salia directo con la IP
+    real aunque el modo anonimo estuviera activo). socks5 en Chromium resuelve DNS remoto."""
+    px = SESSION.proxies.get('https') or SESSION.proxies.get('http')
+    if not px:
+        return None
+    u = urlparse(px)
+    cfg = {'server': f"{u.scheme.replace('socks5h', 'socks5')}://{u.hostname}:{u.port}"}
+    if u.username:
+        cfg.update(username=u.username, password=u.password or '')
+    return cfg
+
+
+def _playwright_guard(pagina):
+    """Cada peticion del navegador (redirects, subrecursos, JS) pasa el guard SSRF:
+    antes solo se validaba la URL inicial y un redirect llevaba a 169.254.169.254."""
+    def _filtro(route):
+        url = route.request.url
+        ok = url.startswith(('data:', 'blob:', 'about:')) or (
+            _public_url_sin_dns(url) if SESSION.proxies else _public_url(url))
+        route.continue_() if ok else route.abort()
+    pagina.route('**/*', _filtro)
+
+
 def _host_publico(url):
     """False = host interno (guard SSRF, vacio intencional). Si no resuelve, LANZA:
     _public_url da False en ambos casos y "no existe" no es "revisado y limpio"."""
+    if SESSION.proxies:   # anonimo: sin DNS local (fuga); el proxy resuelve
+        return _public_url_sin_dns(url)
     if _public_url(url):
         return True
     socket.getaddrinfo(urlparse(url).hostname, None)
@@ -986,6 +1054,8 @@ def _nxdomain(host):
     """True solo si el DNS dice que el nombre NO existe / no tiene direcciones
     (subdominios viejos de los CT logs). Un fallo temporal del resolver NO cuenta:
     eso sigue siendo error (H4)."""
+    if SESSION.proxies:   # anonimo: preguntar al DNS local filtraria el objetivo
+        return False
     try:
         socket.getaddrinfo(host, None)
         return False
@@ -1015,8 +1085,9 @@ def _screenshot(entity):
     os.makedirs(shots, exist_ok=True)
     archivo = hashlib.md5(entity.value.encode()).hexdigest()[:12] + '.png'
     with sync_playwright() as p:
-        navegador = p.chromium.launch(headless=True)
+        navegador = p.chromium.launch(headless=True, proxy=_playwright_proxy())
         pagina = navegador.new_page(viewport={'width': 1280, 'height': 800})
+        _playwright_guard(pagina)
         pagina.goto('https://' + entity.value, timeout=15000, wait_until='domcontentloaded')
         pagina.screenshot(path=os.path.join(shots, archivo))
         navegador.close()
@@ -1479,6 +1550,19 @@ def api_v2_transforms(type):
 
 _almacen_lock = threading.RLock()
 
+def _delta_semilla(e, snap):
+    """Solo lo que el transform CAMBIO en la semilla respecto a la copia inicial. Mezclar
+    la copia entera revivia tags que el analista quito durante la corrida y devolvia
+    properties viejas (un http_status nuevo 503 volvia a 200)."""
+    d = Entity.from_dict(e.to_dict())
+    d.tags = set(e.tags) - set(snap.get('tags') or ())
+    viejas = snap.get('properties') or {}
+    d.properties = {k: v for k, v in e.properties.items() if k == 'explorado' or viejas.get(k) != v}
+    prov = snap.get('provenance') or []
+    d.provenance = [x for x in e.provenance if x not in prov]
+    return d
+
+
 def _correr_aislado(seed, fn):
     """Corre fn(store_local, seed_local) -- la parte de RED -- fuera de _almacen_lock, en
     un Store aislado, y luego mezcla en el caso que estaba activo al empezar. Antes se
@@ -1487,8 +1571,10 @@ def _correr_aislado(seed, fn):
     with _almacen_lock:
         store, ws = _store, _ws_activo
         viva = store.find(seed.type, seed.value)
+        snap = None
         if viva is not None:   # copia: el transform ve las properties ya conocidas
-            seed = Entity.from_dict(viva.to_dict())
+            snap = viva.to_dict()
+            seed = Entity.from_dict(snap)
         borradas_antes = set(store._borradas)
     local = Store()
     out = fn(local, local.add(seed))
@@ -1498,8 +1584,11 @@ def _correr_aislado(seed, fn):
         if seed.id in recien:   # borraron la semilla: sus resultados tampoco entran (quedarian huerfanos)
             return store, ws, out
         for e in local.entities:
-            if e.id not in recien:
-                store.add(e)
+            if e.id in recien:
+                continue
+            if snap is not None and e.id == seed.id:
+                e = _delta_semilla(e, snap)   # la copia vieja no pisa lo que el analista cambio
+            store.add(e)
         for r in local.relations:
             if r.source not in recien and r.target not in recien:
                 store.relate(r.source, r.target, r.label)
@@ -1975,14 +2064,23 @@ def api_v2_graph_path():
     return jsonify({'camino': _grafo.camino(_store, request.args.get('a', ''), request.args.get('b', ''))})
 
 def _activar(store, ws):
-    """Cambia el caso activo de forma atomica (store + nombre juntos) y para el monitor:
-    seguia corriendo sobre el caso anterior y escribia/alertaba en el nuevo."""
+    """Cambia el caso activo de forma atomica (store + nombre juntos), para el monitor
+    (seguia corriendo sobre el caso anterior y escribia/alertaba en el nuevo) y aplica
+    el perfil OPSEC del caso aqui, en un solo lugar: el monitor reanudado y la CLI no
+    lo aplicaban y salian con la IP real."""
     global _store, _ws_activo
     with _almacen_lock:
         _store, _ws_activo = store, ws
     if _monitor and _monitor.active:
         _monitor.stop()
         _monitor_guardar(None)
+    _apply_opsec_profile(ws)
+
+
+def _ocupado():
+    """Hay un recon/tarea en curso: SESSION (proxies/Tor) es global, cambiar de caso a
+    mitad cambiaba la identidad de red de los transforms que seguian en cola."""
+    return _tareas.activas() > 0
 
 
 @app.route('/api/v2/workspaces', methods=['GET', 'POST', 'DELETE'])
@@ -1991,6 +2089,8 @@ def api_v2_workspaces():
     if request.method == 'GET':
         return jsonify({'workspaces': _gestor.list_ws(), 'active': _ws_activo})
     name = (request.json or {}).get('name', '')
+    if _ocupado() and (request.method == 'POST' or _ws_activo == _case_slug(name)):
+        return _error('a recon/task is running -- wait for it before switching case', 409)
     if request.method == 'POST':
         try:
             nuevo = _gestor.create(name)
@@ -2008,12 +2108,13 @@ def api_v2_workspaces():
 def api_v2_workspace_abrir():
     """Loads a workspace into memory and makes it the active one (F3 step 45)."""
     name = (request.json or {}).get('name', '')
+    if _ocupado():
+        return _error('a recon/task is running -- wait for it before switching case', 409)
     try:
         cargado = _gestor.load(name)
     except KeyError:
         return _error('workspace not found', 404)
     _activar(cargado, _case_slug(name))
-    _apply_opsec_profile(_ws_activo)
     return jsonify({'ok': True, 'active': _ws_activo, 'total_entities': len(_store)})
 
 @app.route('/api/v2/workspaces/history')
@@ -2184,16 +2285,48 @@ def _read_profiles():
 def _apply_opsec_profile(ws):
     """Isolates the case with its own network identity: applies the workspace's
     OPSEC profile (persona, proxies, anonymous, hygiene, jitter)."""
-    p = _read_profiles().get(ws, {})
     SESSION.cookies.clear()   # cada caso con su identidad: sin cookies del caso anterior
+    perfiles = _read_profiles()
+    if ws not in perfiles:
+        # sin perfil propio se conserva la red actual: resetear apagaba Tor en silencio
+        _OPSEC['requiere_anon'] = False
+        return {}
+    p = _perfil_valido(perfiles[ws]) or {}
     _OPSEC_HIGIENE['on'] = bool(p.get('higiene'))
     _OPSEC_JITTER['min'] = float(p.get('jitter_min', 0) or 0)
     _OPSEC_JITTER['max'] = float(p.get('jitter_max', 0) or 0)
     _PROXIES['pool'] = list(p.get('proxies', []) or [])
     _PROXIES['i'] = 0
     _set_anonimo(bool(p.get('anonimo')) and _tor_disponible())
+    # fail-closed: el perfil pide anonimato y Tor no esta -> _opsec_guard bloquea (antes salia directo)
+    _OPSEC['requiere_anon'] = bool(p.get('anonimo') or p.get('proxies'))
+    if _PROXIES['pool']:
+        _rotate_proxy()   # el pool ya aplica a recon/monitor/CLI, no solo a /run
     _OPSEC['person'] = p.get('person')
     return p
+
+
+def _perfil_valido(p):
+    """Perfil OPSEC normalizado, o None si es invalido. Antes se guardaba cualquier cosa:
+    proxies como texto -> pool de caracteres; jitter Infinity -> cada transform 500."""
+    import math
+    if not isinstance(p, dict):
+        return None
+    proxies = p.get('proxies') or []
+    if not isinstance(proxies, list) or not all(
+            isinstance(x, str) and re.match(r'^(https?|socks5h?)://[^\s/]+$', x) for x in proxies):
+        return None
+    out = dict(p, proxies=proxies)
+    for k in ('jitter_min', 'jitter_max'):
+        v = p.get(k, 0) or 0
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 120:
+            return None
+        out[k] = float(v)
+    if out['jitter_min'] > out['jitter_max']:
+        return None
+    if p.get('person') is not None and not isinstance(p.get('person'), str):
+        return None
+    return out
 
 @app.route('/api/v2/opsec/profile', methods=['GET', 'POST'])
 def api_v2_opsec_perfil():
@@ -2203,8 +2336,11 @@ def api_v2_opsec_perfil():
         ws = _case_slug(d.get('workspace', '') or '')
         if not ws:
             return _error('missing workspace', 400)
+        perfil = _perfil_valido(d.get('perfil', {}) or {})
+        if perfil is None:
+            return _error('invalid OPSEC profile (proxies: list of scheme://host:port; jitter 0-120 s)', 400)
         perfiles = _read_profiles()
-        perfiles[ws] = d.get('perfil', {}) or {}
+        perfiles[ws] = perfil
         try:
             os.makedirs(os.path.dirname(_OPSEC_PROFILES), exist_ok=True)
             with open(_OPSEC_PROFILES, 'w', encoding='utf-8') as f:
@@ -2407,6 +2543,8 @@ def _opsec_guard():
     """Kill-switch (fail-CLOSED): refuse to run a transform unless traffic is provably
     anonymized. Prevents leaking your real IP to a target because Tor/proxy silently
     dropped. No-op when the kill-switch is off."""
+    if _OPSEC.get('requiere_anon') and not _anon_engaged():
+        raise ValueError('OPSEC: el perfil del caso exige anonimato y Tor/proxy no esta activo -- bloqueado')
     if not _OPSEC.get('killswitch'):
         return
     if not _anon_engaged():
@@ -2525,10 +2663,24 @@ def api_v2_opsec_status():
 # Runs real shell commands on the HOST. This is the one deliberate shell=True in the
 # codebase, and it is gated: only when OBSIDIAN is bound to loopback (so a LAN/Tailscale-
 # exposed instance never becomes remote RCE), unless the operator explicitly opts in.
+_CABECERAS_PROXY = ('X-Forwarded-For', 'X-Forwarded-Host', 'Forwarded', 'X-Real-IP')
+
 def _terminal_allowed():
+    """Terminal/PTY/msf = ejecucion de comandos: solo desde ESTA maquina. Antes se miraba
+    OBSIDIAN_HOST (la config), no la conexion: detras de un proxy a 127.0.0.1 (tailscale
+    serve, nginx, gunicorn) quedaba expuesta. Ahora: el bind declarado es loopback Y la
+    peticion llega de loopback Y sin cabeceras de proxy."""
+    if os.environ.get('OBSIDIAN_TERMINAL_EXPOSED') == '1':
+        return True
     host = os.environ.get('OBSIDIAN_HOST', '127.0.0.1')
-    loopback = host in ('127.0.0.1', '::1', 'localhost', '')
-    return loopback or os.environ.get('OBSIDIAN_TERMINAL_EXPOSED') == '1'
+    if host not in ('127.0.0.1', '::1', 'localhost', ''):
+        return False
+    try:
+        if not ipaddress.ip_address(request.remote_addr or '').is_loopback:
+            return False
+    except ValueError:
+        return False
+    return not any(request.headers.get(h) for h in _CABECERAS_PROXY)
 
 # ── Interactive PTY terminal over WebSocket (full TUI: vim/top/colors) ────────
 if sock is not None:
@@ -2654,6 +2806,8 @@ def api_v2_webhook_admin():
     uno configurado (GET). El GET ya NO devuelve el token en claro."""
     if request.method == 'POST':
         tok = ((request.json or {}).get('token') or '').strip() or secrets.token_urlsafe(24)
+        if len(tok) < 16:   # un token de 1 caracter abria el webhook a fuerza bruta
+            return _error('webhook token must be at least 16 characters', 400)
         _boveda.save('webhook_token', tok)
         return jsonify({'token': tok})   # unica vez que se muestra
     return jsonify({'configured': bool(_webhook_token())})
@@ -3391,7 +3545,11 @@ def _monitor_snapshot():
         return _snap_estado(_store)
 
 def _monitor_refrescar():
-    for t in _monitor_tareas:
+    ws = _ws_activo
+    for t in list(_monitor_tareas):
+        if _ws_activo != ws or (_monitor is not None and not _monitor.active):
+            log.info("monitor: el caso cambio o el monitor paro a mitad de ciclo -- se corta")
+            return   # antes seguia y metia entidades del objetivo viejo en el caso nuevo
         try:
             _run_transform_internal(t['type'], t['value'], t['transform'])
         except Exception as e:
@@ -3420,6 +3578,8 @@ def _monitor_alerta(changes):
     """Monitor alert hook (step 95): notifies the phone via ntfy (step 96). New
     high/critical findings go first and raise the priority: '3 new entities' is noise,
     'subdomain now vulnerable to takeover' is the reason to watch."""
+    if _monitor_ws is not None and _ws_activo != _monitor_ws:
+        return   # el ciclo era del caso anterior: su diff contra el caso nuevo es basura
     graves = _hallazgos_graves()
     nuevos = [h for k, h in graves.items() if k not in _monitor_vistos]
     _monitor_vistos.update(graves)
@@ -3451,9 +3611,12 @@ def _monitor_guardar(cfg):
     except OSError as e:
         log.warning("monitor: no se pudo guardar la config: %s", e)
 
+_monitor_ws = None
+
 def _monitor_arrancar(interval, tareas):
-    global _monitor, _monitor_tareas
+    global _monitor, _monitor_tareas, _monitor_ws
     _monitor_tareas = tareas
+    _monitor_ws = _ws_activo
     if _monitor and _monitor.active:
         _monitor.stop()
     _monitor_vistos.clear()
@@ -3841,8 +4004,10 @@ if __name__ == '__main__':
         lineas.append(f"   LAN:         http://{_get_local_ip()}:{PORT}  (⚠ exposed to the whole local network)")
     else:
         lineas.append("   LAN:         off (local bind). To expose: OBSIDIAN_HOST=0.0.0.0")
-    if ts:
+    if ts and host in ('0.0.0.0', '::', ts):
         lineas.append(f"   Tailscale:   http://{ts}:{PORT}  (secure remote ✓)")
+    elif ts:   # antes se anunciaba esta URL aunque el bind local no la escuchara
+        lineas.append(f"   Tailscale:   up ({ts}) but not listening there -- OBSIDIAN_HOST={ts} to use it")
     else:
         lineas.append("   Tailscale:   not detected — recommended for remote access without opening the LAN")
     print("\n⬛ OBSIDIAN Web — starting...\n" + "\n".join(lineas) + "\n")

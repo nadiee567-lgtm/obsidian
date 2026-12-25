@@ -46,6 +46,10 @@ class TaskManager:
         threading.Thread(target=_run, daemon=True).start()
         return tid
 
+    def activas(self) -> int:
+        with self._lock:
+            return sum(1 for t in self._tareas.values() if t['estado'] == 'corriendo')
+
     def estado(self, tid: str):
         with self._lock:
             return self._tareas.get(tid)

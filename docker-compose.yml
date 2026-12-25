@@ -8,8 +8,8 @@ services:
     ports:
       - "127.0.0.1:8767:8767"
     environment:
-      # Change it. Without this, the server generates a random one and prints it to the log.
-      OBSIDIAN_PASSWORD: "${OBSIDIAN_PASSWORD:-changeme}"
+      # Set it in .env or the shell. Empty = the server generates a random one and prints it to the log.
+      OBSIDIAN_PASSWORD: "${OBSIDIAN_PASSWORD:-}"
       # ntfy topic for monitor alerts (optional)
       OBSIDIAN_NTFY: "${OBSIDIAN_NTFY:-}"
     volumes:

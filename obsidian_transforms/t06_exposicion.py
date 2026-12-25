@@ -342,8 +342,9 @@ def _t_render_js(entity, ctx):
     except ImportError:
         raise RuntimeError('playwright no instalado -- NO se renderizo') from None
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, proxy=W._playwright_proxy())
         page = browser.new_page(viewport={'width': 1280, 'height': 900})
+        W._playwright_guard(page)
         page.goto(url, timeout=20000, wait_until='networkidle')
         entity.properties['render_title'] = page.title()
         html_render = page.content()

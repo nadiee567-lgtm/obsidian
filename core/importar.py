@@ -50,8 +50,19 @@ def _local(tag):
 
 
 def _xml(data: bytes):
-    if b'<!DOCTYPE' in data[:4096].upper() or b'<!ENTITY' in data.upper():
-        raise ValueError('XML con DOCTYPE/ENTITY rechazado (XXE)')
+    # se busca tambien en UTF-16/32: '<!DOCTYPE' en UTF-16 no contiene esos bytes ASCII
+    # y el filtro se evadia (10000 entidades expandidas; hoy solo lo frenaba expat)
+    vistas = [data]
+    for enc in ('utf-16', 'utf-32'):
+        if data[:4] in (b'\xff\xfe\x00\x00', b'\x00\x00\xfe\xff') or data[:2] in (b'\xff\xfe', b'\xfe\xff') \
+                or (len(data) > 1 and (data[0] == 0 or data[1] == 0)):
+            try:
+                vistas.append(data.decode(enc, errors='ignore').encode('utf-8'))
+            except Exception:
+                pass
+    for v in vistas:
+        if b'<!DOCTYPE' in v.upper() or b'<!ENTITY' in v.upper():
+            raise ValueError('XML con DOCTYPE/ENTITY rechazado (XXE)')
     return ET.fromstring(data)
 
 

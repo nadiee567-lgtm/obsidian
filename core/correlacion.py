@@ -120,6 +120,49 @@ def _yaml_matches(ent, when, vecinos=None) -> bool:
     return True
 
 
+def _regex_peligrosa(pat: str) -> str:
+    """Motivo si el patron puede tener backtracking exponencial (ReDoS), si no ''.
+    El tope de 300 chars no bastaba: '^(a|aa)+$' con 41 chars tardaba 22 s y corre en
+    cada correlate. Regla conservadora: un grupo cuantificado (+, *, {n,}) no puede
+    llevar dentro otro cuantificador ni alternancia. Para eso usa clases: [ab]+."""
+    pila, i, n = [], 0, len(pat)
+    def _cuantif(j):
+        return j < n and (pat[j] in '*+' or (pat[j] == '{' and re.match(r'\{\d*,\d*\}|\{\d+\}', pat[j:])))
+    while i < n:
+        c = pat[i]
+        if c == '\\':
+            i += 2
+            continue
+        if c == '[':
+            j = i + 1
+            if j < n and pat[j] == '^':
+                j += 1
+            if j < n and pat[j] == ']':
+                j += 1
+            while j < n and pat[j] != ']':
+                j += 2 if pat[j] == '\\' else 1
+            i = j + 1
+            if pila and _cuantif(i):
+                pila[-1] = True
+            continue
+        if c == '(':
+            pila.append(False)
+        elif c == ')' and pila:
+            riesgo = pila.pop()
+            if riesgo and _cuantif(i + 1):
+                return 'nested quantifier/alternation inside a repeated group (ReDoS risk) -- use a character class, e.g. [ab]+'
+            if pila and (riesgo or _cuantif(i + 1)):
+                pila[-1] = True
+        elif c == '|' and pila:
+            pila[-1] = True
+        elif pila and _cuantif(i) and c not in '{':
+            pila[-1] = True
+        elif pila and c == '{' and _cuantif(i):
+            pila[-1] = True
+        i += 1
+    return ''
+
+
 def _validar(s) -> str:
     """'' si la regla es usable, si no el motivo (para avisar en la UI)."""
     if not isinstance(s, dict) or not s.get('name'):
@@ -137,6 +180,8 @@ def _validar(s) -> str:
                     re.compile(str(c[k]))
                 except re.error as e:
                     return f'{k} invalida: {e}'
+                if _regex_peligrosa(str(c[k])):
+                    return f'{k}: {_regex_peligrosa(str(c[k]))}'
         for pc in _as_list(c.get('properties')) + ([c['property']] if isinstance(c.get('property'), dict) else []):
             if not isinstance(pc, dict) or not pc.get('name'):
                 return 'cada propiedad necesita name'
@@ -149,6 +194,8 @@ def _validar(s) -> str:
                     re.compile(str(pc.get('value')))
                 except re.error as e:
                     return f'regex invalida: {e}'
+                if _regex_peligrosa(str(pc.get('value'))):
+                    return f"regex: {_regex_peligrosa(str(pc.get('value')))}"
     if 'min_count' in s and _num(s['min_count']) is None:
         return 'min_count debe ser numero'
     return ''
