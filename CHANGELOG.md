@@ -11,6 +11,12 @@ to follow [Semantic Versioning](https://semver.org/).
 Fixes from an external review (8 independent reviewers: two competitive analyses,
 old-vs-new comparison, core/web/transforms code review, AppSec audit, product/UX/docs).
 
+### License
+
+- Changed from PolyForm Noncommercial 1.0.0 to **PolyForm Internal Use 1.0.0**: commercial
+  use (paid pentests, bug bounty, consulting) is now allowed; distributing OBSIDIAN or any
+  fork/modified version, or offering it as a hosted service, still needs written permission.
+
 ### Security / OPSEC
 - **Passive means passive**: 22 transforms that connect to the target (HTTP probe,
   TLS, headers, screenshot, favicon, takeover, web links...) are flagged

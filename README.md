@@ -8,7 +8,7 @@
 
 *Security shouldn't come at an exorbitant price.*
 
-![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
+![License: PolyForm Internal Use](https://img.shields.io/badge/license-PolyForm%20Internal%20Use%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
 ![Tests](https://img.shields.io/badge/tests-823%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
@@ -475,11 +475,13 @@ Full terms: **[DISCLAIMER.md](DISCLAIMER.md)**. Using OBSIDIAN means you accept 
 
 ## License
 
-OBSIDIAN is released under the **PolyForm Noncommercial License 1.0.0** (see
-[`LICENSE`](LICENSE)). You may use, study, modify, and share it for any noncommercial
-purpose — personal use, research, education, hobby projects. **Commercial use requires
-a separate license from the author.** If you want to use OBSIDIAN commercially, get in
-touch.
+OBSIDIAN is released under the **PolyForm Internal Use License 1.0.0** (see
+[`LICENSE`](LICENSE)). You may use it for any purpose, **commercial included** — paid
+pentests, red-team work, bug bounty, consulting, research, personal use — and modify it
+for your own or your company's internal use. **You may not distribute it, or any fork or
+modified version of it, or offer it as a hosted service, without written permission
+from the author.** Forking on GitHub only to send a pull request is fine. To ask for
+permission, open an issue.
 
 ---
 

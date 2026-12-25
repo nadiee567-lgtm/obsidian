@@ -48,5 +48,5 @@ use constitutes acceptance of this disclaimer.
 
 ---
 
-See also the [LICENSE](LICENSE) (PolyForm Noncommercial 1.0.0) for the terms that
+See also the [LICENSE](LICENSE) (PolyForm Internal Use 1.0.0) for the terms that
 govern copying, modification, and distribution.
