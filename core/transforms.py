@@ -476,7 +476,12 @@ def _escribible_por_otros(ruta: str) -> bool:
     cargar ese .py seria ejecutar codigo de otro usuario con nuestros permisos."""
     import os
     import stat
-    st = os.stat(ruta)
+    try:
+        st = os.lstat(ruta)   # lstat: un symlink se juzga a si mismo (y se rechaza abajo)
+    except OSError:
+        return True           # roto o borrado entre glob y stat: no se carga, no se truena
+    if stat.S_ISLNK(st.st_mode):
+        return True           # el destino puede ser de otro usuario: no seguir symlinks
     return bool(st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)) or (hasattr(os, 'getuid') and st.st_uid != os.getuid())
 
 
@@ -503,7 +508,7 @@ def load_plugins(directorio: str, strict: bool = False, errores: list | None = N
         if verificar_permisos and _escribible_por_otros(ruta):
             log.warning("plugin %s omitido: escribible por otros usuarios (chmod 600)", base)
             if errores is not None:
-                errores.append((os.path.basename(ruta), 'writable by other users -- skipped (chmod 600 it)'))
+                errores.append((os.path.basename(ruta), 'symlink, unreadable or writable by other users -- skipped (real file, chmod 600)'))
             continue
         try:
             spec = importlib.util.spec_from_file_location(f"obsidian_plugin_{base}", ruta)

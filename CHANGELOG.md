@@ -56,6 +56,11 @@ capabilities. Every change ships with tests.
   (`PATH` rows), the HTML report ("Attack paths" + ATT&CK column) and `/api/v2/attack_paths`.
 
 ### Fixed
+- Review findings: a dangling symlink in `~/.obsidian/plugins` crashed web + CLI at start
+  (now skipped; symlinked plugins are refused); analyst-marked false positives no longer
+  count toward `min_count` / `related`; `contains` works on lists of numbers; identity
+  linking never stamps an existing person as synthetic; a partial blocklist load is retried
+  after 10 min instead of 6 h.
 - **Recon 3x faster, 2x more data** (measured: passive 2-hop recon of example.com 62 s / 552
   entities -> 21 s / 1047). HTTP read timeouts are no longer retried (a slow server stays
   slow: Wayback CDX went 20 s -> 62 s); theHarvester now queries only sources OBSIDIAN does

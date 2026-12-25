@@ -75,7 +75,9 @@ def _prop_ok(ent, cond) -> bool:
     if op == 'ne':
         return str(have) != str(want)
     if op == 'contains':
-        return str(want) in (have if isinstance(have, (list, dict)) else str(have))
+        if isinstance(have, (list, tuple, set)):
+            return str(want) in map(str, have)
+        return str(want) in (have if isinstance(have, dict) else str(have))
     if op == 'regex':
         return re.search(str(want), str(have)) is not None
     a, b = _num(have if not isinstance(have, (list, dict)) else len(have)), _num(want)
@@ -112,7 +114,7 @@ def _yaml_matches(ent, when, vecinos=None) -> bool:
             return False
         label = rel.get('label')
         n = sum(1 for lab, v in vecinos(ent)
-                if (label is None or lab == label) and _yaml_matches(v, rel, None))
+                if (label is None or lab == label) and not (_SUPPRESS & v.tags) and _yaml_matches(v, rel, None))
         if n < int(rel.get('min', 1)):
             return False
     return True
@@ -211,6 +213,9 @@ def _evaluate_yaml(store, reglas) -> list:
             types = _as_list(when.get('type'))
             ents = [e for t in types for e in store.of_type(t)] if types else store.entities
             hits = [e for e in ents if _yaml_matches(e, when, vecinos)]
+            if spec.get('group_by') or 'min_count' in spec:
+                # un falso positivo marcado por el analista no cuenta para llegar al minimo
+                hits = [e for e in hits if not (_SUPPRESS & e.tags)]
             sev, plantilla = spec.get('severity', 'medium'), str(spec.get('message', spec['name']))
             gb = spec.get('group_by')
             if gb or 'min_count' in spec:

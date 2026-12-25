@@ -1383,7 +1383,8 @@ _THREAT_FEEDS = [
 def _load_blocklist():
     """{'hosts': {ip: [(fuente, tag)]}, 'nets': [(red, fuente, tag)], 'caidos': [fuente]}.
     IPs sueltas en dict (O(1)): con ~50k entradas recorrer la lista por IP era lento."""
-    if _BLOCKLIST['nets'] is not None and time.time() - _BLOCKLIST['ts'] < 21600:
+    ttl = 600 if (_BLOCKLIST['nets'] or {}).get('caidos') else 21600   # carga parcial: reintentar pronto
+    if _BLOCKLIST['nets'] is not None and time.time() - _BLOCKLIST['ts'] < ttl:
         return _BLOCKLIST['nets']
     hosts, redes, caidos = {}, [], []
     ok = 0

@@ -135,8 +135,10 @@ def enlazar(store, ids: list) -> dict:
     ancla = next((e for e in ents if e.type == 'person'), None)
     if ancla is None:
         base = next((e.value for e in ents if e.type == 'user'), None) or _local(ents[0].value)
-        ancla = store.create('person', base)
-        ancla.properties['identidad_sintetica'] = True
+        ancla = store.find('person', base)
+        if ancla is None:   # solo la persona que CREAMOS es sintetica; una existente no se marca
+            ancla = store.create('person', base)
+            ancla.properties['identidad_sintetica'] = True
     n = 0
     for e in ents:
         if e.id != ancla.id:
