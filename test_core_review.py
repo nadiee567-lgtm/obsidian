@@ -303,7 +303,8 @@ def test_regla_yaml_mala_no_apaga_las_demas(monkeypatch, caplog):
         "- {name: tipo, when: {type: [domain]}}\n- {name: ok, when: {type: domain}}\n")
     s = Store()
     s.create('domain', 'x.com')
-    assert n == 2 and [h.rule for h in correlacion.correlate(s)] == ['ok']
+    # type como lista ya es valido (motor YAML v2): 'tipo' tambien dispara
+    assert n == 2 and [h.rule for h in correlacion.correlate(s)] == ['tipo', 'ok']
     assert "'rota'" in caplog.text and "'sev'" in caplog.text
 
 

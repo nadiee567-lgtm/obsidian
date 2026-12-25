@@ -1773,7 +1773,24 @@ async function panelPlaybooks(){
       pintarGrafo(); }
     catch(e){ setStatus('import failed: '+e.message,'err'); }
     fin.value=''; };
-  imp.appendChild(fin); ov.appendChild(imp);
+  imp.appendChild(fin);
+  const rt=el('div','modtit'); rt.style.marginTop='.6rem'; imp.appendChild(rt);
+  const rta=el('textarea'); rta.id='pbRules'; rta.spellcheck=false; rta.style.minHeight='9rem';
+  rta.placeholder="- name: mi-regla\n  severity: high\n  message: \"{value} sin DNS y con CNAME\"\n  when:\n    type: subdomain\n    tags_all: [no-dns]\n    related: {type: ip, tags_any: [abusive]}";
+  imp.appendChild(rta);
+  const rb=el('button','modbtn'); rb.textContent='save rules';
+  const cargarReglas=async()=>{ try{ const d=await api('/api/v2/rules');
+      rt.textContent='CORRELATION RULES (YAML) — yours: '+d.reglas.length+' · built-in pack: '+d.paquete.length+' (reglas/default.yaml documents the format)';
+      rta.value=d.yaml||''; }catch(e){ rt.textContent='CORRELATION RULES — '+e.message; } };
+  rb.onclick=async()=>{ rb.textContent='saving…';
+    try{ const r=await fetch('/api/v2/rules',jsonOpts({yaml:rta.value})); const d=await r.json();
+      if(!r.ok||d.error){ setStatus('rules rejected: '+((d.errores||[]).join(' · ')||d.error),'err'); }
+      else { setStatus('✓ '+d.cargadas+' rules active'+(d.errores.length?' · skipped: '+d.errores.join(' · '):''), d.errores.length?'err':undefined);
+             pintarHallazgos(); cargarReglas(); } }
+    catch(e){ setStatus('error: '+e.message,'err'); }
+    rb.textContent='save rules'; };
+  imp.appendChild(rb); cargarReglas();
+  ov.appendChild(imp);
   ov.style.display='block'; $('#pbCerrar').onclick=()=>ov.style.display='none';
   setTimeout(()=>tgt.focus(),50);
 }

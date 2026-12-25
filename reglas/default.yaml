@@ -1,0 +1,140 @@
+# OBSIDIAN -- paquete de reglas de correlacion por defecto.
+# Corre siempre, junto con las reglas built-in (Python) y las del usuario (~/.obsidian/reglas.yaml).
+#
+# Formato de una regla:
+#   - name: id-corto              # aparece como "rule" del hallazgo
+#     severity: critical|high|medium|low
+#     message: "texto con {value}"  # {value} = valor de la entidad (o clave del grupo)
+#     when:                       # TODAS las condiciones deben cumplirse
+#       type: subdomain | [domain, subdomain]
+#       tag: x                    # forma corta de tags_all: [x]
+#       tags_all: [a, b]          # tiene todos
+#       tags_any: [a, b]          # tiene al menos uno
+#       not_tags: [c]             # no tiene ninguno
+#       value_contains: "admin"
+#       value_regex: '^(dev|staging)\.'
+#       properties:               # op: eq ne contains regex exists gte lte
+#         - {name: http_status, op: gte, value: 500}
+#       related:                  # vecinos en el grafo (cualquier direccion)
+#         type: email
+#         tags_any: [leaked]
+#         label: opcional
+#         min: 1
+#   Agregacion (un hallazgo por grupo):
+#     group_by: propiedad         # agrupa por el valor de esa propiedad
+#     min_count: 3                # minimo de entidades; sin group_by agrupa todo
+#     message puede usar {count} y {values}
+
+# --- Ataque: lo que un atacante usaria primero ---
+- name: exposed-secret
+  severity: critical
+  message: "Secreto expuesto publicamente: {value}"
+  when: {tag: exposed-secret}
+
+- name: cve-actively-exploited
+  severity: critical
+  message: "{value} esta en el catalogo KEV de CISA (explotado activamente)"
+  when: {type: cve, tag: actively-exploited}
+
+- name: cve-high-epss
+  severity: high
+  message: "{value}: probabilidad alta de explotacion (EPSS)"
+  when: {type: cve, tag: high-exploit-probability, not_tags: [actively-exploited]}
+
+- name: exposed-file
+  severity: high
+  message: "Archivo sensible accesible: {value}"
+  when: {tag: exposed-file}
+
+- name: dev-host-live
+  severity: medium
+  message: "Entorno de desarrollo/staging publicado: {value}"
+  when:
+    type: [subdomain]
+    value_regex: '^(dev|stage|staging|test|qa|uat|beta|old|backup|tmp)[0-9-]*\.'
+    tags_any: [http-live]
+
+- name: spoofable-with-leaks
+  severity: high
+  message: "{value} se puede suplantar por correo y tiene cuentas filtradas: phishing creible"
+  when:
+    type: domain
+    tag: spoofable
+    related: {type: email, tags_any: [leaked, stealer-infected]}
+
+- name: mass-leak
+  severity: high
+  message: "{count} correos del caso aparecen en filtraciones: {values}"
+  when: {type: email, tag: leaked}
+  min_count: 3
+
+# --- Defensa / postura ---
+- name: invalid-cert
+  severity: medium
+  message: "Certificado TLS invalido en {value}"
+  when: {tag: invalid-cert}
+
+- name: dns-hardening
+  severity: low
+  message: "{value} sin DNSSEC ni CAA (cualquier CA puede emitir; DNS sin firmar)"
+  when: {type: domain, tags_all: [no-dnssec, no-caa]}
+
+- name: dangling-dns
+  severity: low
+  message: "{count} subdominios conocidos ya no resuelven -- registros viejos, revisar takeover: {values}"
+  when: {type: subdomain, tag: no-dns}
+  min_count: 5
+
+- name: login-weak-headers
+  severity: medium
+  message: "Panel de login sin cabeceras de seguridad: {value}"
+  when: {tags_all: [login-panel, weak-headers]}
+
+# --- Reputacion / amenazas ---
+- name: malicious-url
+  severity: high
+  message: "URL marcada como maliciosa: {value}"
+  when: {tag: malicious-url}
+
+- name: yara-match
+  severity: high
+  message: "Coincidencia YARA en {value}"
+  when: {tag: yara-match}
+
+- name: typosquat
+  severity: medium
+  message: "Dominio parecido registrado y resolviendo: {value} (posible phishing de marca)"
+  when: {type: domain, tag: typosquat}
+
+- name: hosted-on-bad-ip
+  severity: medium
+  message: "{value} apunta a una IP con mala reputacion"
+  when:
+    type: [domain, subdomain]
+    related: {type: ip, tags_any: [abusive, malicious, threat-listed]}
+
+- name: ip-abusive
+  severity: medium
+  message: "IP reportada por abuso: {value}"
+  when: {type: ip, tag: abusive}
+
+- name: ip-scanner
+  severity: low
+  message: "{value} escanea internet (GreyNoise) -- probablemente infraestructura de ataque o investigacion"
+  when: {type: ip, tag: internet-scanning}
+
+# --- Gris: darkweb y canales ---
+- name: leaks-channel
+  severity: medium
+  message: "Canal dedicado a filtraciones: {value}"
+  when: {tag: leaks-channel}
+
+- name: onion-live
+  severity: low
+  message: "Servicio .onion activo: {value}"
+  when: {tag: onion-live}
+
+- name: github-mentioned
+  severity: low
+  message: "{value} aparece en codigo publico de GitHub -- revisar si hay config o credenciales"
+  when: {tag: github-mentioned}

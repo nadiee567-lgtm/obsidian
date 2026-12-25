@@ -73,6 +73,9 @@ async function login(ctx) {
   await p.click('#btnBorrar'); await p.waitForTimeout(900);
   check(sigue && (await p.evaluate(id => nodes.get(id) === null, par[1])), 'borrar nodo pide confirmacion y borra');
 
+  await p.click('#btnPlaybooks'); await p.waitForTimeout(700);
+  check(/built-in pack: \d{2}/.test(await p.innerText('#playbooks')), 'editor de reglas YAML carga (sin guardar: e2e usa el HOME real)');
+  await p.click('#pbCerrar');
   await p.focus('#btnStats'); await p.keyboard.press('Enter'); await p.waitForTimeout(400); await p.keyboard.press('Escape');
   check(await p.evaluate(() => getComputedStyle(document.getElementById('stats')).display === 'none' && document.activeElement.id === 'btnStats'), 'Esc cierra el panel y devuelve el foco');
   await p.focus('#filtros .chip'); await p.keyboard.press('Enter');

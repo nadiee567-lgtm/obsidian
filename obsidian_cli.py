@@ -310,6 +310,7 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    W._load_user_rules()   # las reglas YAML del usuario valen igual en CLI que en la web
     return args.fn(args)
 
 

@@ -1633,8 +1633,15 @@ def _load_user_rules():
 def api_v2_reglas():
     """User YAML correlation rules (step 63). POST {yaml} loads and persists them;
     GET returns the active ones."""
+    from core.correlacion import _YAML_RULES, _PACK_RULES, parse_yaml_rules
     if request.method == 'POST':
         text = (request.json or {}).get('yaml', '')
+        if not isinstance(text, str) or len(text) > 200_000:
+            return _error('yaml must be text (max 200 KB)', 400)
+        specs, errores = parse_yaml_rules(text)
+        if text.strip() and not specs and errores:
+            # nada usable: no pisar el archivo bueno que ya habia
+            return jsonify({'ok': False, 'cargadas': 0, 'errores': errores}), 400
         n = load_yaml_rules(text)
         try:
             os.makedirs(os.path.dirname(_RULES_FILE), exist_ok=True)
@@ -1642,9 +1649,12 @@ def api_v2_reglas():
                 f.write(text)
         except Exception as _e:
             log.warning("could not save reglas.yaml: %s", _e)
-        return jsonify({'ok': True, 'cargadas': n})
-    from core.correlacion import _YAML_RULES
-    return jsonify({'reglas': _YAML_RULES})
+        return jsonify({'ok': True, 'cargadas': n, 'errores': errores})
+    texto = ''
+    if os.path.exists(_RULES_FILE):
+        with open(_RULES_FILE, encoding='utf-8') as f:
+            texto = f.read()
+    return jsonify({'reglas': _YAML_RULES, 'yaml': texto, 'paquete': [r['name'] for r in _PACK_RULES]})
 
 @app.route('/api/v2/find/translate', methods=['POST'])
 def api_v2_find_translate():

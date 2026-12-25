@@ -21,6 +21,14 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **YAML correlation engine v2**: `type` lists, `tags_all` / `tags_any` / `not_tags`,
+  `value_regex`, `properties` with `eq ne contains regex exists gte lte`, `related:`
+  (neighbour conditions with `min`), `group_by` + `min_count` aggregation with
+  `{count}` / `{values}`. Built-in pack `reglas/default.yaml` (20 rules: KEV/EPSS CVEs,
+  exposed secrets/files, spoofable domain + leaked accounts, mass leak, dangling DNS,
+  bad-reputation hosting, typosquats, leak channels...). Rules editor in Playbooks;
+  `/api/v2/rules` reports per-rule errors and refuses to overwrite a good file with an
+  unreadable one. The CLI now loads `~/.obsidian/reglas.yaml` too.
 - Recon that chains itself: `profundidad` / `presupuesto` (web), `--depth` / `--budget`
   (CLI), "chain hops" selector (UI); scope = same registrable domain, identities never
   jump to freemail domains.

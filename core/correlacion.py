@@ -10,6 +10,8 @@ PURE module: takes a Store, no Flask, no network."""
 from __future__ import annotations
 import datetime
 import logging
+import os
+import re
 from dataclasses import dataclass, field, asdict
 
 log = logging.getLogger("obsidian.correlacion")
@@ -42,53 +44,184 @@ def rule(fn):
 _SUPPRESS = {'discarded', 'false-positive'}
 
 _YAML_RULES = []
+_PACK_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'reglas', 'default.yaml')
+_PACK_RULES = []          # paquete que viene con OBSIDIAN; siempre activo, aparte de las del usuario
+
+_OPS = ('eq', 'ne', 'contains', 'regex', 'exists', 'gte', 'lte')
 
 
-def _yaml_matches(ent, when) -> bool:
+def _as_list(v):
+    return v if isinstance(v, list) else ([] if v is None else [v])
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _prop_ok(ent, cond) -> bool:
+    """cond = {name, op?, value?}. op por defecto eq (compat con la forma vieja)."""
+    name, op, want = cond.get('name'), cond.get('op', 'eq'), cond.get('value')
+    have = ent.properties.get(name)
+    if op == 'exists':
+        return (have not in (None, '', [], {})) == (want is not False)
+    if have is None:
+        return op == 'ne'
+    if op == 'eq':
+        return str(have) == str(want)
+    if op == 'ne':
+        return str(have) != str(want)
+    if op == 'contains':
+        return str(want) in (have if isinstance(have, (list, dict)) else str(have))
+    if op == 'regex':
+        return re.search(str(want), str(have)) is not None
+    a, b = _num(have if not isinstance(have, (list, dict)) else len(have)), _num(want)
+    if a is None or b is None:
+        return False
+    return a >= b if op == 'gte' else a <= b
+
+
+def _yaml_matches(ent, when, vecinos=None) -> bool:
+    """Condiciones sobre UNA entidad. vecinos(e) -> [(label, Entity)] para 'related'."""
+    types = _as_list(when.get('type'))
+    if types and ent.type not in types:
+        return False
     if 'tag' in when and when['tag'] not in ent.tags:
+        return False
+    if any(t not in ent.tags for t in _as_list(when.get('tags_all'))):
+        return False
+    anyt = _as_list(when.get('tags_any'))
+    if anyt and not any(t in ent.tags for t in anyt):
+        return False
+    if any(t in ent.tags for t in _as_list(when.get('not_tags'))):
         return False
     if 'value_contains' in when and str(when['value_contains']) not in ent.value:
         return False
+    if 'value_regex' in when and re.search(str(when['value_regex']), ent.value) is None:
+        return False
     prop = when.get('property')
-    if isinstance(prop, dict):
-        if str(ent.properties.get(prop.get('name'))) != str(prop.get('value')):
+    if isinstance(prop, dict) and not _prop_ok(ent, prop):
+        return False
+    if not all(_prop_ok(ent, c) for c in _as_list(when.get('properties')) if isinstance(c, dict)):
+        return False
+    for rel in _as_list(when.get('related')):
+        if not isinstance(rel, dict) or vecinos is None:
+            return False
+        label = rel.get('label')
+        n = sum(1 for lab, v in vecinos(ent)
+                if (label is None or lab == label) and _yaml_matches(v, rel, None))
+        if n < int(rel.get('min', 1)):
             return False
     return True
+
+
+def _validar(s) -> str:
+    """'' si la regla es usable, si no el motivo (para avisar en la UI)."""
+    if not isinstance(s, dict) or not s.get('name'):
+        return 'falta name'
+    when = s.get('when') or {}
+    if not isinstance(when, dict) or not isinstance(s.get('severity', ''), str):
+        return "'when' debe ser un mapa y 'severity' texto"
+    conds = [when] + [r for r in _as_list(when.get('related')) if isinstance(r, dict)]
+    for c in conds:
+        for k in ('value_regex',):
+            if k in c:
+                try:
+                    re.compile(str(c[k]))
+                except re.error as e:
+                    return f'{k} invalida: {e}'
+        for pc in _as_list(c.get('properties')) + ([c['property']] if isinstance(c.get('property'), dict) else []):
+            if not isinstance(pc, dict) or not pc.get('name'):
+                return 'cada propiedad necesita name'
+            if pc.get('op', 'eq') not in _OPS:
+                return f"op desconocido {pc.get('op')!r} (usa {', '.join(_OPS)})"
+            if pc.get('op') == 'regex':
+                try:
+                    re.compile(str(pc.get('value')))
+                except re.error as e:
+                    return f'regex invalida: {e}'
+    if 'min_count' in s and _num(s['min_count']) is None:
+        return 'min_count debe ser numero'
+    return ''
+
+
+def parse_yaml_rules(text: str):
+    """Parsea texto YAML -> (reglas_validas, errores). No toca el estado global."""
+    import yaml
+    try:
+        data = yaml.safe_load(text) or []
+    except Exception as e:
+        return [], [f'YAML ilegible: {e}']
+    specs, errores = [], []
+    for s in (data if isinstance(data, list) else []):
+        motivo = _validar(s)
+        if motivo:
+            errores.append(f"{(s.get('name') if isinstance(s, dict) else None) or '?'!r}: {motivo}")
+            log.warning("regla YAML omitida: %s", errores[-1])
+            continue
+        if s.get('severity', 'medium') not in SEVERITIES:
+            s['severity'] = 'medium'
+        specs.append(s)
+    if not isinstance(data, list):
+        errores.append('el archivo debe ser una lista de reglas (- name: ...)')
+    return specs, errores
 
 
 def load_yaml_rules(text: str) -> int:
     """Parses YAML rules (text) and activates them. Returns how many loaded.
     Ignores invalid entries (does not break correlation)."""
-    import yaml
-    try:
-        data = yaml.safe_load(text) or []
-    except Exception as e:
-        log.warning("reglas YAML ilegibles, no se carga ninguna: %s", e)
-        return 0
-    specs = []
-    for s in (data if isinstance(data, list) else []):
-        if isinstance(s, dict) and s.get('name'):
-            if not isinstance(s.get('when') or {}, dict) or not isinstance(s.get('severity', ''), str):
-                log.warning("regla YAML %r omitida: 'when' debe ser un mapa y 'severity' texto", s['name'])
-                continue
-            if s.get('severity', 'medium') not in SEVERITIES:
-                s['severity'] = 'medium'
-            specs.append(s)
+    specs, _ = parse_yaml_rules(text)
     _YAML_RULES[:] = specs
     return len(specs)
 
 
+def _load_pack():
+    try:
+        with open(_PACK_FILE, encoding='utf-8') as f:
+            _PACK_RULES[:] = parse_yaml_rules(f.read())[0]
+    except OSError as e:
+        log.warning("paquete de reglas no disponible: %s", e)
+
+
+def _vecindario(store):
+    idx = {e.id: e for e in store.entities}
+    ady = {}
+    for r in store.relations:
+        if r.source in idx and r.target in idx:
+            ady.setdefault(r.source, []).append((r.label, idx[r.target]))
+            ady.setdefault(r.target, []).append((r.label, idx[r.source]))
+    return lambda e: ady.get(e.id, ())
+
+
 def _evaluate_yaml(store, reglas) -> list:
     out = []
+    vecinos = None
     for spec in reglas:
         try:
             when = spec.get('when', {}) or {}
-            type = when.get('type')
-            ents = store.of_type(type) if type else store.entities
-            for e in ents:
-                if _yaml_matches(e, when):
-                    msg = str(spec.get('message', spec['name'])).replace('{value}', e.value)
-                    out.append(Finding(spec['name'], spec.get('severity', 'medium'), msg, [e.id]))
+            if when.get('related') and vecinos is None:
+                vecinos = _vecindario(store)
+            types = _as_list(when.get('type'))
+            ents = [e for t in types for e in store.of_type(t)] if types else store.entities
+            hits = [e for e in ents if _yaml_matches(e, when, vecinos)]
+            sev, plantilla = spec.get('severity', 'medium'), str(spec.get('message', spec['name']))
+            gb = spec.get('group_by')
+            if gb or 'min_count' in spec:
+                grupos = {}
+                for e in hits:
+                    k = e.properties.get(gb) if gb else '*'
+                    if k not in (None, '', [], {}):
+                        grupos.setdefault(str(k), []).append(e)
+                for k, g in grupos.items():
+                    if len(g) >= int(_num(spec.get('min_count', 2))):
+                        msg = (plantilla.replace('{value}', k).replace('{count}', str(len(g)))
+                               .replace('{values}', ', '.join(e.value for e in g[:5])))
+                        out.append(Finding(spec['name'], sev, msg, [e.id for e in g]))
+                continue
+            for e in hits:
+                out.append(Finding(spec['name'], sev, plantilla.replace('{value}', e.value), [e.id]))
         except Exception as ex:   # una regla mala no apaga a las demas
             log.warning("regla YAML omitida (%s: %s): %r", ex.__class__.__name__, ex, spec)
     return out
@@ -112,7 +245,7 @@ def correlate(store, yaml_rules=None) -> list:
             out.extend(fn(store) or [])
         except Exception as e:
             log.warning("regla %s fallo: %s: %s", fn.__name__, e.__class__.__name__, e)
-    out.extend(_evaluate_yaml(store, reglas))
+    out.extend(_evaluate_yaml(store, list(_PACK_RULES) + list(reglas)))
     idx = {e.id: e for e in store.entities}
     def suppressed(h):
         ids = [eid for eid in h.entities if eid in idx]
@@ -391,3 +524,6 @@ def r_postura(store):
     for ip in store.of_type('ip'):
         if 'tor-exit' in ip.tags:
             yield Finding('tor-exit', 'low', f'{ip.value} is a Tor exit node (traffic origin hidden)', [ip.id])
+
+
+_load_pack()

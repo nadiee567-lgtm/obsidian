@@ -109,10 +109,13 @@ scan export (SpiderFoot) and it becomes an OBSIDIAN case: typed entities, links,
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
 was reached, a timeline, and PNG export.
 
-**Risk correlation — 17 rules.** The engine reads the whole graph and flags patterns
+**Risk correlation — 18 built-in rules + 20 YAML rules.** The engine reads the whole graph and flags patterns
 no single transform sees on its own: a sensitive port exposed to the internet, an
 expired TLS certificate, a malicious IP, a leaked email next to an exposed login
-panel, software past its end-of-life. Findings are scored and sorted. An optional
+panel, software past its end-of-life. Findings are scored and sorted. Write your own
+rules in YAML (Playbooks → CORRELATION RULES, or `~/.obsidian/reglas.yaml`): tag and
+property operators, regex, conditions on graph neighbours (`related:`) and aggregation
+(`group_by` / `min_count`). The shipped pack in `reglas/default.yaml` documents the format. An optional
 local AI acts as a second pass that explains *why* something is dangerous and catches
 false positives.
 
