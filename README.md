@@ -119,6 +119,19 @@ property operators, regex, conditions on graph neighbours (`related:`) and aggre
 local AI acts as a second pass that explains *why* something is dangerous and catches
 false positives.
 
+**Attack paths with MITRE ATT&CK.** Every finding carries its ATT&CK technique, and the
+findings of a case are chained into attack paths — *spoofable domain → leaked accounts →
+exposed login*, *fingerprint → known-exploited CVE → foothold*, *dangling DNS → takeover*.
+They show up above the findings, in `obsidian findings`, in the STIX export
+(`attack-pattern` objects) and in the **pentest-ready report**: executive summary, attack
+paths, evidence per finding (which transform found it), a fix for every issue and a
+prioritized remediation plan.
+
+**Identity resolution.** Insights → IDENTITIES groups the user / email / name that look
+like one person (email local part = username, Keybase proofs, graph links), with the
+evidence and a confidence; `▶ link` ties them with `same identity` edges — nothing is
+merged behind your back.
+
 **Multi-engine search.** Shodan, Censys, ZoomEye, FOFA, Quake, Hunter, Netlas,
 Criminal IP, and BinaryEdge behind one query that gets translated into each engine's
 dialect. The Chinese engines see infrastructure Shodan doesn't.
@@ -141,7 +154,8 @@ jumps to that node in the graph. (IP geolocation is city/datacenter-accurate, la
 such — no fake precision.)
 
 **Everything else.** One-click **recon playbooks** (curated transform chains that cascade
-from a seed — external recon, attack surface, IP recon, person, email) and **bulk target
+from a seed — external recon, attack surface, bug bounty, defense posture, IP recon, person,
+developer, email — plus your own in `~/.obsidian/playbooks.yaml`) and **bulk target
 import** (paste a list, types auto-detected), an **HTTP repeater** (craft & send custom
 requests, see the raw response — anti-SSRF, honors OPSEC), **workspace diff** (compare two
 cases: what's only in A, only in B, shared) and a **triage board** (move entities across
@@ -420,7 +434,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 675 tests
+python -m pytest -q       # 745 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads
