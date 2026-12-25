@@ -151,7 +151,7 @@ with ntfy push alerts, an optional
 disabled unless OBSIDIAN is bound to localhost), workspaces backed by SQLite with
 snapshots, a self-contained HTML report, and exports to JSON / CSV / PDF, an **Obsidian
 notes vault** (each entity a note, relations as `[[wikilinks]]` — open it in the Obsidian
-app and the graph rebuilds the case), and **interop formats — STIX 2.1, MISP, and GraphML**
+app and the graph rebuilds the case), and **interop formats — Maltego .mtgx (lossless round trip), STIX 2.1, MISP, and GraphML**
 (for TIPs, Gephi/yEd/Cytoscape/Maltego). A **token-authed webhook** triggers playbooks over
 HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--activo`), import, insights, report and JSON/CSV/vault export.
 

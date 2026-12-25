@@ -999,7 +999,8 @@ async function panelExports(){
   [['/api/v2/export/obsidian','Obsidian notes vault (.zip)','entities as notes, relations as [[wikilinks]]'],
    ['/api/v2/export/stix','STIX 2.1 bundle','observables + findings for threat-intel platforms'],
    ['/api/v2/export/misp','MISP event','one attribute per mappable entity'],
-   ['/api/v2/export/graphml','GraphML','Gephi / yEd / Cytoscape / Maltego'],
+   ['/api/v2/export/mtgx','Maltego .mtgx','native Maltego graph · re-imports into OBSIDIAN with types + tags'],
+   ['/api/v2/export/graphml','GraphML','Gephi / yEd / Cytoscape'],
    ['/api/v2/export/json','JSON','full case, re-importable'],
    ['/api/v2/export/csv','CSV','one row per entity']].forEach(([url,label,desc])=>{
     const row=el('div','pbrow');

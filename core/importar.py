@@ -12,7 +12,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 
-from core.modelo import Store, Entity, host_tipo
+from core.modelo import Store, Entity, host_tipo, valid_type
 
 MAX_DESCOMPRIMIDO = 100 * 1024 * 1024
 
@@ -98,9 +98,12 @@ def _maltego_graphml(data: bytes, store: Store, st: Counter):
                 v = next((x.text for x in p if _local(x.tag) == 'Value'), None)
                 if v and v.strip():
                     props.setdefault(p.get('name', ''), v.strip())
+        propio = props.pop('obsidian.type', None)      # export de OBSIDIAN: tipo exacto
+        tags = [t for t in props.pop('obsidian.tags', '').split(',') if t]
         valor = next((props[k] for k in _MTG_PRINCIPAL if k in props), None) \
             or next(iter(props.values()), '')
-        kind = _MTG_TIPO.get(mtype) or ('user' if mtype.startswith('maltego.affiliation') else None) \
+        kind = (propio if valid_type(propio or '') else None) or _MTG_TIPO.get(mtype) \
+            or ('user' if mtype.startswith('maltego.affiliation') else None) \
             or ('cve' if 'cve' in mtype else None) or _adivina(valor)
         e = _tipo_valor(kind, valor) if kind else None
         if e is None:
@@ -108,6 +111,7 @@ def _maltego_graphml(data: bytes, store: Store, st: Counter):
             st['tipo:' + (mtype or '?')] += 1
             continue
         e.properties['maltego_tipo'] = mtype
+        e.tag(*tags)
         viva = store.add(e)
         viva.note_provenance('import:maltego')
         por_id[nodo.get('id')] = viva

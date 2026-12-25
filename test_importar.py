@@ -6,6 +6,7 @@ import zipfile
 import pytest
 
 from core.importar import importar, detectar
+from core.modelo import Store
 
 GRAPHML = b'''<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:mtg="http://maltego.paterva.com/xml/mtgx">
@@ -123,3 +124,39 @@ def test_cli_import(tmp_path, capsys):
     assert 'spiderfoot' in capsys.readouterr().out
     assert cli._store('imp-prueba').find('cve', 'CVE-2021-44228')
     assert cli.main(['import', str(f), '-w', '../fuera']) == 1
+
+
+def test_export_mtgx_ida_y_vuelta():
+    """Exportar a .mtgx y reimportar conserva tipos (incluso los que Maltego no tiene),
+    valores, tags y enlaces."""
+    import zipfile, io
+    from core.exportar import export_mtgx
+    s = Store()
+    d = s.create('domain', 'example.com'); d.tag('spoofable')
+    sub = s.create('subdomain', 'mail.example.com')
+    ip = s.create('ip', '93.184.216.34')
+    s.create('ip', '2606:2800:220:1::1')
+    s.create('asn', 'AS15133')
+    p = s.create('port', '93.184.216.34:443'); p.tag('http-live')
+    s.create('cve', 'CVE-2021-44228').tag('actively-exploited')
+    s.create('email', 'a@example.com')
+    s.relate(d, sub, 'subdomain'); s.relate(sub, ip, 'A <&>')
+    data = export_mtgx(s)
+    assert 'Graphs/Graph1.graphml' in zipfile.ZipFile(io.BytesIO(data)).namelist()
+    s2, st = importar('caso.mtgx', data)
+    assert st['saltadas'] == 0
+    assert {(e.type, e.value) for e in s.entities} == {(e.type, e.value) for e in s2.entities}
+    assert s2.find('domain', 'example.com').tags >= {'spoofable'}
+    assert 'http-live' in s2.find('port', '93.184.216.34:443').tags
+    assert {r.label for r in s2.relations} == {'subdomain', 'A <&>'}
+
+
+def test_ruta_export_mtgx(monkeypatch):
+    import obsidian_web as W
+    s = Store(); s.create('domain', 'example.com')
+    monkeypatch.setattr(W, '_store', s)
+    cl = W.app.test_client()
+    with cl.session_transaction() as ses:
+        ses['auth'] = True
+    r = cl.get('/api/v2/export/mtgx')
+    assert r.status_code == 200 and r.data[:2] == b'PK' and '.mtgx' in r.headers['Content-Disposition']

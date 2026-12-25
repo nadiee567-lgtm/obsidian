@@ -14,7 +14,7 @@ from flask import Blueprint, Response
 
 from core.correlacion import correlate, risk_score
 from core.exportar import (export_json, export_csv, export_obsidian_vault,
-                           export_stix, export_misp, export_graphml)
+                           export_stix, export_misp, export_graphml, export_mtgx)
 from core.validacion import _case_slug
 
 bp = Blueprint('export', __name__)
@@ -84,6 +84,14 @@ def export_misp_route():
     data = export_misp(W._store, {'workspace': W._ws_activo})
     return Response(data, mimetype='application/json',
                     headers={'Content-Disposition': f'attachment; filename="{_export_name()}-misp.json"'})
+
+
+@bp.route('/api/v2/export/mtgx')
+def export_mtgx_route():
+    """Native Maltego graph (.mtgx); re-importable into OBSIDIAN without losing types/tags."""
+    data = export_mtgx(_web()._store)
+    return Response(data, mimetype='application/zip',
+                    headers={'Content-Disposition': f'attachment; filename="{_export_name()}.mtgx"'})
 
 
 @bp.route('/api/v2/export/graphml')

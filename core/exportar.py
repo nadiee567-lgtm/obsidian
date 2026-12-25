@@ -300,3 +300,57 @@ def export_graphml(store) -> str:
                    f'<data key="label">{_xml(r.label)}</data></edge>')
     out.append('</graph></graphml>')
     return '\n'.join(out)
+
+
+# OBSIDIAN type -> (Maltego entity type, main property). Mirror of core.importar._MTG_TIPO;
+# anything else goes out as maltego.Phrase with obsidian.type so the round trip keeps it.
+_MTG_SALIDA = {
+    'domain': ('maltego.Domain', 'fqdn'), 'subdomain': ('maltego.DNSName', 'fqdn'),
+    'email': ('maltego.EmailAddress', 'email'), 'person': ('maltego.Person', 'person.fullname'),
+    'phone': ('maltego.PhoneNumber', 'phonenumber'), 'user': ('maltego.Alias', 'alias'),
+    'url': ('maltego.URL', 'url'), 'asn': ('maltego.AS', 'as.number'),
+    'netblock': ('maltego.Netblock', 'ipv4-range'), 'org': ('maltego.Organization', 'title'),
+    'hash': ('maltego.Hash', 'properties.hash'), 'country': ('maltego.Country', 'country'),
+    'wallet': ('maltego.BTCAddress', 'btc.address'), 'cve': ('maltego.CVE', 'title'),
+}
+
+
+def _mtg_prop(name, value, display=None):
+    return (f'<mtg:Property name="{_xml(name)}" type="string" displayName="{_xml(display or name)}">'
+            f'<mtg:Value>{_xml(value)}</mtg:Value></mtg:Property>')
+
+
+def export_mtgx(store) -> bytes:
+    """Native Maltego graph (.mtgx = zip with Graphs/Graph1.graphml). Entity types map to
+    Maltego's standard ones; tags and the OBSIDIAN type travel as extra properties, so
+    importing the file back into OBSIDIAN restores them."""
+    import zipfile
+    g = ['<?xml version="1.0" encoding="UTF-8"?>',
+         '<graphml xmlns="http://graphml.graphdrawing.org/xmlns" '
+         'xmlns:mtg="http://maltego.paterva.com/xml/mtgx">',
+         '<key attr.name="MaltegoEntity" for="node" id="d0"/>',
+         '<key attr.name="MaltegoLink" for="edge" id="d1"/>',
+         '<graph edgedefault="directed" id="G">']
+    for e in store.entities:
+        if e.type == 'ip':
+            mtype, prop = ('maltego.IPv6Address', 'ipv6-address') if ':' in e.value \
+                else ('maltego.IPv4Address', 'ipv4-address')
+        else:
+            mtype, prop = _MTG_SALIDA.get(e.type, ('maltego.Phrase', 'text'))
+        valor = e.value[2:] if e.type == 'asn' and e.value.upper().startswith('AS') else e.value
+        props = [_mtg_prop(prop, valor), _mtg_prop('obsidian.type', e.type, 'OBSIDIAN type')]
+        if e.tags:
+            props.append(_mtg_prop('obsidian.tags', ','.join(sorted(e.tags)), 'OBSIDIAN tags'))
+        g.append(f'<node id="{_xml(e.id)}"><data key="d0"><mtg:MaltegoEntity type="{mtype}">'
+                 f'<mtg:Properties>{"".join(props)}</mtg:Properties></mtg:MaltegoEntity></data></node>')
+    for i, r in enumerate(store.relations):
+        g.append(f'<edge id="e{i}" source="{_xml(r.source)}" target="{_xml(r.target)}"><data key="d1">'
+                 f'<mtg:MaltegoLink type="maltego.link.manual-link"><mtg:Properties>'
+                 f'{_mtg_prop("maltego.link.manual.type", r.label or "link", "Label")}'
+                 f'</mtg:Properties></mtg:MaltegoLink></data></edge>')
+    g.append('</graph></graphml>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('Graphs/Graph1.graphml', '\n'.join(g))
+        z.writestr('Version.properties', 'maltego.graph.version=1.2\n')
+    return buf.getvalue()

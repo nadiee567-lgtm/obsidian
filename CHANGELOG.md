@@ -21,6 +21,9 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **Maltego export (`/api/v2/export/mtgx`)**: native `.mtgx` with standard Maltego entity
+  types; OBSIDIAN type and tags ride along as `obsidian.type` / `obsidian.tags`, so
+  exporting and re-importing is lossless (types Maltego lacks, like `port`, survive).
 - **YAML correlation engine v2**: `type` lists, `tags_all` / `tags_any` / `not_tags`,
   `value_regex`, `properties` with `eq ne contains regex exists gte lte`, `related:`
   (neighbour conditions with `min`), `group_by` + `min_count` aggregation with
