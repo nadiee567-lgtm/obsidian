@@ -10,7 +10,7 @@
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-743%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-744%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
 ![Transforms](https://img.shields.io/badge/transforms-144-orange)
 

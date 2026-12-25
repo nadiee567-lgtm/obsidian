@@ -23,6 +23,8 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- STIX 2.1 export now carries MITRE ATT&CK: one `attack-pattern` per technique (standard
+  `mitre-attack` external reference + kill-chain phase), referenced from each finding's note.
 - **3 identity transforms (t12, keyless)**: `keybase_user` (cryptographically *verified* proofs
   that the same person owns Twitter / GitHub / Reddit / HN accounts and domains — they feed
   identity resolution), `wikipedia_user` (edits, registration, blocks; exact case-sensitive

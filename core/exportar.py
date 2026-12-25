@@ -194,6 +194,25 @@ _STIX_SCO = {  # entity type -> (STIX SCO type, value property)
 }
 
 
+def _attack_pattern(tid, objects, vistos, now_iso) -> str:
+    """SDO attack-pattern de una tecnica ATT&CK (una sola vez por bundle, id determinista)
+    con la referencia externa estandar 'mitre-attack' que los TIPs usan para enlazar."""
+    if tid in vistos:
+        return vistos[tid]
+    from core.ataque import TECNICAS
+    nombre, tactica = TECNICAS.get(tid, (tid, None))
+    oid = f'attack-pattern--{_uuid.uuid5(_uuid.NAMESPACE_URL, "mitre-attack:" + tid)}'
+    ap = {'type': 'attack-pattern', 'spec_version': '2.1', 'id': oid, 'created': now_iso, 'modified': now_iso,
+          'name': nombre, 'external_references': [{
+              'source_name': 'mitre-attack', 'external_id': tid,
+              'url': 'https://attack.mitre.org/techniques/' + tid.replace('.', '/') + '/'}]}
+    if tactica:
+        ap['kill_chain_phases'] = [{'kill_chain_name': 'mitre-attack', 'phase_name': tactica}]
+    objects.append(ap)
+    vistos[tid] = oid
+    return oid
+
+
 def export_stix(store, findings=None, meta=None) -> str:
     """A STIX 2.1 bundle of observables (SCOs) for the mappable entities, plus the
     risk findings as `note` objects. Importable into TIPs that speak STIX."""
@@ -211,6 +230,7 @@ def export_stix(store, findings=None, meta=None) -> str:
     # MISP- rechaza el note y el finding no importa). object_refs enlaza el note con
     # los SCOs de sus entidades para que la correlacion no quede flotando.
     now_iso = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    vistos_ap = {}
     for h in (findings or []):
         ents = getattr(h, 'entities', None) or []
         # id determinista (re-exportar = mismo note) pero que INCLUYE las entidades:
@@ -225,6 +245,7 @@ def export_stix(store, findings=None, meta=None) -> str:
         }
         refs = [oid_por_entidad[eid] for eid in ents
                 if eid in oid_por_entidad]   # Finding.entities son ids de entidad
+        refs += [_attack_pattern(t, objects, vistos_ap, now_iso) for t in (getattr(h, 'mitre', None) or [])]
         if refs:   # object_refs, si existe, no puede ir vacio
             note['object_refs'] = refs
         objects.append(note)

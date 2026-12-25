@@ -89,3 +89,19 @@ def test_reporte_pentest_secciones_y_evidencia():
     assert 'enforce MFA' in html and 'now (24-72 h)' in html
     vacio = generate_report(Store(), [], 0)
     assert 'No risks were detected' in vacio and 'Nothing to remediate' in vacio
+
+
+def test_stix_incluye_attack_patterns():
+    import json
+    from core.exportar import export_stix
+    s = Store()
+    s.create('subdomain', 'a.example.com').tag('takeover')
+    e = s.create('email', 'x@example.com'); e.tag('leaked')
+    hs = correlate(s, yaml_rules=[])
+    b = json.loads(export_stix(s, hs))
+    aps = [o for o in b['objects'] if o['type'] == 'attack-pattern']
+    ids = {o['external_references'][0]['external_id'] for o in aps}
+    assert {'T1584.001', 'T1589.001'} <= ids and len(aps) == len(ids)       # uno por tecnica
+    nota = next(o for o in b['objects'] if o['type'] == 'note' and 'takeover' in o['abstract'])
+    ap = next(o for o in aps if o['external_references'][0]['external_id'] == 'T1584.001')
+    assert ap['id'] in nota['object_refs'] and ap['kill_chain_phases'][0]['phase_name'] == 'resource-development'
