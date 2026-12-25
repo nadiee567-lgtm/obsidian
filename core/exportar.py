@@ -278,7 +278,9 @@ def _xml(s) -> str:
     # XML 1.0 prohibe la mayoria de los caracteres de control (p.ej. NUL); un banner
     # o string OSINT con uno dejaria el GraphML ilegible en Gephi/yEd/Maltego. Los
     # quitamos (dejando solo tab/LF/CR) ANTES de escapar las entidades.
-    s = ''.join(c for c in str(s) if c in '\t\n\r' or ord(c) >= 0x20)
+    # ademas surrogates sueltos (rompen el encode UTF-8) y U+FFFE/U+FFFF (invalidos en XML)
+    s = ''.join(c for c in str(s) if c in '\t\n\r' or (ord(c) >= 0x20 and not 0xD800 <= ord(c) <= 0xDFFF
+                                                       and ord(c) not in (0xFFFE, 0xFFFF)))
     return (s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
             .replace('"', '&quot;'))
 

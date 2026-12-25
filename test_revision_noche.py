@@ -61,3 +61,56 @@ def test_blocklist_parcial_se_reintenta_pronto(monkeypatch):
         assert llamadas
     finally:
         W._BLOCKLIST['nets'] = None
+
+
+def test_import_archivos_hostiles_dan_400(tmp_path):
+    import io, zipfile
+    cl = W.app.test_client()
+    with cl.session_transaction() as ses:
+        ses['auth'] = True
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('Graphs/Graph1.graphml', '<graphml/>' * 50)
+    roto = bytearray(zbuf.getvalue()); roto[60:80] = b'\x00' * 20     # deflate corrupto
+    casos = [('a.json', b'[1,2]'), ('a.json', b'[{"type":"EMAILADDR","data":5}]'),
+             ('a.json', b'{"entities":"x"}'), ('a.json', b'[' * 100000), ('a.mtgx', bytes(roto))]
+    for nombre, data in casos:
+        r = cl.post('/api/v2/import/file', data={'file': (io.BytesIO(data), nombre)},
+                    content_type='multipart/form-data')
+        assert r.status_code in (200, 400), (nombre, data[:20], r.status_code)
+
+
+def test_import_tags_validados_y_json_filtrado():
+    import json
+    from core.importar import importar, _tags_validos
+    assert _tags_validos(['threat-listed', 'X' * 5000, 'con espacio', 'a,b']) == {'threat-listed'}
+    assert len(_tags_validos([f't{i}' for i in range(50)])) == 20
+    caso = {'entities': [{'type': 'ip', 'value': '-oG /tmp/x'},
+                         {'type': 'domain', 'value': 'example.com', 'tags': ['ok', 'Z' * 300]}],
+            'relations': [{'source': 'nope', 'target': 'nope2', 'label': 'x'}]}
+    s, st = importar('c.json', json.dumps(caso).encode())
+    assert len(s) == 1 and not s.relations and s.find('domain', 'example.com').tags == {'ok'}
+
+
+def test_borrado_durante_recon_no_resucita(monkeypatch):
+    from core.modelo import Entity
+    s = Store(); x = s.create('domain', 'example.com')
+    monkeypatch.setattr(W, '_store', s)
+    monkeypatch.setattr(W, '_ws_activo', None)
+
+    def red(local, seed):
+        s.remove(x.id)                        # el analista borra mientras corre la red
+        local.create('ip', '1.2.3.4')
+        local.relate(seed, local.find('ip', '1.2.3.4'), 'A')
+    W._correr_aislado(Entity('domain', 'example.com'), red)
+    assert s.get(x.id) is None and not s.relations and s.find('ip', '1.2.3.4') is not None
+
+
+def test_export_surrogate_no_rompe():
+    import zipfile, io
+    from core.exportar import export_mtgx, export_graphml
+    s = Store(); e = s.create('domain', 'example.com'); e.tag('a')
+    e.properties['x'] = 'y'
+    s.create('person', 'Ana \ud800 \uffff Lopez')
+    assert zipfile.ZipFile(io.BytesIO(export_mtgx(s))).read('Graphs/Graph1.graphml')
+    export_graphml(s).encode('utf-8')

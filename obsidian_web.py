@@ -1,6 +1,6 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
 import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
-import importlib.util, shutil, tempfile, base64, zipfile
+import importlib.util, shutil, tempfile, base64
 import xml.etree.ElementTree as ET, sqlite3, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
@@ -1475,13 +1475,18 @@ def _correr_aislado(seed, fn):
         viva = store.find(seed.type, seed.value)
         if viva is not None:   # copia: el transform ve las properties ya conocidas
             seed = Entity.from_dict(viva.to_dict())
+        borradas_antes = set(store._borradas)
     local = Store()
     out = fn(local, local.add(seed))
     with _almacen_lock:
+        # lo que el analista borro MIENTRAS corria la red no resucita al mezclar
+        recien = store._borradas - borradas_antes
         for e in local.entities:
-            store.add(e)
+            if e.id not in recien:
+                store.add(e)
         for r in local.relations:
-            store.relate(r.source, r.target, r.label)
+            if r.source not in recien and r.target not in recien:
+                store.relate(r.source, r.target, r.label)
     return store, ws, out
 
 
@@ -2324,10 +2329,10 @@ def api_v2_import_file():
         return _error('file too large (25 MB max)', 413)
     try:
         nuevo, st = importar(f.filename or '', data)
-    except (ValueError, KeyError, UnicodeError, json.JSONDecodeError, zipfile.BadZipFile) as e:
-        return _error(f'import failed: {e}', 400)
     except ET.ParseError as e:
         return _error(f'invalid XML: {e}', 400)
+    except Exception as e:   # archivo hostil/corrupto (zlib, recursion, tipos raros): 400, nunca 500
+        return _error(f'import failed: {e.__class__.__name__}: {str(e)[:200]}', 400)
     with _almacen_lock:
         for e in nuevo.entities:
             _store.add(e)

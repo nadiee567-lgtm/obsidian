@@ -98,6 +98,10 @@ def normalize(type: str, value: str) -> str:
     quitar ('@ bob' -> ' bob'), asi que se repite hasta que no cambia. Si no, el id
     cambiaria al recargar el caso y sus relaciones quedarian colgando."""
     v = value or ''
+    # surrogates sueltos (llegan de JSON '\ud800'): no se pueden codificar en UTF-8 y
+    # tronaban el hash del id. Ningun valor con ellos pudo guardarse, asi que no cambia ids.
+    if any(0xD800 <= ord(c) <= 0xDFFF for c in v):
+        v = ''.join(c for c in v if not 0xD800 <= ord(c) <= 0xDFFF)
     for _ in range(50):   # un valor ya canonico cuesta una sola pasada
         n = _normalize_once(type, v)
         if n == v:

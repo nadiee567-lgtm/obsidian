@@ -56,6 +56,12 @@ capabilities. Every change ships with tests.
   (`PATH` rows), the HTML report ("Attack paths" + ATT&CK column) and `/api/v2/attack_paths`.
 
 ### Fixed
+- Import hardening (2nd review): hostile/corrupt files (non-dict rows, deep nesting, broken
+  deflate, encrypted zip) return 400 instead of 500; imported tags must look like tags
+  (`[a-z0-9:_-]`, <=40 chars, <=20 per entity) since they drive findings; the OBSIDIAN-JSON
+  path now drops malformed values (e.g. `-oG …`) and dangling relations. A node deleted
+  while a recon on it was running no longer reappears. Lone surrogates are stripped at
+  normalization (they crashed the id hash) and from XML exports.
 - Review findings: a dangling symlink in `~/.obsidian/plugins` crashed web + CLI at start
   (now skipped; symlinked plugins are refused); analyst-marked false positives no longer
   count toward `min_count` / `related`; `contains` works on lists of numbers; identity

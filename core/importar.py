@@ -36,6 +36,15 @@ _MTG_PRINCIPAL = ('fqdn', 'ipv4-address', 'ipv6-address', 'email', 'person.fulln
                   'cryptocurrency.address')
 
 
+_TAG = re.compile(r'[a-z0-9][a-z0-9:_-]{0,39}')
+
+
+def _tags_validos(tags) -> set:
+    """Un archivo importado es dato NO confiable: los tags disparan reglas y llegan al
+    reporte, asi que solo forma de tag real (corto, sin espacios/comas) y maximo 20."""
+    return set(sorted(t for t in (str(x).strip().lower() for x in tags) if _TAG.fullmatch(t))[:20])
+
+
 def _local(tag):
     return tag.rsplit('}', 1)[-1]
 
@@ -99,7 +108,7 @@ def _maltego_graphml(data: bytes, store: Store, st: Counter):
                 if v and v.strip():
                     props.setdefault(p.get('name', ''), v.strip())
         propio = props.pop('obsidian.type', None)      # export de OBSIDIAN: tipo exacto
-        tags = [t for t in props.pop('obsidian.tags', '').split(',') if t]
+        tags = _tags_validos(props.pop('obsidian.tags', '').split(','))
         valor = next((props[k] for k in _MTG_PRINCIPAL if k in props), None) \
             or next(iter(props.values()), '')
         kind = (propio if valid_type(propio or '') else None) or _MTG_TIPO.get(mtype) \
@@ -184,9 +193,12 @@ def _spiderfoot_filas(filas, store: Store, st: Counter):
     por_valor = {}
     pendientes = []   # (entidad, source_data) para relacionar al final
     for f in filas:
-        tipo = (f.get('type') or f.get('event_type') or '').strip().upper().replace(' ', '_')
-        data = f.get('data') or ''
-        fuente = (f.get('source') or f.get('source_data') or '').strip()
+        if not isinstance(f, dict):
+            st['saltadas'] += 1
+            continue
+        tipo = str(f.get('type') or f.get('event_type') or '').strip().upper().replace(' ', '_')
+        data = str(f.get('data') or '')
+        fuente = str(f.get('source') or f.get('source_data') or '').strip()
         fp = str(f.get('f/p', f.get('false_positive', '0'))).strip()
         if tipo in ('', 'ROOT') or fp in ('1', 'True', 'true'):
             st['saltadas'] += tipo != 'ROOT'
@@ -270,12 +282,21 @@ def importar(nombre: str, data: bytes) -> tuple[Store, dict]:
     else:
         d = json.loads(data.decode('utf-8', 'replace'))
         if isinstance(d, dict) and 'entities' in d:   # export JSON del propio OBSIDIAN
-            store = Store.from_dict(d)
+            crudo = Store.from_dict(d)
+            for e in crudo.entities:   # mismo filtro que el resto de entradas: valor bien formado
+                if e.well_formed() and not e.value.startswith('-'):
+                    e.tags = _tags_validos(e.tags)
+                    store.add(e)
+                else:
+                    st['saltadas'] += 1
+            for r in crudo.relations:
+                if store.get(r.source) and store.get(r.target):
+                    store.relate(r.source, r.target, r.label)
             st['entidades'], st['relaciones'] = len(store), len(store.relations)
             origen = 'obsidian'
         else:
-            _spiderfoot_filas([{k.lower(): v for k, v in r.items()} for r in (d if isinstance(d, list) else [d])],
-                              store, st)
+            _spiderfoot_filas([{str(k).lower(): v for k, v in r.items()} if isinstance(r, dict) else r
+                               for r in (d if isinstance(d, list) else [d])], store, st)
             origen = 'spiderfoot'
     desconocidos = {k[5:]: v for k, v in st.items() if k.startswith('tipo:')}
     return store, {'origen': origen, 'formato': fmt, 'entidades': st['entidades'],
