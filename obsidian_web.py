@@ -6,7 +6,7 @@ from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
 
-from core.config import HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
+from core.config import VERSION, HOME, HOME_INIT, CASES_DIR, STATIC_DIR, CASES_DB, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
 from core.validacion import (_validate,
                              _safe_target, _tool_arg_ok, _case_slug, _public_url,
                              _public_ip, pin_host)
@@ -1640,6 +1640,7 @@ def _status_data():
     except Exception:
         keys = []
     return {
+        'version': VERSION,
         'generado': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
         'transforms': {'total': total, 'por_tipo': por_tipo, 'con_key': sorted(set(con_key))},
         'herramientas': herramientas,

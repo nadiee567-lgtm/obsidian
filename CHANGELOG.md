@@ -6,6 +6,8 @@ to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
 Foundations pass ("cimientos"): fixing what a 4-agent audit found before adding new
 capabilities. Every change ships with tests.
 

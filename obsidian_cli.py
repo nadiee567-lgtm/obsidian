@@ -30,7 +30,7 @@ from core.reporte import generate_report
 from core import grafo
 from core.exportar import export_json, export_csv, export_obsidian_vault
 from core.workspaces import Manager
-from core.config import WORKSPACES_DIR, STATIC_DIR, VIS_FILE
+from core.config import VERSION, WORKSPACES_DIR, STATIC_DIR, VIS_FILE
 
 _gestor = Manager(WORKSPACES_DIR)
 
@@ -459,6 +459,7 @@ def cmd_workspaces(a):
 
 def build_parser():
     p = argparse.ArgumentParser(prog='obsidian', description='OBSIDIAN -- OSINT engine from the terminal')
+    p.add_argument('--version', action='version', version=f'OBSIDIAN {VERSION}')
     sub = p.add_subparsers(dest='cmd', required=True)
 
     s = sub.add_parser('transforms', help='list transforms of a type')
