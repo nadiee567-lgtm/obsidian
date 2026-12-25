@@ -41,6 +41,8 @@ class Transform:
     local: bool = False
     # escaneo ACTIVO (puertos, nuclei, rutas sensibles): el perfil pasivo lo salta
     activo: bool = False
+    # archivo del plugin de usuario que lo registro ('' = integrado)
+    plugin: str = ''
 
     def __post_init__(self):
         if not valid_type(self.input):
@@ -469,16 +471,39 @@ class Runner:
         return produced
 
 
-def load_plugins(directorio: str, strict: bool = False) -> list:
+def _escribible_por_otros(ruta: str) -> bool:
+    """True si alguien que no es el dueño del proceso puede modificar `ruta`:
+    cargar ese .py seria ejecutar codigo de otro usuario con nuestros permisos."""
+    import os
+    import stat
+    st = os.stat(ruta)
+    return bool(st.st_mode & (stat.S_IWGRP | stat.S_IWOTH)) or (hasattr(os, 'getuid') and st.st_uid != os.getuid())
+
+
+def load_plugins(directorio: str, strict: bool = False, errores: list | None = None,
+                 verificar_permisos: bool = False) -> list:
     """Imports each .py in `directorio` (which self-registers via @transform).
-    Extensible like Maltego's Transform Hub. Returns the loaded names."""
+    Extensible like Maltego's Transform Hub. Returns the loaded names.
+    errores: if given, collects (file, reason) for each plugin that did not load.
+    verificar_permisos: skip files/dir writable by other users (user plugin dir)."""
     import importlib.util
     import os
     import glob
     cargados = []
+    if verificar_permisos and os.path.isdir(directorio) and _escribible_por_otros(directorio):
+        msg = 'plugin directory is writable by other users -- not loading any plugin (chmod 700 it)'
+        log.warning("%s: %s", directorio, msg)
+        if errores is not None:
+            errores.append((directorio, msg))
+        return cargados
     for ruta in sorted(glob.glob(os.path.join(directorio, '*.py'))):
         base = os.path.splitext(os.path.basename(ruta))[0]
         if base.startswith('_'):
+            continue
+        if verificar_permisos and _escribible_por_otros(ruta):
+            log.warning("plugin %s omitido: escribible por otros usuarios (chmod 600)", base)
+            if errores is not None:
+                errores.append((os.path.basename(ruta), 'writable by other users -- skipped (chmod 600 it)'))
             continue
         try:
             spec = importlib.util.spec_from_file_location(f"obsidian_plugin_{base}", ruta)
@@ -493,6 +518,8 @@ def load_plugins(directorio: str, strict: bool = False) -> list:
             # A broken plugin is skipped LOUDLY, not fatal to the rest of the load.
             # (No sandboxing: local plugins are trusted by design, like Maltego's.)
             log.warning("plugin %s fallo al cargar: %s: %s", base, e.__class__.__name__, e)
+            if errores is not None:
+                errores.append((os.path.basename(ruta), f'{e.__class__.__name__}: {e}'))
             continue
         cargados.append(base)
     return cargados

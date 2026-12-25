@@ -21,6 +21,11 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **User plugins** in `~/.obsidian/plugins/*.py`: loaded after the built-ins (cannot replace
+  one), each transform marked with its file (`plugin` field in `/api/v2/transforms`),
+  failures listed with the reason (`/api/v2/plugins`, `obsidian plugins`). Files or a
+  directory writable by other users are refused. `obsidian plugin new NAME` writes the
+  template (`plantillas/plugin.py`, 0600 in a 0700 dir); guide in `docs/PLUGINS.md`.
 - **CLI parity**: `findings` (ATT&CK ids + attack paths, `--json`), `identities [--link N]`,
   `rules list|check|install` (install backs up the previous file to `.bak`),
   `monitor -w ws [--interval S] [--once]` (foreground / cron), and `export mtgx|stix|misp|graphml`.

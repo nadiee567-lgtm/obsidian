@@ -1409,12 +1409,39 @@ from core.transforms import load_plugins as _load_plugins
 _TRANSFORMS_INTEGRADOS = _load_plugins(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), 'obsidian_transforms'), strict=True)
 
+# plugins del usuario: despues de los integrados (no pueden pisarlos: nombre duplicado = no carga)
+USER_PLUGINS_DIR = os.path.join(CONFIG_DIR, 'plugins')
+_PLUGINS_FALLIDOS = []
+
+def _cargar_plugins_usuario():
+    antes = {t.name for t in REGISTRO.all_transforms()}
+    _PLUGINS_FALLIDOS.clear()
+    archivos = _load_plugins(USER_PLUGINS_DIR, errores=_PLUGINS_FALLIDOS, verificar_permisos=True) \
+        if os.path.isdir(USER_PLUGINS_DIR) else []
+    nuevos = [t for t in REGISTRO.all_transforms() if t.name not in antes]
+    for t in nuevos:
+        mod = getattr(t.fn, '__module__', '') or ''
+        t.plugin = mod.replace('obsidian_plugin_', '', 1) + '.py'
+    if nuevos:
+        log.info("user plugins: %d transform(s) from %s", len(nuevos), ', '.join(archivos))
+    return nuevos
+
+_cargar_plugins_usuario()
+
+
+@app.route('/api/v2/plugins')
+def api_v2_plugins():
+    """User plugins: where they live, what loaded, what failed and why."""
+    return jsonify({'dir': USER_PLUGINS_DIR,
+                    'loaded': [{'name': t.name, 'input': t.input, 'file': t.plugin}
+                               for t in REGISTRO.all_transforms() if t.plugin],
+                    'failed': [{'file': f, 'error': e} for f, e in _PLUGINS_FALLIDOS]})
 
 @app.route('/api/v2/transforms/<type>')
 def api_v2_transforms(type):
     """Transforms that apply to an entity type (step 35)."""
     ts = [{'name': t.name, 'outputs': list(t.outputs),
-           'requires_key': t.requires_key, 'description': t.description}
+           'requires_key': t.requires_key, 'description': t.description, 'plugin': t.plugin}
           for t in REGISTRO.applicable(type)]
     return jsonify({'type': type, 'transforms': ts})
 

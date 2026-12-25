@@ -384,6 +384,39 @@ def cmd_monitor(a):
         return 0
 
 
+def cmd_plugins(a):
+    """User plugins: loaded transforms and failures (with the reason)."""
+    print(f"plugin dir: {W.USER_PLUGINS_DIR}")
+    cargados = [t for t in REGISTRO.all_transforms() if t.plugin]
+    for t in cargados:
+        print(f"  ✓ {t.name:28} {t.input:10} ({t.plugin})")
+    for f, e in W._PLUGINS_FALLIDOS:
+        print(f"  ✗ {f}: {e}")
+    if not cargados and not W._PLUGINS_FALLIDOS:
+        print("  (none) -- create one with: obsidian plugin new NAME")
+    return 1 if W._PLUGINS_FALLIDOS else 0
+
+
+def cmd_plugin_new(a):
+    import re
+    if not re.fullmatch(r'[a-z][a-z0-9_]{2,40}', a.name):
+        return _err("name: lowercase letters, digits, _ (3-41 chars), starting with a letter")
+    if REGISTRO.by_name(a.name):
+        return _err(f"a transform named {a.name!r} already exists")
+    destino = os.path.join(W.USER_PLUGINS_DIR, a.name + '.py')
+    if os.path.exists(destino):
+        return _err(f"{destino} already exists -- not overwriting")
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plantillas', 'plugin.py'), encoding='utf-8') as f:
+        texto = f.read().replace('__NOMBRE__', a.name)
+    os.makedirs(W.USER_PLUGINS_DIR, mode=0o700, exist_ok=True)
+    os.chmod(W.USER_PLUGINS_DIR, 0o700)
+    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(texto)
+    print(f"✓ {destino}\n  edit it (docs/PLUGINS.md), then: obsidian plugins")
+    return 0
+
+
 def cmd_workspaces(a):
     ws = _gestor.list_ws()
     if not ws:
@@ -459,6 +492,14 @@ def build_parser():
     s.add_argument('--interval', type=int, default=600, help='seconds between cycles (min 30)')
     s.add_argument('--once', action='store_true', help='one cycle and exit (cron-friendly)')
     s.set_defaults(fn=cmd_monitor)
+
+    s = sub.add_parser('plugins', help='user plugins (~/.obsidian/plugins): loaded and failed')
+    s.set_defaults(fn=cmd_plugins)
+
+    s = sub.add_parser('plugin', help='plugin tools: new NAME')
+    s.add_argument('accion', choices=['new'])
+    s.add_argument('name')
+    s.set_defaults(fn=cmd_plugin_new)
 
     s = sub.add_parser('workspaces', help='list the workspaces')
     s.set_defaults(fn=cmd_workspaces)

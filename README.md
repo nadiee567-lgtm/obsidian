@@ -356,8 +356,12 @@ def dns_a(entity, ctx):
 ```
 
 If a transform crashes mid-run, the engine isolates the failure and returns whatever
-it managed to emit — one broken source never takes down a case. External plugins load
-from a directory without touching the core.
+it managed to emit — one broken source never takes down a case.
+
+**Your own transforms, no fork needed:** `python obsidian_cli.py plugin new my_source`
+writes a ready-to-edit plugin to `~/.obsidian/plugins/`; `python obsidian_cli.py plugins`
+shows what loaded and why anything failed. Contract, flags and safety rules:
+[docs/PLUGINS.md](docs/PLUGINS.md).
 
 ---
 
