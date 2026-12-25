@@ -59,14 +59,6 @@ def test_c1_email_limpio_no_es_stealer(monkeypatch):
     assert run('stealer_hudsonrock', 'email', 'a@b.com').status == 'error'
 
 
-def test_c2_stealer_domain_lee_la_raiz(monkeypatch):
-    _get(monkeypatch, {'employees': 343, 'users': 2764827, 'data': {'employees_urls': []}})
-    r = run('stealer_domain', 'domain', 'github.com')
-    assert 'stealer-exposed' in r.e.tags and r.e.properties['stealer_employees'] == 343
-    _get(monkeypatch, {'data': {}})
-    assert run('stealer_domain', 'domain', 'github.com').status == 'error'
-
-
 def test_c3_ransomwhere_caido_no_es_limpia_ni_se_cachea(monkeypatch):
     monkeypatch.setattr(ob, '_RANSOM', {'addrs': None, 'ts': 0})
     for resp in (R({'message': 'Missing Authentication Token'}, 403), R({'result': []})):
@@ -231,7 +223,6 @@ def test_w7_dmarc_heredado_del_dominio_organizacional(monkeypatch):
 @pytest.mark.parametrize('nombre,data', [
     ('crtsh', [{'name_value': 'notx.com\na.x.com'}]),
     ('ct_certspotter', [{'dns_names': ['notx.com', 'a.x.com']}]),
-    ('anubis_subdomains', ['notx.com', 'a.x.com']),
     ('wayback', [['original'], ['http://notx.com/'], ['http://a.x.com/']])])
 def test_w8_sufijo_exige_punto(monkeypatch, nombre, data):
     # el snapshot de wayback pide un dict; la lista cae en su except best-effort
@@ -251,7 +242,7 @@ def test_w9_retry_after_del_servidor_tiene_tope():
 
 @pytest.mark.parametrize('nombre,tipo,valor', [
     ('wayback', 'domain', 'x.com'), ('wayback_urls', 'domain', 'x.com'), ('asn_netblocks', 'asn', 'AS1'),
-    ('otx_passivedns', 'domain', 'x.com'), ('anubis_subdomains', 'domain', 'x.com'),
+    ('otx_passivedns', 'domain', 'x.com'),
     ('ct_certspotter', 'domain', 'x.com'), ('ripe_netinfo', 'ip', '1.2.3.4'), ('dnstwister', 'domain', 'x.com'),
     ('tx_graph', 'wallet', BTC), ('cluster_wallets', 'wallet', BTC), ('rdap', 'domain', 'x.com'),
     ('ip_rdap', 'ip', '1.2.3.4'), ('gravatar', 'email', 'a@b.com'), ('github_user', 'user', 'u'),

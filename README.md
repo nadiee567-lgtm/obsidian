@@ -10,9 +10,9 @@
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-677%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-675%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
-![Transforms](https://img.shields.io/badge/transforms-136-orange)
+![Transforms](https://img.shields.io/badge/transforms-134-orange)
 
 OBSIDIAN takes two ideas that already work — Maltego's model (entities you expand
 with transforms into a graph) and SpiderFoot's (typed events feeding a correlation
@@ -76,7 +76,7 @@ username, wallet, and 18 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
-**Transform engine — 136 of them.** DNS, RDAP, Certificate Transparency, subdomain
+**Transform engine — 134 of them.** DNS, RDAP, Certificate Transparency, subdomain
 enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**, **Anubis**), **passive DNS
 (AlienVault OTX)**, **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
@@ -407,7 +407,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 677 tests
+python -m pytest -q       # 675 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads

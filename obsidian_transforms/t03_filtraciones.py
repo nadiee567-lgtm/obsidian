@@ -179,25 +179,6 @@ def _t_pastes(entity, ctx):
         for sitio in ('pastebin.com', 'ghostbin.com', 'rentry.co', 'justpaste.it')]
 
 
-@transform(input='domain', outputs=(), name='stealer_domain',
-           description='Domain exposure in stealer logs (infected employees/users, HudsonRock keyless) (F10 step 132)')
-def _t_stealer_domain(entity, ctx):
-    # H4: un no-200 de HudsonRock es fallo de fuente -> 'error', no "0 infectados".
-    r = W.SESSION.get('https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-domain',
-                    params={'domain': entity.value}, timeout=10)
-    if r.status_code != 200:
-        raise RuntimeError(f'HudsonRock HTTP {r.status_code} -- no pudimos comprobar')
-    d = r.json() or {}
-    # los conteos van en la raiz; `data` solo trae listas de URLs
-    if 'employees' not in d or 'users' not in d:
-        raise RuntimeError('HudsonRock: respuesta 200 sin employees/users')
-    emp, usr = d['employees'], d['users']
-    if emp or usr:
-        entity.properties['stealer_employees'] = emp
-        entity.properties['stealer_users'] = usr
-        entity.tag('stealer-exposed')
-
-
 @transform(input='email', outputs=(), name='email_spoofable',
            description='Spoofing risk of the email domain: SPF policy + DMARC enforcement')
 def _t_email_spoofable(entity, ctx):

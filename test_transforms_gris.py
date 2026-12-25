@@ -211,15 +211,6 @@ def test_breaches_agregador_fuente_responde_vacio_es_empty(monkeypatch):
     assert status == 'empty' and prod == []
 
 
-def test_stealer_domain_http_malo_es_error(monkeypatch):
-    from core.transforms import REGISTRO, run_with_status
-    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(status_code=500))
-    store = Store()
-    e = store.create('domain', 'ejemplo.com')
-    prod, status, err = run_with_status(REGISTRO.by_name('stealer_domain'), e, store)
-    assert status == 'error' and '500' in err
-
-
 def test_otx_passivedns(monkeypatch):
     data = {'passive_dns': [{'address': '1.2.3.4'}, {'address': '5.6.7.8'}, {'address': 'bad'}]}
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(data=data))
@@ -228,16 +219,6 @@ def test_otx_passivedns(monkeypatch):
     prod = run_by_name('otx_passivedns', e, store)
     assert {p.value for p in prod} == {'1.2.3.4', '5.6.7.8'}
     assert all(p.type == 'ip' for p in prod)
-
-
-def test_anubis_subdomains(monkeypatch):
-    data = ['a.ejemplo.com', 'b.ejemplo.com', 'ejemplo.com', 'otro.com']
-    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: _Resp(data=data))
-    store = Store()
-    e = store.create('domain', 'ejemplo.com')
-    prod = run_by_name('anubis_subdomains', e, store)
-    assert {p.value for p in prod} == {'a.ejemplo.com', 'b.ejemplo.com'}  # apex + otro.com excluded
-    assert all(p.type == 'subdomain' for p in prod)
 
 
 def test_deep_scan(monkeypatch):
@@ -602,7 +583,7 @@ def test_fuente_caida_es_error(monkeypatch):
     def boom(*a, **k):
         raise ConnectionError('503')
     monkeypatch.setattr(ob.SESSION, 'get', boom)
-    for nombre in ('wayback', 'otx_passivedns', 'anubis_subdomains'):
+    for nombre in ('wayback', 'otx_passivedns'):
         _, status, _err = run_with_status(REGISTRO.by_name(nombre), Entity(type='domain', value='example.com'), Store())
         assert status == 'error', nombre
 

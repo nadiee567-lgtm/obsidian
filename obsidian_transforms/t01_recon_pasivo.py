@@ -330,20 +330,23 @@ def _t_reverse_ip(entity, ctx):
             break
 
 
-@transform(input='domain', outputs=('ip',), name='otx_passivedns',
-           description='Passive DNS: IPs this domain resolved to over time (AlienVault OTX, keyless)')
+@transform(input='domain', outputs=('ip',), name='otx_passivedns', requires_key=True,
+           description='Passive DNS: IPs this domain resolved to over time (AlienVault OTX, free key)')
 def _t_otx_passivedns(entity, ctx):
+    # OTX cerro el acceso anonimo (403 a todo): con la key gratis (vault 'otx') sigue
+    key = W._rotating_key('otx') or os.environ.get('OTX_API_KEY', '')
     try:
         r = W.SESSION.get(
             f'https://otx.alienvault.com/api/v1/indicators/domain/{entity.value}/passive_dns',
-            timeout=15)
-        if r.status_code in (401, 403):
-            raise RuntimeError(f'OTX HTTP {r.status_code}: ahora pide API key -- no pudimos comprobar')
-        if r.status_code != 200:
-            raise RuntimeError(f'HTTP {r.status_code}')
-        data = r.json()
+            headers={'X-OTX-API-KEY': key} if key else None, timeout=15)
     except Exception as _e:
-        raise RuntimeError(f'otx_passivedns unavailable: {_e} -- no pudimos comprobar') from _e
+        raise RuntimeError(f'OTX: {type(_e).__name__} -- no pudimos comprobar') from None
+    if r.status_code in (401, 403):
+        raise RuntimeError(f'OTX HTTP {r.status_code}: ' + ('key rechazada' if key else 'requiere OTX_API_KEY (free)')
+                           + ' -- no pudimos comprobar')
+    if r.status_code != 200:
+        raise RuntimeError(f'OTX HTTP {r.status_code} -- no pudimos comprobar')
+    data = r.json()
     seen = set()
     for rec in ((data.get('passive_dns') or []) if isinstance(data, dict) else []):
         ip = str(rec.get('address') or '').strip()
@@ -351,20 +354,6 @@ def _t_otx_passivedns(entity, ctx):
             seen.add(ip)
             ctx.emit('ip', ip, label='passive DNS (historical A)')
             if len(seen) >= 200:
-                break
-
-
-@transform(input='domain', outputs=('subdomain',), name='anubis_subdomains',
-           description='Subdomains from the Anubis DB (jldc.me, keyless)')
-def _t_anubis_subdomains(entity, ctx):
-    data = W._get_json('Anubis', f'https://jldc.me/anubis/subdomains/{entity.value}', timeout=12)
-    seen = set()
-    for s in (data if isinstance(data, list) else []):
-        s = str(s).strip().lower().lstrip('*.')
-        if s.endswith('.' + entity.value) and s not in seen:
-            seen.add(s)
-            ctx.emit('subdomain', s, label='subdomain (anubis)')
-            if len(seen) >= 300:
                 break
 
 

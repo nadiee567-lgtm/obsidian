@@ -1656,7 +1656,7 @@ def _recon_params(d):
         return None, _error(f'malformed value for {type}', 400)
     try:
         prof = int(d.get('profundidad', 1))
-        pres = int(d.get('presupuesto', 40))
+        pres = int(d.get('presupuesto', 80))
     except (TypeError, ValueError):
         return None, _error('profundidad/presupuesto must be integers', 400)
     return {'type': type, 'value': value, 'con_keys': bool(d.get('con_keys')),
@@ -2095,13 +2095,13 @@ def api_v2_opsec_perfil():
 _PLAYBOOKS = [
     {'name': 'external_recon', 'input': 'domain',
      'description': 'Full external footprint: subdomains, DNS, IPs, tech, CVEs + exploit intel',
-     'steps': ['crtsh', 'ct_certspotter', 'subdomains_ht', 'rapiddns', 'anubis_subdomains',
-               'otx_passivedns', 'dns_a', 'dns_mx', 'dns_ns', 'rdap', 'http_probe', 'tech',
+     'steps': ['crtsh', 'ct_certspotter', 'subdomains_ht', 'rapiddns',
+               'dns_a', 'dns_mx', 'dns_ns', 'rdap', 'http_probe', 'tech',
                'cve_lookup', 'cve_intel', 'geo_ip', 'reverse_ip', 'ports', 'ssl', 'takeover',
                'wayback_urls']},
     {'name': 'attack_surface', 'input': 'domain',
      'description': 'Offensive surface: subdomains, exposed files & secrets, ports, vulns',
-     'steps': ['subdomains_ht', 'rapiddns', 'anubis_subdomains', 'http_probe', 'wayback_urls',
+     'steps': ['subdomains_ht', 'rapiddns', 'http_probe', 'wayback_urls',
                'exposed_files', 'secret_scan', 'ports', 'deep_scan', 'nuclei', 'tech',
                'cve_lookup', 'cve_intel', 'takeover']},
     {'name': 'ip_recon', 'input': 'ip',

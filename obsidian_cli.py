@@ -284,7 +284,7 @@ def build_parser():
     s.add_argument('--activo', action='store_true',
                    help='also run active scans (nmap, nuclei, sensitive paths) -- only on targets you are authorized to test')
     s.add_argument('--depth', type=int, default=1, help='chain recon N hops over new in-scope entities (1-4)')
-    s.add_argument('--budget', type=int, default=40, help='max transforms in total (default 40)')
+    s.add_argument('--budget', type=int, default=80, help='max transforms in total (default 80)')
     s.set_defaults(fn=cmd_recon)
 
     s = sub.add_parser('insights', help='what the graph says: convergences, hubs, next moves')

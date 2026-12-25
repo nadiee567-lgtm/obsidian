@@ -346,6 +346,7 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
 # tipos que el recon encadenado sigue: los demas (port, cve, tech, country...) son hojas
 _SIGUE_HOST = ('domain', 'subdomain', 'url', 'email', 'ip')
 _SIGUE_IDENTIDAD = ('user', 'email')
+_PRIORIDAD = {'domain': 0, 'subdomain': 1, 'ip': 2, 'email': 3, 'user': 4, 'url': 8}
 # proveedores de correo masivo: seguir @gmail.com seria hacer recon de Google
 FREEMAIL = frozenset("""gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com
 ymail.com icloud.com me.com mac.com aol.com proton.me protonmail.com gmx.com gmx.net mail.com
@@ -384,7 +385,7 @@ def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
     return e.type != 'email' or e.value.rpartition('@')[2] in FREEMAIL or not raiz
 
 
-def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, presupuesto: int = 40,
+def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, presupuesto: int = 80,
                   con_keys: bool = False, pasivo: bool = True, lock=None, on_progreso=None,
                   on_salto=None, task_timeout: float = 90) -> dict:
     """Recon que se encadena solo (lo que SpiderFoot hace por eventos): salto 1 =
@@ -418,7 +419,9 @@ def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, pre
         with ctx:
             nuevas = [x for x in store.entities if x.id not in antes]
         saltos.append({'salto': n, 'frontera': len(frontera), 'transforms': len(tasks), 'nuevas': len(nuevas)})
-        frontera = [x for x in nuevas if x.id not in vistos and en_alcance(seed, x, pasivo)]
+        # con presupuesto escaso, primero hosts (abren mas superficie) y al final las URLs
+        frontera = sorted((x for x in nuevas if x.id not in vistos and en_alcance(seed, x, pasivo)),
+                          key=lambda x: _PRIORIDAD.get(x.type, 9))
         vistos |= {x.id for x in frontera}
         if gastado >= presupuesto or not frontera:
             break

@@ -96,21 +96,6 @@ class _RjD:
         return self._d
 
 
-def test_stealer_domain(monkeypatch):
-    monkeypatch.setattr(ob.SESSION, 'get',
-                        lambda *a, **k: _RjD({'employees': 12, 'users': 340, 'data': {'employees_urls': []}}))
-    _, e = _run_one('stealer_domain', 'domain', 'acme.com')
-    assert 'stealer-exposed' in e.tags
-    assert e.properties.get('stealer_employees') == 12 and e.properties.get('stealer_users') == 340
-
-
-def test_stealer_domain_clean(monkeypatch):
-    monkeypatch.setattr(ob.SESSION, 'get',
-                        lambda *a, **k: _RjD({'employees': 0, 'users': 0, 'data': {}}))
-    _, e = _run_one('stealer_domain', 'domain', 'acme.com')
-    assert 'stealer-exposed' not in e.tags
-
-
 def test_pastes_solo_dorks():
     """psbdmp.ws ya no existe: solo quedan los dorks, y nunca como nodos del grafo."""
     prod, e = _run_one('pastes', 'email', 'a@b.com')

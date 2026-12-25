@@ -98,9 +98,34 @@ def test_api_recon_pasivo_por_defecto(monkeypatch):
     with c.session_transaction() as ses:
         ses['auth'] = True
     r = c.post('/api/v2/recon', json={'type': 'domain', 'value': 'example.com'})
-    assert r.status_code == 200 and visto == {'prof': 1, 'pres': 40, 'pasivo': True}
+    assert r.status_code == 200 and visto == {'prof': 1, 'pres': 80, 'pasivo': True}
     c.post('/api/v2/recon', json={'type': 'domain', 'value': 'example.com', 'activo': True,
                                   'profundidad': 9, 'presupuesto': 5})
     assert visto == {'prof': 4, 'pres': 5, 'pasivo': False}
     assert c.post('/api/v2/recon', json={'type': 'domain', 'value': 'example.com',
                                          'profundidad': 'x'}).status_code == 400
+
+
+def test_frontera_prioriza_hosts_sobre_urls(monkeypatch):
+    orden = []
+
+    def semilla(e, ctx):
+        ctx.emit('url', 'https://example.com/a')
+        ctx.emit('subdomain', 'z.example.com')
+
+    def sobre_url(e, ctx):
+        orden.append('url')
+
+    def sobre_sub(e, ctx):
+        orden.append('sub')
+    ts = [Transform('_p_seed', 'domain', (), semilla), Transform('_p_url', 'url', (), sobre_url),
+          Transform('_p_sub', 'subdomain', (), sobre_sub)]
+    monkeypatch.setattr(REGISTRO, 'applicable', lambda t: [x for x in ts if x.input == t])
+    for t in ts:
+        REGISTRO._by_name[t.name] = t
+    try:
+        run_recursivo(Store(), 'domain', 'example.com', profundidad=2, presupuesto=2)
+    finally:
+        for t in ts:
+            REGISTRO._by_name.pop(t.name, None)
+    assert orden == ['sub']

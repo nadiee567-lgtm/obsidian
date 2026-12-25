@@ -191,7 +191,7 @@ def test_transforms_integrados_cargados_desde_el_paquete():
             isinstance(d, ast.Call) and getattr(d.func, 'id', '') == 'transform' for d in n.decorator_list))
     archivos = sorted((raiz / 'obsidian_transforms').glob('t[0-9][0-9]_*.py'))
     assert [p.stem for p in archivos] == sorted(ob._TRANSFORMS_INTEGRADOS)   # todos cargaron
-    assert sum(n_transforms(p) for p in archivos) == 136   # 114 + 22 de paridad SpiderFoot (t10)
+    assert sum(n_transforms(p) for p in archivos) == 134   # 114 + 22 de paridad SpiderFoot (t10) - anubis y stealer_domain (servicios cerrados)
     assert n_transforms(raiz / 'obsidian_web.py') == 0                        # nada quedo en el monolito
 
 
