@@ -171,6 +171,7 @@
   #lote{display:none;gap:.4rem;flex-wrap:wrap;align-items:center;margin-top:.5rem;font-family:var(--mono);font-size:.74rem;color:var(--amber)}
   #lote button{font-size:.7rem;padding:.25rem .5rem}
   .gtools select{font-size:.72rem;padding:.35rem .4rem} .gtools button[aria-pressed="true"]{border-color:var(--blue);color:var(--blue)}
+  #selLang{float:right;font-size:.72rem;padding:.3rem .5rem}
   .cajasel{position:absolute;border:1px dashed var(--blue);background:rgba(122,162,247,.12);pointer-events:none;z-index:5}
   #grafo.modorect{cursor:crosshair}
   #diff .cerrar,#triage .cerrar{float:right;cursor:pointer;color:var(--muted);font-family:var(--mono)}
@@ -328,7 +329,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1><span class="sq"></span> OBSIDIAN · engine v2</h1>
+  <h1><span class="sq"></span> OBSIDIAN · engine v2
+    <select id="selLang" aria-label="language" title="language"><option value="en">English</option><option value="es">Español</option></select></h1>
   <div class="sub">typed interactive graph · right-click a node → transforms · tools in the dock ◀ · <a href="/v2/status">system status</a></div>
   <div id="dock"></div>
   <div id="keys"></div>
@@ -514,7 +516,20 @@
 </div>
 <div id="ctx"></div>
 
+<script src="/v2/es.js"></script>
 <script>
+// ── idioma: el codigo esta en ingles; ES (web/es.js) traduce solo textos de la interfaz.
+// _t() recibe literales, nunca datos del caso: un dominio llamado "report" se queda como esta.
+const LANG=localStorage.getItem('lang')||((navigator.language||'').startsWith('es')?'es':'en');
+document.documentElement.lang=LANG;
+const _t=s=>{ if(LANG!=='es'||!s) return s; const k=String(s).trim(), v=k&&Object.hasOwn(ES,k)?ES[k]:null; return v===null?s:String(s).replace(k,()=>v); };
+if(LANG==='es'){   // el HTML fijo se traduce una vez, antes de que entre cualquier dato
+  const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT); let n;
+  while((n=w.nextNode())) if(n.parentElement.tagName!=='SCRIPT') n.data=_t(n.data);
+  document.querySelectorAll('[title],[placeholder],[aria-label]').forEach(e=>['title','placeholder','aria-label'].forEach(a=>{ if(e.hasAttribute(a)) e.setAttribute(a,_t(e.getAttribute(a))); }));
+}
+document.getElementById('selLang').value=LANG;
+document.getElementById('selLang').onchange=e=>{ localStorage.setItem('lang',e.target.value); location.reload(); };
 const COLOR={target:'#a98b62',domain:'#6f8aa8',subdomain:'#89a0b5',ip:'#a86a70',email:'#7d9a78',
   user:'#a98b62',phone:'#9a8a72',person:'#b0956a',org:'#8a7fa0',url:'#6f9298',port:'#7a808c',
   hash:'#9a7ecc',cve:'#f7768e',bucket:'#d9564b',credential:'#f7768e',asn:'#7a85b0',country:'#7a85b0',
@@ -555,17 +570,17 @@ const ICO={
   key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>'
 };
 const DOCK=[
-  ['btnSearch','search','search cases / Shodan'],['btnMap','map','map'],['btnToolsDock','tools','tools (distros)'],['sep'],
+  ['btnSearch','search',_t('search cases / Shodan')],['btnMap','map','map'],['btnToolsDock','tools',_t('tools (distros)')],['sep'],
   ['btnBrief','brief','briefing'],['btnStats','stats','stats'],['sep'],
   ['btnPlaybooks','play','playbooks'],['btnRepeater','zap','repeater'],['btnDiff','diff','diff'],['btnTriage','grid','triage'],['sep'],
-  ['btnOpsec','shield','OPSEC'],['btnTerminal','term','terminal'],['btnMsf','target','metasploit'],['btnKeys','key','API keys']
+  ['btnOpsec','shield','OPSEC'],['btnTerminal','term','terminal'],['btnMsf','target','metasploit'],['btnKeys','key',_t('API keys')]
 ];
 function buildDock(){
   const d=$('#dock'); if(!d) return;
-  d.setAttribute('role','toolbar'); d.setAttribute('aria-label','panels');
+  d.setAttribute('role','toolbar'); d.setAttribute('aria-label',_t('panels'));
   DOCK.forEach(row=>{
     if(row[0]==='sep'){ const s=el('div','docksep'); s.setAttribute('aria-hidden','true'); d.appendChild(s); return; }
-    const [id,icon,tip]=row; const b=el('button','dockbtn'); b.id=id; b.type='button';
+    const [id,icon]=row, tip=_t(row[2]); const b=el('button','dockbtn'); b.id=id; b.type='button';
     b.setAttribute('aria-label',tip); b.title=tip;
     b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+ICO[icon]+'</svg>'
       +'<span class="tip" aria-hidden="true">'+esc(tip)+'</span><span class="lbl" aria-hidden="true">'+esc(tip.split(' ')[0])+'</span>';
@@ -583,7 +598,7 @@ function a11yPatch(root){
   root.querySelectorAll('input:not([aria-label]),select:not([aria-label]),textarea:not([aria-label])').forEach(n=>{
     const nm=n.getAttribute('placeholder')||n.title||n.name||n.id; if(nm) n.setAttribute('aria-label',nm); });
   root.querySelectorAll('.cerrar:not([role])').forEach(n=>{
-    n.setAttribute('role','button'); n.tabIndex=0; n.setAttribute('aria-label','close'); });
+    n.setAttribute('role','button'); n.tabIndex=0; n.setAttribute('aria-label',_t('close')); });
 }
 document.addEventListener('keydown',e=>{
   const t=e.target; if(!(t instanceof Element)) return;
@@ -644,8 +659,8 @@ function esc(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 // pide JSON al server; si la respuesta no es OK lanza Error con el texto del server (un fallo nunca pasa por exito)
 async function api(url,opts){
   const r=await fetch(url,opts); let d=null; try{ d=await r.json(); }catch(_){}
-  if(!r.ok) throw new Error((d&&d.error)||'HTTP '+r.status);
-  if(!d) throw new Error('invalid response from server');
+  if(!r.ok) throw new Error((d&&_t(d.error))||'HTTP '+r.status);
+  if(!d) throw new Error(_t('invalid response from server'));
   return d;
 }
 const jsonOpts=(body,method='POST')=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -656,7 +671,7 @@ const firmaEnt=e=>JSON.stringify(e,(k,v)=>k==='nota'?undefined:v);   // sin la n
 async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dicho en el status)
   const turno=++_pgPedido; let g;
   try{ g=await api('/api/v2/grafo'); }
-  catch(e){ if(turno>_pgPintado) setStatus('graph not loaded: '+e.message,'err'); return false; }
+  catch(e){ if(turno>_pgPintado) setStatus(_t('graph not loaded: ')+e.message,'err'); return false; }
   if(turno<_pgPintado) return true;
   _pgPintado=turno;
   if($('#status').textContent.startsWith('graph not loaded')) setStatus('');
@@ -674,7 +689,7 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
       tipoNodo:e.type,hoja:(grado[e.id]||0)<=1,...cerca[e.id]};
     if(e.tags&&e.tags.length) nodo.color.border=SEVCOLOR.critical;   // highlight entities that have tags
     if(e.tags&&(e.tags.includes('no-dns')||e.tags.includes('wildcard'))){   // nombre que ya no existe: atenuado
-      nodo.opacity=0.3; nodo.color.border='#0b0d12'; nodo.title+=' (does not resolve)'; }
+      nodo.opacity=0.3; nodo.color.border='#0b0d12'; nodo.title+=_t(' (does not resolve)'); }
     nodo.hidden=tiposOcultos.has(e.type);
     return nodo;
   }));
@@ -714,12 +729,12 @@ function buscarNodo(){
   const q=$('#buscar').value.trim().toLowerCase(); if(!q) return;
   const hit=Object.values(entMap).find(e=>e.value.toLowerCase().includes(q));
   if(hit){ irA(hit.id); setStatus('↳ '+hit.value); }
-  else setStatus('no encontrado: '+q,'err');
+  else setStatus(_t('not found: ')+q,'err');
 }
 function exportarPNG(){
   try{ const cv=network.canvas.frame.canvas; const a=el('a');
     a.href=cv.toDataURL('image/png'); a.download='obsidian-grafo.png'; a.click(); }
-  catch(e){ setStatus('no se pudo exportar: '+e.message,'err'); }
+  catch(e){ setStatus(_t('could not export: ')+e.message,'err'); }
 }
 function irA(id){ if(!entMap[id])return; seleccionar([id]); if(!_tabla) network.focus(id,{scale:1.2,animation:true}); mostrarDetalle(id); }
 function filaEnt(x,extra){
@@ -734,28 +749,28 @@ async function insights(silencioso){
   const sec=(tit,lista,fn)=>{ const h=el('div','modtit'); h.textContent=tit+' · '+lista.length; box.appendChild(h);
     if(!lista.length){ const v=el('div','vacio'); v.textContent='—'; box.appendChild(v); }
     lista.forEach(x=>box.appendChild(fn(x))); };
-  sec('CONVERGENCE (same datum from 2+ sources)',d.convergencias,x=>{
+  sec(_t('CONVERGENCE (same datum from 2+ sources)'),d.convergencias,x=>{
     const r=filaEnt(x,'← '+x.desde.map(p=>p.value).join(', '));
     r.onclick=()=>{ const ids=[x.id,...x.desde.map(p=>p.id)]; seleccionar(ids,true); mostrarDetalle(x.id); };
     return r; });
-  let ids=[]; try{ ids=(await api('/api/v2/identities')).grupos; }catch(e){ ids=[]; setStatus('identities not loaded: '+e.message,'err'); }
-  sec('IDENTITIES (probably the same person)',ids,g=>{
+  let ids=[]; try{ ids=(await api('/api/v2/identities')).grupos; }catch(e){ ids=[]; setStatus(_t('identities not loaded: ')+e.message,'err'); }
+  sec(_t('IDENTITIES (probably the same person)'),ids,g=>{
     const r=el('div','kv'); r.style.cursor='pointer'; r.title=g.evidencia.join('\n');
     r.innerHTML='<b>'+Math.round(g.confianza*100)+'%</b> '+g.miembros.map(m=>esc(m.type)+':'+esc(m.value)).join(' · ');
     r.onclick=()=>{ seleccionar(g.ids,true); };
-    const b=el('button','tagbtn'); b.textContent='▶ link'; b.style.marginLeft='.4rem';
+    const b=el('button','tagbtn'); b.textContent=_t('▶ link'); b.style.marginLeft='.4rem';
     b.onclick=async ev=>{ ev.stopPropagation();
       try{ const x=await api('/api/v2/identities/link',jsonOpts({ids:g.ids}));
-        setStatus('✓ '+x.enlaces+' links under '+x.valor); await pintarGrafo(); insights(true); }
-      catch(e){ setStatus('link failed: '+e.message,'err'); } };
+        setStatus('✓ '+x.enlaces+_t(' links under ')+x.valor); await pintarGrafo(); insights(true); }
+      catch(e){ setStatus(_t('link failed: ')+e.message,'err'); } };
     r.appendChild(b); return r; });
-  sec('HUBS (most connected)',d.hubs,x=>filaEnt(x,x.grado+' links'));
-  sec('NEXT MOVES (never pivoted, has modules)',d.sin_explorar,x=>{
-    const r=filaEnt(x,x.modulos+' modules');
+  sec(_t('HUBS (most connected)'),d.hubs,x=>filaEnt(x,x.grado+_t(' links')));
+  sec(_t('NEXT MOVES (never pivoted, has modules)'),d.sin_explorar,x=>{
+    const r=filaEnt(x,x.modulos+_t(' modules'));
     const b=el('button','tagbtn'); b.textContent='▶ recon'; b.style.marginLeft='.4rem';
     b.onclick=ev=>{ ev.stopPropagation(); reconNodo(x.type,x.value); }; r.appendChild(b); return r; });
-  if(d.total_islas>1) sec('ISLANDS (disconnected groups)',d.islas,x=>filaEnt(x.ejemplo,x.tamano+' nodes'));
-  if(!silencioso) setStatus('insights: '+d.convergencias.length+' convergences, '+d.sin_explorar.length+' unexplored');
+  if(d.total_islas>1) sec(_t('ISLANDS (disconnected groups)'),d.islas,x=>filaEnt(x.ejemplo,x.tamano+_t(' nodes')));
+  if(!silencioso) setStatus(_t('insights: ')+d.convergencias.length+_t(' convergences, ')+d.sin_explorar.length+_t(' unexplored'));
 }
 
 async function reconNodo(type,value){
@@ -763,49 +778,49 @@ async function reconNodo(type,value){
   const contacto=localStorage.getItem('reconContacto')==='1';   // visitas ligeras al objetivo (HTTP/TLS)
   const profundidad=+(localStorage.getItem('reconSaltos')||'2');   // recon encadenado (saltos)
   let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value,pasivo,contacto,profundidad}))).job_id; }
-  catch(e){ setStatus('recon not started: '+e.message,'err'); return; }
-  if(!job){ setStatus('recon not started','err'); return; }
+  catch(e){ setStatus(_t('recon not started: ')+e.message,'err'); return; }
+  if(!job){ setStatus(_t('recon not started'),'err'); return; }
   setStatus('recon '+value+' …','run');
   const es=new EventSource(conCaso('/api/v2/task/'+job+'/stream')); let fallos=0, ultimo=0;
   let salto=1;
   es.onmessage=async m=>{ const ev=JSON.parse(m.data);
-    if(ev.type==='salto'){ salto=ev.salto; setStatus('recon '+value+' · hop '+salto+': 0/'+ev.total,'run'); }
-    if(ev.type==='inicio'&&!ev.total) setStatus('recon '+value+': nothing to run','err');
+    if(ev.type==='salto'){ salto=ev.salto; setStatus('recon '+value+_t(' · hop ')+salto+': 0/'+ev.total,'run'); }
+    if(ev.type==='inicio'&&!ev.total) setStatus('recon '+value+_t(': nothing to run'),'err');
     if(ev.type==='progreso'){ if(ev.status==='error') fallos++;
-      setStatus('recon '+value+' · hop '+salto+': '+ev.hechas+'/'+ev.total+' · '+ev.entities+' entities'+(fallos?' · '+fallos+' failed':''),'run');
+      setStatus('recon '+value+_t(' · hop ')+salto+': '+ev.hechas+'/'+ev.total+' · '+ev.entities+_t(' entities')+(fallos?' · '+fallos+_t(' failed'):''),'run');
       if(Date.now()-ultimo>1500){ ultimo=Date.now(); pintarGrafo(); } }   // repintar sin ahogar el navegador
     if(ev.type==='fin'){ es.close(); const pintado=await pintarGrafo();
       if(ev.estado==='error'){   // el texto del error vive en el resultado de la tarea
         let m=''; try{ m=((await api('/api/v2/task/'+job)).result||{}).error||''; }catch(_){}
-        setStatus('recon '+value+' failed'+(m?': '+m:''),'err'); }
-      else if(pintado) setStatus('recon '+value+' done'+(fallos?' · '+fallos+' module(s) failed':''), fallos?'err':''); } };
+        setStatus('recon '+value+_t(' failed')+(m?': '+m:''),'err'); }
+      else if(pintado) setStatus('recon '+value+_t(' done')+(fallos?' · '+fallos+_t(' module(s) failed'):''), fallos?'err':''); } };
   es.onerror=async()=>{ es.close(); await pintarGrafo();
-    setStatus('recon '+value+': connection lost, it may still be running on the server','err'); };
+    setStatus('recon '+value+_t(': connection lost, it may still be running on the server'),'err'); };
 }
 async function caminoSel(){
   const sel=[...SEL];
-  if(sel.length!==2){ setStatus('select exactly 2 nodes (ctrl+click or the table), then ⇢ path','err'); return; }
+  if(sel.length!==2){ setStatus(_t('select exactly 2 nodes (ctrl+click or the table), then ⇢ path'),'err'); return; }
   let d; try{ d=await api('/api/v2/grafo/camino?a='+encodeURIComponent(sel[0])+'&b='+encodeURIComponent(sel[1])); }
-  catch(e){ setStatus('path: '+e.message,'err'); return; }
-  if(!d.camino.length){ setStatus('those 2 nodes are not connected','err'); return; }
+  catch(e){ setStatus(_t('path: ')+e.message,'err'); return; }
+  if(!d.camino.length){ setStatus(_t('those 2 nodes are not connected'),'err'); return; }
   const ids=d.camino.map(x=>x.id); seleccionar(ids,true);
-  setStatus('path ('+(ids.length-1)+' hops): '+d.camino.map(x=>x.value).join(' → '));
+  setStatus(_t('path (')+(ids.length-1)+_t(' hops): ')+d.camino.map(x=>x.value).join(' → '));
 }
 async function enlazarSel(){
   const sel=[...SEL];
-  if(sel.length!==2){ setStatus('select exactly 2 nodes (ctrl+click or the table), then ＋ link','err'); return; }
+  if(sel.length!==2){ setStatus(_t('select exactly 2 nodes (ctrl+click or the table), then ＋ link'),'err'); return; }
   const label=($('#buscar').value||'').trim()||'manual';   // texto de la busqueda = etiqueta
   try{ await api('/api/v2/relation',jsonOpts({source:sel[0],target:sel[1],label})); }
-  catch(e){ setStatus('link: '+e.message,'err'); return; }
-  setStatus('linked ('+label+')'); pintarGrafo();
+  catch(e){ setStatus(_t('link: ')+e.message,'err'); return; }
+  setStatus(_t('linked (')+label+')'); pintarGrafo();
 }
 async function borrarSel(){
   const ns=[...SEL], es=network.getSelectedEdges().filter(id=>{ const r=edges.get(id); return r&&!SEL.has(r.from)&&!SEL.has(r.to); });
-  if(!ns.length&&!es.length){ setStatus('select node(s) or a link first','err'); return; }
+  if(!ns.length&&!es.length){ setStatus(_t('select node(s) or a link first'),'err'); return; }
   let d; try{ d=await api('/api/v2/entity/delete',jsonOpts({ids:ns,relations:es})); }
-  catch(e){ setStatus('not deleted: '+e.message,'err'); return; }
+  catch(e){ setStatus(_t('not deleted: ')+e.message,'err'); return; }
   limpiarSel(); await pintarGrafo();
-  setStatus('deleted '+d.deleted+' node(s)'+(d.deleted_relations?' and '+d.deleted_relations+' link(s)':'')+(d.not_found?' · '+d.not_found+' not found':'')+' · Ctrl+Z to undo',d.not_found?'err':'');
+  setStatus(_t('deleted ')+d.deleted+_t(' node(s)')+(d.deleted_relations?_t(' and ')+d.deleted_relations+_t(' link(s)'):'')+(d.not_found?' · '+d.not_found+_t(' not found'):'')+_t(' · Ctrl+Z to undo'),d.not_found?'err':'');
 }
 document.addEventListener('keydown',ev=>{
   if(ev.key==='Delete'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')) borrarSel(); });
@@ -815,13 +830,13 @@ let _agrupar=null;   // null = automatico (a partir de 600 nodos), true/false = 
 function agruparHojas(total){
   (network.body.nodeIndices||[]).filter(id=>network.isCluster(id)).forEach(id=>network.openCluster(id));
   const activo=_agrupar===null?total>=600:_agrupar;
-  const b=$('#btnAgrupar'); if(b) b.textContent=activo?'⊟ ungroup':'⊞ group';
+  const b=$('#btnAgrupar'); if(b) b.textContent=activo?_t('⊟ ungroup'):_t('⊞ group');
   if(!activo) return;
   const porTipo={}; nodes.get().forEach(n=>{ if(n.hoja&&!n.hidden) porTipo[n.tipoNodo]=(porTipo[n.tipoNodo]||0)+1; });
   Object.entries(porTipo).filter(([,n])=>n>=25).forEach(([t,n])=>network.cluster({
     joinCondition:o=>o.hoja&&o.tipoNodo===t&&!o.hidden,
     clusterNodeProperties:{id:'cl:'+t,label:t+' ×'+n,shape:'box',margin:10,font:{color:'#0b0d12',face:'monospace'},
-      color:{background:COLOR[t]||'#8b8b98',border:'#0b0d12'},title:n+' '+t+' (leaves) — double-click to expand'}}));
+      color:{background:COLOR[t]||'#8b8b98',border:'#0b0d12'},title:n+' '+t+_t(' (leaves) — double-click to expand')}}));
   if(Object.values(porTipo).some(n=>n>=25)) reacomodar();
 }
 network.on('doubleClick',p=>{ const id=p.nodes&&p.nodes[0]; if(id&&network.isCluster(id)) network.openCluster(id); });
@@ -849,20 +864,20 @@ function limpiarSel(){ network.unselectAll(); SEL.clear(); pintarSel(); }
 function pintarSel(){
   const box=$('#lote'); box.style.display=SEL.size>1?'flex':'none';
   if(SEL.size>1){
-    box.textContent=SEL.size+' selected';
+    box.textContent=SEL.size+_t(' selected');
     const b=(txt,fn,tit)=>{ const x=el('button'); x.textContent=txt; x.title=tit||''; x.onclick=fn; box.appendChild(x); };
-    b('▶ transforms',ev=>{ ev.stopPropagation(); menuTransforms([...SEL],ev); },'Run one transform on the selected nodes of the same type');
-    ['interesting','suspicious','discarded','false-positive'].forEach(tg=>b(tg,()=>etiquetarSel(tg),'Tag all (or untag, if all have it)'));
-    b('copy',async()=>{ try{ await navigator.clipboard.writeText([...SEL].map(id=>entMap[id].value).join('\n')); setStatus('copied '+SEL.size+' values'); }
-      catch(e){ setStatus('not copied: '+e.message,'err'); } });
-    b('✕ delete',borrarSel); b('clear',limpiarSel);
+    b('▶ transforms',ev=>{ ev.stopPropagation(); menuTransforms([...SEL],ev); },_t('Run one transform on the selected nodes of the same type'));
+    ['interesting','suspicious','discarded','false-positive'].forEach(tg=>b(tg,()=>etiquetarSel(tg),_t('Tag all (or untag, if all have it)')));
+    b(_t('copy'),async()=>{ try{ await navigator.clipboard.writeText([...SEL].map(id=>entMap[id].value).join('\n')); setStatus(_t('copied ')+SEL.size+_t(' values')); }
+      catch(e){ setStatus(_t('not copied: ')+e.message,'err'); } });
+    b(_t('✕ delete'),borrarSel); b(_t('clear'),limpiarSel);
   }
   document.querySelectorAll('#tabla tr[data-id]').forEach(tr=>{ const s=SEL.has(tr.dataset.id); tr.classList.toggle('sel',s); tr.querySelector('input').checked=s; });
 }
 async function etiquetarSel(tag){
   const n=SEL.size; try{ await api('/api/v2/entity/tag',jsonOpts({ids:[...SEL],tag})); }
-  catch(e){ setStatus('tag not saved: '+e.message,'err'); return; }
-  await pintarGrafo(); setStatus('tag '+tag+': '+n+' node(s)');
+  catch(e){ setStatus(_t('tag not saved: ')+e.message,'err'); return; }
+  await pintarGrafo(); setStatus(_t('tag ')+tag+': '+n+_t(' node(s)'));
 }
 // caja de seleccion: Shift+arrastrar, o el boton ▭ (para el dedo). En captura, antes de que vis mueva el lienzo
 let _rect=false;
@@ -879,7 +894,7 @@ $('#grafo').addEventListener('pointerdown',e=>{
     Object.keys(pos).forEach(id=>{ const n=network.body.nodes[id]; if(!n||n.options.hidden) return;
       const p=network.canvasToDOM(pos[id]);
       if(p.x>=c.x&&p.x<=c.x+c.w&&p.y>=c.y&&p.y<=c.y+c.h) dentro.push(...(network.isCluster(id)?network.getNodesInCluster(id):[id])); });
-    seleccionar([...new Set([...suma,...dentro])]); setStatus(SEL.size+' node(s) selected'); };
+    seleccionar([...new Set([...suma,...dentro])]); setStatus(SEL.size+_t(' node(s) selected')); };
   document.addEventListener('pointermove',mv); document.addEventListener('pointerup',fin); document.addEventListener('pointercancel',fin);
 },true);
 $('#btnRect').onclick=()=>{ _rect=!_rect; $('#btnRect').setAttribute('aria-pressed',_rect); $('#grafo').classList.toggle('modorect',_rect); };
@@ -887,12 +902,12 @@ $('#btnRect').onclick=()=>{ _rect=!_rect; $('#btnRect').setAttribute('aria-press
 // ── deshacer
 async function estadoDeshacer(){
   let d; try{ d=await api('/api/v2/undo'); }catch(_){ d={}; }
-  [['#btnDeshacer',d.undo,'Undo','Ctrl+Z'],['#btnRehacer',d.redo,'Redo','Ctrl+Shift+Z']].forEach(([s,paso,n,k])=>{
+  [['#btnDeshacer',d.undo,_t('Undo'),'Ctrl+Z'],['#btnRehacer',d.redo,_t('Redo'),'Ctrl+Shift+Z']].forEach(([s,paso,n,k])=>{
     const b=$(s); b.disabled=!paso; b.title=n+(paso?': '+paso:'')+' ('+k+')'; });
 }
 async function deshacer(rehacer){
   let d; try{ d=await api('/api/v2/'+(rehacer?'redo':'undo'),{method:'POST'}); }catch(e){ setStatus(e.message,'err'); return; }
-  await pintarGrafo(); setStatus((rehacer?'redone: ':'undone: ')+d.done);
+  await pintarGrafo(); setStatus((rehacer?_t('redone: '):_t('undone: '))+d.done);
 }
 $('#btnDeshacer').onclick=()=>deshacer(false); $('#btnRehacer').onclick=()=>deshacer(true);
 
@@ -909,10 +924,10 @@ function pintarTabla(){
   const filas=Object.values(entMap).filter(e=>!tiposOcultos.has(e.type)&&(!q||Object.values(_COLS).some(f=>String(f(e)).toLowerCase().includes(q))));
   const cmp=new Intl.Collator(undefined,{numeric:true}).compare;
   filas.sort((a,b)=>dir*(typeof val(a)==='number'?val(a)-val(b):cmp(val(a),val(b)))||cmp(a.value,b.value));
-  const tb=el('table'), cab=tb.createTHead().insertRow(), todo=el('input'); todo.type='checkbox'; todo.setAttribute('aria-label','select every filtered row');
+  const tb=el('table'), cab=tb.createTHead().insertRow(), todo=el('input'); todo.type='checkbox'; todo.setAttribute('aria-label',_t('select every filtered row'));
   todo.checked=filas.length>0&&filas.every(e=>SEL.has(e.id)); todo.onchange=()=>seleccionar(todo.checked?filas.map(e=>e.id):[]);
   const th0=el('th'); th0.appendChild(todo); cab.appendChild(th0);
-  Object.keys(_COLS).forEach(c=>{ const th=el('th'), b=el('button'); th.scope='col'; b.textContent=c+(c===col?(dir>0?' ▲':' ▼'):'');
+  Object.keys(_COLS).forEach(c=>{ const th=el('th'), b=el('button'); th.scope='col'; b.textContent=_t(c)+(c===col?(dir>0?' ▲':' ▼'):'');
     if(c===col) th.setAttribute('aria-sort',dir>0?'ascending':'descending');
     b.onclick=()=>{ _orden=[c,c===col?-dir:(c==='links'?-1:1)]; pintarTabla(); }; th.appendChild(b); cab.appendChild(th); });
   const cuerpo=tb.createTBody();
@@ -925,8 +940,8 @@ function pintarTabla(){
     tr.onclick=()=>{ seleccionar([e.id]); mostrarDetalle(e.id); };
     tr.oncontextmenu=ev=>{ ev.preventDefault(); if(!SEL.has(e.id)) seleccionar([e.id]); menuTransforms([e.id,...[...SEL].filter(x=>x!==e.id)],ev); };
   });
-  const pie=el('div','pie'); pie.textContent=filas.length+' of '+Object.keys(entMap).length+' entities'+(filas.length>_filasMax?' · showing '+_filasMax+' ':'');
-  if(filas.length>_filasMax){ const m=el('button','tagbtn'); m.textContent='show more'; m.onclick=()=>{ _filasMax+=500; pintarTabla(); }; pie.appendChild(m); }
+  const pie=el('div','pie'); pie.textContent=filas.length+_t(' of ')+Object.keys(entMap).length+_t(' entities')+(filas.length>_filasMax?_t(' · showing ')+_filasMax+' ':'');
+  if(filas.length>_filasMax){ const m=el('button','tagbtn'); m.textContent=_t('show more'); m.onclick=()=>{ _filasMax+=500; pintarTabla(); }; pie.appendChild(m); }
   box.replaceChildren(tb,pie); box.scrollTop=arriba;
 }
 $('#btnTabla').onclick=verTabla; $('#buscar').addEventListener('input',()=>{ if(_tabla) pintarTabla(); });
@@ -1002,15 +1017,15 @@ function mostrarDetalle(id){
     const kv=el('div','kv'); kv.innerHTML='<b>'+esc(k)+':</b> '+esc(String(typeof val==='object'?JSON.stringify(val):val).slice(0,140));
     d.appendChild(kv);
   });
-  if((e.sources||[]).length){const o=el('div','kv');o.innerHTML='<b>fuentes:</b> '+e.sources.map(esc).join(', ');d.appendChild(o);}
+  if((e.sources||[]).length){const o=el('div','kv');o.innerHTML='<b>'+_t('sources:')+'</b> '+e.sources.map(esc).join(', ');d.appendChild(o);}
   // evidence chain (step 89): how this datum was reached
   if((e.provenance||[]).length){
     const p=e.provenance[0], inp=entMap[p.input];
     const c=el('div','kv');
-    c.innerHTML='<b>hallado por:</b> '+esc(p.transform)+(inp?' ← <span style="color:var(--cyan)">'+esc(inp.value)+'</span>':'');
+    c.innerHTML='<b>'+_t('found by:')+'</b> '+esc(p.transform)+(inp?' ← <span style="color:var(--cyan)">'+esc(inp.value)+'</span>':'');
     d.appendChild(c);
-    const bc=el('button','tagbtn'); bc.textContent='highlight chain'; bc.style.marginTop='.3rem';
-    bc.onclick=()=>{ const ch=cadenaIds(e.id); seleccionar(ch,true); setStatus('chain: '+ch.length+' pasos'); };
+    const bc=el('button','tagbtn'); bc.textContent=_t('highlight chain'); bc.style.marginTop='.3rem';
+    bc.onclick=()=>{ const ch=cadenaIds(e.id); seleccionar(ch,true); setStatus(_t('chain: ')+ch.length+_t(' steps')); };
     d.appendChild(bc);
   }
   // quick analyst tags (feedback loop)
@@ -1022,35 +1037,35 @@ function mostrarDetalle(id){
   });
   d.appendChild(tb);
   // nota del analista
-  const ta=el('textarea','nota'); ta.placeholder='analyst note…'; ta.value=e.properties.nota||'';
+  const ta=el('textarea','nota'); ta.placeholder=_t('analyst note…'); ta.value=e.properties.nota||'';
   ta.onchange=()=>guardarNota(e.id,ta.value); d.appendChild(ta);
   // MÓDULOS: transforms aplicables a este nodo, visibles y a un click
-  const rb=el('button','modbtn'); rb.textContent='▶ recon (all keyless modules)'; rb.style.margin='.5rem 0';
+  const rb=el('button','modbtn'); rb.textContent=_t('▶ recon (all keyless modules)'); rb.style.margin='.5rem 0';
   rb.onclick=()=>reconNodo(e.type,e.value); d.appendChild(rb);
   const pl=el('label'); pl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
   const pc=document.createElement('input'); pc.type='checkbox'; pc.id='reconPasivo';
   pc.checked=localStorage.getItem('reconPasivo')!=='0';
   pc.onchange=()=>localStorage.setItem('reconPasivo',pc.checked?'1':'0');
-  pl.appendChild(pc); pl.appendChild(document.createTextNode(' passive only (uncheck = port scan / nuclei / sensitive paths: authorized targets only)'));
+  pl.appendChild(pc); pl.appendChild(document.createTextNode(_t(' passive only (uncheck = port scan / nuclei / sensitive paths: authorized targets only)')));
   d.appendChild(pl);
   const cl=el('label'); cl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
   const cc=document.createElement('input'); cc.type='checkbox'; cc.id='reconContacto';
   cc.checked=localStorage.getItem('reconContacto')==='1';
   cc.onchange=()=>localStorage.setItem('reconContacto',cc.checked?'1':'0');
-  cl.appendChild(cc); cl.appendChild(document.createTextNode(' allow light contact (HTTP probe, TLS, headers, screenshot: the target sees your IP)'));
+  cl.appendChild(cc); cl.appendChild(document.createTextNode(_t(' allow light contact (HTTP probe, TLS, headers, screenshot: the target sees your IP)')));
   d.appendChild(cl);
   const sl=el('label'); sl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
-  sl.appendChild(document.createTextNode('chain hops '));
+  sl.appendChild(document.createTextNode(_t('chain hops ')));
   const ss=document.createElement('select'); ss.id='reconSaltos';
-  [1,2,3].forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n+(n===1?' (seed only)':''); ss.appendChild(o); });
+  [1,2,3].forEach(n=>{ const o=document.createElement('option'); o.value=n; o.textContent=n+(n===1?_t(' (seed only)'):''); ss.appendChild(o); });
   ss.value=localStorage.getItem('reconSaltos')||'2';
   ss.onchange=()=>localStorage.setItem('reconSaltos',ss.value);
   sl.appendChild(ss); d.appendChild(sl);
   const modBox=el('div','modbox');
-  const mt=el('div','modtit'); mt.textContent='MODULES · '+e.type; modBox.appendChild(mt);
+  const mt=el('div','modtit'); mt.textContent=_t('MODULES · ')+e.type; modBox.appendChild(mt);
   d.appendChild(modBox);
   cargarModulos(e.type, e.value, modBox);
-  const h=el('div','hint'); h.textContent='↳ click a module to run it (or right-click the node)'; d.appendChild(h);
+  const h=el('div','hint'); h.textContent=_t('↳ click a module to run it (or right-click the node)'); d.appendChild(h);
 }
 const _transformsCache={};
 async function transformsDe(type){   // solo se cachea si el server respondio bien
@@ -1058,13 +1073,13 @@ async function transformsDe(type){   // solo se cachea si el server respondio bi
 }
 async function cargarModulos(type, value, cont){
   let lista; try{ lista=await transformsDe(type); }
-  catch(e){ const x=el('div','vacio'); x.textContent='modules not loaded: '+e.message; cont.appendChild(x); return; }
-  if(!lista.length){ const x=el('div','vacio'); x.textContent='(no modules for this type)'; cont.appendChild(x); return; }
+  catch(e){ const x=el('div','vacio'); x.textContent=_t('modules not loaded: ')+e.message; cont.appendChild(x); return; }
+  if(!lista.length){ const x=el('div','vacio'); x.textContent=_t('(no modules for this type)'); cont.appendChild(x); return; }
   const grid=el('div','modgrid');
   lista.forEach(t=>{
     const b=el('button','modbtn');
     b.innerHTML=esc(t.name)+(t.requires_key?' <span class="key"></span>':'');
-    b.title=(t.description||'')+(t.requires_key?' · needs an API key':''); b.onclick=()=>correr(type, value, t.name, t.requires_key);
+    b.title=(t.description||'')+(t.requires_key?_t(' · needs an API key'):''); b.onclick=()=>correr(type, value, t.name, t.requires_key);
     grid.appendChild(b);
   });
   cont.appendChild(grid);
@@ -1079,12 +1094,12 @@ function cadenaIds(id){   // walk backward through provenance to the seed
   return chain;
 }
 async function toggleTag(id,tag){
-  try{ await api('/api/v2/entity/tag',jsonOpts({id,tag})); }catch(e){ setStatus('tag not saved: '+e.message,'err'); return; }
+  try{ await api('/api/v2/entity/tag',jsonOpts({id,tag})); }catch(e){ setStatus(_t('tag not saved: ')+e.message,'err'); return; }
   await pintarGrafo(); mostrarDetalle(id);
 }
 async function guardarNota(id,nota){
-  try{ await api('/api/v2/entity/note',jsonOpts({id,nota})); }catch(e){ setStatus('note NOT saved: '+e.message,'err'); return; }
-  if(await pintarGrafo()) setStatus('note saved');
+  try{ await api('/api/v2/entity/note',jsonOpts({id,nota})); }catch(e){ setStatus(_t('note NOT saved: ')+e.message,'err'); return; }
+  if(await pintarGrafo()) setStatus(_t('note saved'));
 }
 
 async function menuTransforms(ids,ev){
@@ -1092,13 +1107,13 @@ async function menuTransforms(ids,ev){
   const type=primero.type;
   const mismos=ids.filter(i=>entMap[i]&&entMap[i].type===type);   // paso 86: solo del mismo type
   const ctx=$('#ctx'); ctx.textContent='';
-  const tit=el('div','titulo'); tit.textContent='transforms · '+type+(mismos.length>1?' ('+mismos.length+' nodos)':''); ctx.appendChild(tit);
+  const tit=el('div','titulo'); tit.textContent='transforms · '+type+(mismos.length>1?' ('+mismos.length+_t(' nodes)'):''); ctx.appendChild(tit);
   let lista; try{ lista=await transformsDe(type); }
-  catch(e){ ocultarCtx(); setStatus('transforms not loaded: '+e.message,'err'); return; }
-  if(!lista.length){ const b=el('button'); b.textContent='(no transforms)'; b.disabled=true; ctx.appendChild(b); }
+  catch(e){ ocultarCtx(); setStatus(_t('transforms not loaded: ')+e.message,'err'); return; }
+  if(!lista.length){ const b=el('button'); b.textContent=_t('(no transforms)'); b.disabled=true; ctx.appendChild(b); }
   // lista larga (40+): filtro arriba y descripcion corta en cada fila; los que piden key al final
   if(lista.length>10){
-    const f=document.createElement('input'); f.placeholder='filter transforms…';
+    const f=document.createElement('input'); f.placeholder=_t('filter transforms…');
     f.oninput=()=>{ const q=f.value.toLowerCase();
       ctx.querySelectorAll('button[data-n]').forEach(b=>{ b.style.display=b.dataset.n.includes(q)?'':'none'; }); };
     ctx.appendChild(f); setTimeout(()=>f.focus(),0);
@@ -1119,61 +1134,61 @@ async function menuTransforms(ids,ev){
 // /run responde 200 aunque la fuente falle (status:'error'): aqui eso tambien es un error
 async function correrTransform(type,value,transform){
   const d=await api('/api/v2/run',jsonOpts({type,value,transform}));
-  if(d.status==='error') throw new Error(d.error||'the source did not respond');
+  if(d.status==='error') throw new Error(d.error||_t('the source did not respond'));
   return d;
 }
 async function correrEn(ids,name){
-  setStatus('running '+name+' en '+ids.length+' nodo(s)…','run');
+  setStatus(_t('running ')+name+_t(' on ')+ids.length+_t(' node(s)…'),'run');
   let ok=0, fallo='';
   for(const i of ids){ const e=entMap[i]; if(!e) continue;
     try{ await correrTransform(e.type,e.value,name); ok++; }catch(x){ fallo=x.message; }
   }
-  setStatus((fallo?'⚠ ':'✓ ')+name+' en '+ok+'/'+ids.length+' nodo(s)'+(fallo?' · '+fallo:''),fallo?'err':''); await pintarGrafo();
+  setStatus((fallo?'⚠ ':'✓ ')+name+_t(' on ')+ok+'/'+ids.length+_t(' node(s)')+(fallo?' · '+fallo:''),fallo?'err':''); await pintarGrafo();
 }
 function ocultarCtx(){ $('#ctx').style.display='none'; }
 document.addEventListener('click',e=>{ if(!$('#ctx').contains(e.target)) ocultarCtx(); });
 
 async function correr(type,value,name,requiereKey){
-  setStatus('running '+name+' on '+value+'…','run');
+  setStatus(_t('running ')+name+_t(' on ')+value+'…','run');
   try{
     const r=await fetch('/api/v2/run',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({type,value,transform:name})});
     const d=await r.json();
     if(!r.ok){ setStatus('error: '+(d.error||r.status),'err'); return; }
     const n=d.produced?d.produced.length:0;
-    if(d.status==='error'){ setStatus('⚠ '+name+' falló: '+(d.error||'la fuente no respondió')+' — NO es que el objetivo esté limpio','err'); }
-    else if(n===0 && requiereKey){ setStatus(''+name+' returned nothing — needs an API key. Open it in API keys (top). Without a key, use the modules without (free).','err'); }
-    else if(n===0){ setStatus('○ '+name+': 0 new entities (total '+d.total_entities+'); any new data is in the detail panel'); }
-    else setStatus('✓ '+name+': +'+n+' entities (total '+d.total_entities+')');
+    if(d.status==='error'){ setStatus('⚠ '+name+_t(' failed: ')+(d.error||_t('the source did not respond'))+_t(' — this does NOT mean the target is clean'),'err'); }
+    else if(n===0 && requiereKey){ setStatus(''+name+_t(' returned nothing — needs an API key. Open it in API keys (top). Without a key, use the modules without (free).'),'err'); }
+    else if(n===0){ setStatus('○ '+name+_t(': 0 new entities (total ')+d.total_entities+_t('); any new data is in the detail panel')); }
+    else setStatus('✓ '+name+': +'+n+_t(' entities (total ')+d.total_entities+')');
     await pintarGrafo();
   }catch(e){ setStatus('error: '+e.message,'err'); }
 }
 
 async function agregar(){
   const type=$('#type').value, value=$('#value').value.trim();
-  if(!value){ setStatus('type a target first.','err'); return; }
+  if(!value){ setStatus(_t('type a target first.'),'err'); return; }
   const r=await fetch('/api/v2/entity',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({type,value})});
   const d=await r.json();
   if(!r.ok){ setStatus('error: '+(d.error||r.status),'err'); return; }
-  $('#value').value=''; setStatus('node added. Right-click it to run transforms.');
+  $('#value').value=''; setStatus(_t('node added. Right-click it to run transforms.'));
   await pintarGrafo(); if(d.id&&entMap[d.id]){ seleccionar([d.id]); mostrarDetalle(d.id); }
 }
 
 // ── hallazgos + IA (paneles) ──
 async function pintarHallazgos(){
-  let d; try{ d=await api('/api/v2/findings'); }catch(e){ $('#hallazgos').textContent='findings not loaded: '+e.message; return; }
+  let d; try{ d=await api('/api/v2/findings'); }catch(e){ $('#hallazgos').textContent=_t('findings not loaded: ')+e.message; return; }
   $('#nHall').textContent=d.findings.length;
-  const b=$('#scoreBadge'); b.textContent='risk '+d.score+'/100';
+  const b=$('#scoreBadge'); b.textContent=_t('risk ')+d.score+'/100';
   b.style.background=d.score>=60?'#f7768e':d.score>=25?'#e0af68':'#232735';
   b.style.color=d.score>=25?'#0b0d12':'#c8cfdf';
   const c=$('#hallazgos'); c.textContent='';
-  if(!d.findings.length){ c.innerHTML='<div class="vacio">No risks detected (yet).</div>'; return; }
-  let rts=[]; try{ rts=(await api('/api/v2/attack_paths')).paths; }catch(e){ setStatus('attack paths not loaded: '+e.message,'err'); }
+  if(!d.findings.length){ c.innerHTML='<div class="vacio">'+_t('No risks detected (yet).')+'</div>'; return; }
+  let rts=[]; try{ rts=(await api('/api/v2/attack_paths')).paths; }catch(e){ setStatus(_t('attack paths not loaded: ')+e.message,'err'); }
   rts.forEach(r=>{
     const row=el('div','hall'); row.style.setProperty('--sc',SEVCOLOR[r.severity]||'#6b7488'); row.style.cursor='pointer';
-    const s=el('span','sev'); s.textContent='PATH'; row.appendChild(s);
-    const m=el('span','msg'); m.textContent=r.name+' · '+r.stages_hit+'/'+r.stages_total+' stages'; row.appendChild(m);
+    const s=el('span','sev'); s.textContent=_t('PATH'); row.appendChild(s);
+    const m=el('span','msg'); m.textContent=r.name+' · '+r.stages_hit+'/'+r.stages_total+_t(' stages'); row.appendChild(m);
     row.title=r.steps.map((p,i)=>(i+1)+'. '+p.stage+' — '+p.findings.join('; ')+'\n   '+p.techniques.join(', ')).join('\n');
     const ids=[...new Set(r.steps.flatMap(p=>p.entities))].filter(id=>entMap[id]);
     row.onclick=()=>{ if(ids.length){ seleccionar(ids,true); } setStatus(r.name); };
@@ -1189,45 +1204,45 @@ async function pintarHallazgos(){
 }
 async function analizarIA(){
   const btn=$('#btnIA'),out=$('#iaResumen'); btn.disabled=true; btn.textContent='…';
-  out.innerHTML='<div class="iaresumen">Ollama analyzing…</div>';
+  out.innerHTML='<div class="iaresumen">'+_t('Ollama analyzing…')+'</div>';
   try{ const d=await(await fetch('/api/v2/findings/ia',{method:'POST'})).json();
-    out.textContent=''; const x=el('div','iaresumen'); x.textContent=d.summary||d.error||'no response'; out.appendChild(x); }
+    out.textContent=''; const x=el('div','iaresumen'); x.textContent=d.summary||d.error||_t('no response'); out.appendChild(x); }
   catch(e){ out.textContent='Error: '+e.message; }
-  btn.disabled=false; btn.textContent='AI';
+  btn.disabled=false; btn.textContent=_t('AI');
 }
 async function segundoEscudo(){
   const btn=$('#btnEscudo'),out=$('#iaResumen'); btn.disabled=true; btn.textContent='…';
-  out.innerHTML='<div class="iaresumen">2nd shield reviewing…</div>';
+  out.innerHTML='<div class="iaresumen">'+_t('2nd shield reviewing…')+'</div>';
   try{ const d=await api('/api/v2/findings/verify',{method:'POST'});
-    out.textContent=''; if(!(d.revisiones||[]).length) out.innerHTML='<div class="iaresumen">No findings to verify yet.</div>';
+    out.textContent=''; if(!(d.revisiones||[]).length) out.innerHTML='<div class="iaresumen">'+_t('No findings to verify yet.')+'</div>';
     (d.revisiones||[]).forEach(r=>{
       const x=el('div','iaresumen'); const hb=el('b'); hb.style.color='var(--cyan)'; hb.textContent=r.hallazgo||'';
       x.appendChild(hb); x.appendChild(document.createTextNode('\n'+(r.reason||''))); out.appendChild(x); }); }
   catch(e){ out.textContent='Error: '+e.message; }
-  btn.disabled=false; btn.textContent='verify';
+  btn.disabled=false; btn.textContent=_t('verify');
 }
 
 // ── workspaces ──
 async function cargarWorkspaces(){
-  let d; try{ d=await api('/api/v2/workspaces'); }catch(e){ setStatus('workspaces not loaded: '+e.message,'err'); return; }
+  let d; try{ d=await api('/api/v2/workspaces'); }catch(e){ setStatus(_t('workspaces not loaded: ')+e.message,'err'); return; }
   if(CASO&&CASO!=='~'&&!d.workspaces.includes(CASO)){
-    setStatus('case "'+CASO+'" no longer exists -- now in '+(d.active||'the scratch case'),'err'); CASO=''; }
+    setStatus(_t('case "')+CASO+_t('" no longer exists -- now in ')+(d.active||_t('the scratch case')),'err'); CASO=''; }
   if(!CASO) fijarCaso(d.active);   // primera carga de la pestana: el ultimo caso abierto
   fijarCaso(CASO);
   const sel=$('#wsSel'); sel.textContent='';
   const nuevo=(v,txt)=>{const o=el('option');o.value=v;o.textContent=txt;sel.appendChild(o);};
-  nuevo('~','(scratch, not saved)'); d.workspaces.forEach(w=>nuevo(w,w));
-  sel.value=CASO; $('#wsActivo').textContent=CASO==='~'?'none (scratch)':CASO;
+  nuevo('~',_t('(scratch, not saved)')); d.workspaces.forEach(w=>nuevo(w,w));
+  sel.value=CASO; $('#wsActivo').textContent=CASO==='~'?_t('none (scratch)'):CASO;
 }
 async function cambiarCaso(url,name){   // -> true si quedo abierto
   if(name==='~'&&!url) fijarCaso('~');
   else{ try{ fijarCaso((await api(url,jsonOpts({name}))).active); }
-    catch(e){ setStatus('case not opened: '+e.message,'err'); return false; } }
-  limpiarSel(); _detalle={id:null,firma:''}; $('#detalle').innerHTML='<div class="vacio">Click a node to see its info.</div>';
-  await cargarWorkspaces(); await pintarGrafo(); cargarMonitor(); setStatus('case: '+$('#wsActivo').textContent); return true;
+    catch(e){ setStatus(_t('case not opened: ')+e.message,'err'); return false; } }
+  limpiarSel(); _detalle={id:null,firma:''}; $('#detalle').innerHTML='<div class="vacio">'+_t('Click a node to see its info.')+'</div>';
+  await cargarWorkspaces(); await pintarGrafo(); cargarMonitor(); setStatus(_t('case: ')+$('#wsActivo').textContent); return true;
 }
 const abrirWs=()=>{ const n=$('#wsSel').value; return cambiarCaso(n==='~'?'':'/api/v2/workspaces/open',n); };
-async function crearWs(){ const n=$('#wsNuevo').value.trim(); if(!n){setStatus('enter a name','err');return;}
+async function crearWs(){ const n=$('#wsNuevo').value.trim(); if(!n){setStatus(_t('enter a name'),'err');return;}
   if(await cambiarCaso('/api/v2/workspaces',n)) $('#wsNuevo').value=''; }
 
 $('#btnAgregar').onclick=agregar;
@@ -1270,15 +1285,15 @@ $('#btnEnlazar').onclick=enlazarSel; $('#btnBorrar').onclick=borrarSel;
 function parseFecha(v){ if(/^\d{8}$/.test(v)) v=v.slice(0,4)+'-'+v.slice(4,6)+'-'+v.slice(6,8);
   const d=new Date(v); return isNaN(d)?null:d; }
 function timeline(){
-  const campos={created:'domain registered',cert_since:'cert issued',cert_expires:'cert expires',wayback_since:'first snapshot'};
+  const campos={created:_t('domain registered'),cert_since:_t('cert issued'),cert_expires:_t('cert expires'),wayback_since:_t('first snapshot')};
   const ent=[];
   Object.values(entMap).forEach(e=>Object.entries(campos).forEach(([k,ev])=>{
-    if(e.properties&&e.properties[k]){ const f=parseFecha(String(e.properties[k])); if(f) ent.push({f,ev,quien:e.value}); }
+    if(e.properties&&e.properties[k]){ const f=parseFecha(String(e.properties[k])); if(f) ent.push({f,ev:_t(ev),quien:e.value}); }
   }));
   ent.sort((a,b)=>a.f-b.f);
   const ov=$('#timeline');
-  ov.innerHTML='<span class="cerrar" id="tlCerrar">✕</span><h2>Timeline · <span>'+ent.length+' eventos</span></h2>';
-  if(!ent.length) ov.innerHTML+='<div class="vacio">No dates yet. Run rdap / ssl / wayback on a node.</div>';
+  ov.innerHTML='<span class="cerrar" id="tlCerrar">✕</span><h2>'+_t('Timeline · ')+'<span>'+ent.length+_t(' events')+'</span></h2>';
+  if(!ent.length) ov.innerHTML+='<div class="vacio">'+_t('No dates yet. Run rdap / ssl / wayback on a node.')+'</div>';
   ent.forEach(x=>{ const r=el('div','tlrow');
     r.innerHTML='<span class="tlf">'+x.f.toISOString().slice(0,10)+'</span><span class="tle">'+x.ev+'</span><span class="tlq">'+esc(x.quien)+'</span>';
     ov.appendChild(r); });
@@ -1289,21 +1304,21 @@ $('#btnTimeline').onclick=timeline;
 $('#btnReporte').onclick=()=>window.open(conCaso('/v2/report'),'_blank');
 async function panelExports(){
   const ov=$('#exports');
-  ov.innerHTML='<span class="cerrar" id="exCerrar">✕</span><h2>⬇ export &amp; interop</h2>';
-  [['/api/v2/export/obsidian','Obsidian notes vault (.zip)','entities as notes, relations as [[wikilinks]]'],
-   ['/api/v2/export/stix','STIX 2.1 bundle','observables + findings for threat-intel platforms'],
-   ['/api/v2/export/misp','MISP event','one attribute per mappable entity'],
-   ['/api/v2/export/mtgx','Maltego .mtgx','native Maltego graph · re-imports into OBSIDIAN with types + tags'],
+  ov.innerHTML='<span class="cerrar" id="exCerrar">✕</span><h2>'+_t('⬇ export &amp; interop')+'</h2>';
+  [['/api/v2/export/obsidian',_t('Obsidian notes vault (.zip)'),_t('entities as notes, relations as [[wikilinks]]')],
+   ['/api/v2/export/stix',_t('STIX 2.1 bundle'),_t('observables + findings for threat-intel platforms')],
+   ['/api/v2/export/misp',_t('MISP event'),_t('one attribute per mappable entity')],
+   ['/api/v2/export/mtgx','Maltego .mtgx',_t('native Maltego graph · re-imports into OBSIDIAN with types + tags')],
    ['/api/v2/export/graphml','GraphML','Gephi / yEd / Cytoscape'],
-   ['/api/v2/export/json','JSON','full case, re-importable'],
-   ['/api/v2/export/csv','CSV','one row per entity']].forEach(([url,label,desc])=>{
+   ['/api/v2/export/json','JSON',_t('full case, re-importable')],
+   ['/api/v2/export/csv','CSV',_t('one row per entity')]].forEach(([url,label,desc])=>{
     const row=el('div','pbrow');
-    const info=el('div'); info.innerHTML='<b>'+esc(label)+'</b><br><span class="pbd">'+esc(desc)+'</span>';
-    const b=el('button','modbtn'); b.textContent='download'; b.onclick=()=>{ window.location=conCaso(url); };
+    const info=el('div'); info.innerHTML='<b>'+esc(_t(label))+'</b><br><span class="pbd">'+esc(_t(desc))+'</span>';
+    const b=el('button','modbtn'); b.textContent=_t('download'); b.onclick=()=>{ window.location=conCaso(url); };
     row.appendChild(info); row.appendChild(b); ov.appendChild(row);
   });
   const wbox=el('div','pbimport');
-  wbox.innerHTML='<div class="modtit">WEBHOOK — trigger a playbook by HTTP (automation)</div><div id="whBox"></div>';
+  wbox.innerHTML='<div class="modtit">'+_t('WEBHOOK — trigger a playbook by HTTP (automation)')+'</div><div id="whBox"></div>';
   ov.appendChild(wbox);
   let wh={configured:false,token:''}; try{ wh=await(await fetch('/api/v2/webhook')).json(); }catch(_){}
   renderWebhook(wh);
@@ -1323,15 +1338,15 @@ function renderWebhook(wh){
   };
   if(wh.token){                     // recien generado: se muestra UNA vez
     const t=el('div','pbd'); t.style.wordBreak='break-all';
-    t.innerHTML='token (se muestra solo ahora, guardalo): <b>'+esc(wh.token)+'</b>';
+    t.innerHTML=_t('token (shown only now, save it): ')+'<b>'+esc(wh.token)+'</b>';
     box.appendChild(t); box.appendChild(mkCmd(wh.token));
   } else if(wh.configured){         // ya hay token pero no se expone
-    const s=el('div','pbd'); s.textContent='webhook configurado (el token no se muestra; regeneralo si lo perdiste)';
+    const s=el('div','pbd'); s.textContent=_t('webhook configured (the token is not shown; regenerate it if you lost it)');
     box.appendChild(s); box.appendChild(mkCmd(null));
   } else {
-    const s=el('span','pbd'); s.textContent='no token yet — generate one to enable the webhook'; box.appendChild(s);
+    const s=el('span','pbd'); s.textContent=_t('no token yet — generate one to enable the webhook'); box.appendChild(s);
   }
-  const b=el('button','modbtn'); b.textContent=wh.configured||wh.token?'regenerate token':'generate token';
+  const b=el('button','modbtn'); b.textContent=wh.configured||wh.token?_t('regenerate token'):_t('generate token');
   b.onclick=async()=>{ try{ const d=await api('/api/v2/webhook',jsonOpts({}));
     renderWebhook({configured:true,token:d.token}); }catch(e){ setStatus('error: '+e.message,'err'); } };
   box.appendChild(b);
@@ -1340,10 +1355,10 @@ $('#btnExports').onclick=(e)=>{ e.preventDefault(); panelExports(); };
 function panelSearch(){
   const ov=$('#search');
   if(!ov.firstChild){   // se conserva al cerrarlo: volver a abrir no pierde la consulta
-    ov.innerHTML='<span class="cerrar" id="scCerrar">✕</span><h2>search</h2>'
-      +'<div class="modtit">IN ALL YOUR CASES — values, notes, tags</div><form id="scCasos"><input id="scQ" type="search" placeholder="email, domain, name…"><button class="primary">search</button></form><div id="scCasosRes"></div>'
-      +'<div class="modtit" style="margin-top:1rem">SHODAN / NETLAS — free query (uses your API key and credits)</div><form id="scMotor"><select id="scEng" aria-label="engine"><option>shodan</option><option>netlas</option></select>'
-      +'<input id="scMq" placeholder=\'org:"Example" port:22\'><button class="primary">query</button></form><div id="scMotorRes"></div>';
+    ov.innerHTML='<span class="cerrar" id="scCerrar">✕</span><h2>'+_t('search')+'</h2>'
+      +'<div class="modtit">'+_t('IN ALL YOUR CASES — values, notes, tags')+'</div><form id="scCasos"><input id="scQ" type="search" placeholder="'+_t('email, domain, name…')+'"><button class="primary">'+_t('search')+'</button></form><div id="scCasosRes"></div>'
+      +'<div class="modtit" style="margin-top:1rem">'+_t('SHODAN / NETLAS — free query (uses your API key and credits)')+'</div><form id="scMotor"><select id="scEng" aria-label="engine"><option>shodan</option><option>netlas</option></select>'
+      +'<input id="scMq" placeholder=\'org:"Example" port:22\'><button class="primary">'+_t('query')+'</button></form><div id="scMotorRes"></div>';
     $('#scCerrar').onclick=()=>ov.style.display='none';
     $('#scCasos').onsubmit=e=>{ e.preventDefault(); buscarCasos(); };
     $('#scMotor').onsubmit=e=>{ e.preventDefault(); consultarMotor(1,false); };
@@ -1354,28 +1369,28 @@ $('#btnSearch').onclick=panelSearch;
 async function buscarCasos(){
   const out=$('#scCasosRes'); out.textContent='…';
   let d; try{ d=await api('/api/v2/search/cases?q='+encodeURIComponent($('#scQ').value.trim())); }catch(e){ out.textContent='error: '+e.message; return; }
-  out.textContent=d.cases.length?'':'no matches';
+  out.textContent=d.cases.length?'':_t('no matches');
   d.cases.forEach(c=>{
-    const h=el('div','modtit'); h.textContent=c.case+' · '+c.total+(c.total>c.hits.length?' (first '+c.hits.length+')':''); out.appendChild(h);
+    const h=el('div','modtit'); h.textContent=c.case+' · '+c.total+(c.total>c.hits.length?_t(' (first ')+c.hits.length+')':''); out.appendChild(h);
     c.hits.forEach(x=>{ const b=el('button','schit'); b.innerHTML='<b>'+esc(x.type)+'</b> '+esc(x.value)+(x.in==='value'?'':' <span>'+esc(x.in)+'</span>');
       b.onclick=async()=>{ if(c.case!==CASO&&!await cambiarCaso('/api/v2/workspaces/open',c.case)) return;
         $('#search').style.display='none'; irA(x.id); }; out.appendChild(b); }); });
-  d.failed.forEach(f=>{ const x=el('div','tnotice'); x.textContent='⚠ '+f.case+' could not be read: '+f.error; out.appendChild(x); });
+  d.failed.forEach(f=>{ const x=el('div','tnotice'); x.textContent='⚠ '+f.case+_t(' could not be read: ')+f.error; out.appendChild(x); });
 }
 async function consultarMotor(page,add){
-  const out=$('#scMotorRes'), engine=$('#scEng').value, query=$('#scMq').value.trim(); out.textContent='querying '+engine+'…';
+  const out=$('#scMotorRes'), engine=$('#scEng').value, query=$('#scMq').value.trim(); out.textContent=_t('querying ')+engine+'…';
   let d; try{ d=await api('/api/v2/search/engine',jsonOpts({engine,query,page,add})); }catch(e){ out.textContent='error: '+e.message; return; }
-  out.textContent=d.total+' result(s) · page '+page+(add?' · +'+d.added+' in the case':'')+' ';
+  out.textContent=d.total+_t(' result(s) · page ')+page+(add?' · +'+d.added+_t(' in the case'):'')+' ';
   const b=(txt,fn)=>{ const x=el('button','tagbtn'); x.textContent=txt; x.onclick=fn; out.appendChild(x); };
-  if(d.hits.length&&!add) b('add this page to the case',()=>consultarMotor(page,true));
-  if(page>1) b('◀ previous',()=>consultarMotor(page-1,false));
-  if(d.hits.length&&page*d.hits.length<d.total) b('next ▶',()=>consultarMotor(page+1,false));
+  if(d.hits.length&&!add) b(_t('add this page to the case'),()=>consultarMotor(page,true));
+  if(page>1) b(_t('◀ previous'),()=>consultarMotor(page-1,false));
+  if(d.hits.length&&page*d.hits.length<d.total) b(_t('next ▶'),()=>consultarMotor(page+1,false));
   d.hits.forEach(h=>{ const r=el('div','schit'); r.innerHTML='<b>'+esc(h.ip)+':'+esc(h.port||'?')+'</b> '+esc(h.org)+' <span>'+esc([h.product,...h.hosts.slice(0,3)].filter(Boolean).join(' · '))+'</span>'; out.appendChild(r); });
   if(add) await pintarGrafo();
 }
 $('#btnPhishing').onclick=async()=>{
   const out=$('#iaResumen'); let d; try{ d=await api('/api/v2/phishing'); }catch(e){ out.textContent='error: '+e.message; return; }
-  const x=el('div','iaresumen'); x.textContent='Phishing exposure '+d.score+'/100'+(d.not_checked.length?' (minimum: '+d.not_checked.length+' point(s) not checked)':'')
+  const x=el('div','iaresumen'); x.textContent=_t('Phishing exposure ')+d.score+'/100'+(d.not_checked.length?_t(' (minimum: ')+d.not_checked.length+_t(' point(s) not checked)'):'')
     +d.points.map(p=>'\n\n['+p.status+'] '+p.title+(p.count?' · '+p.count:'')+(p.status==='exposed'?'\n'+p.evidence.slice(0,5).join(', ')+'\nfix: '+p.fix+'\ntrain: '+p.train:'')).join('');
   out.replaceChildren(x);
 };
@@ -1384,16 +1399,16 @@ $('#pwForm').onsubmit=async e=>{
   let d; try{ d=await api('/api/v2/password',jsonOpts({password,online:$('#pwHibp').checked})); }catch(er){ out.textContent='error: '+er.message; return; }
   $('#pwValor').value='';   // no se queda en la pagina
   out.textContent=''; const linea=t=>{ const x=el('div','tres'); x.textContent=t; out.appendChild(x); };
-  linea('score '+d.score+'/100 · up to '+d.bits+' bits · offline crack: '+d.crack_time);
-  d.problems.forEach(p=>linea('! '+p)); if(d.pwned===0) linea('not in Have I Been Pwned'); if(d.warning) linea('⚠ '+d.warning);
+  linea(_t('score ')+d.score+'/100'+_t(' · up to ')+d.bits+_t(' bits · offline crack: ')+d.crack_time);
+  d.problems.forEach(p=>linea('! '+p)); if(d.pwned===0) linea(_t('not in Have I Been Pwned')); if(d.warning) linea('⚠ '+d.warning);
 };
 let _newsCtry=null;
 async function panelNews(){
   const ov=$('#news');
   if(!_newsCtry){ try{ _newsCtry=(await(await fetch('/api/v2/news/countries')).json()).countries||[]; }catch(_){ _newsCtry=[]; } }
-  ov.innerHTML='<span class="cerrar" id="nwCerrar">✕</span><h2>📰 news · <span>pick countries — live headlines (GDELT, keyless)</span></h2>'
-    +'<div id="newsCountries"></div><div style="margin:.3rem 0 .6rem"><button class="modbtn" id="nwGo">load headlines</button> '
-    +'<span class="pbd">also toggle the 📰 layer on the map to plot them</span></div><div id="newsFeed"></div>';
+  ov.innerHTML='<span class="cerrar" id="nwCerrar">✕</span><h2>'+_t('📰 news · ')+'<span>'+_t('pick countries — live headlines (GDELT, keyless)')+'</span></h2>'
+    +'<div id="newsCountries"></div><div style="margin:.3rem 0 .6rem"><button class="modbtn" id="nwGo">'+_t('load headlines')+'</button> '
+    +'<span class="pbd">'+_t('also toggle the 📰 layer on the map to plot them')+'</span></div><div id="newsFeed"></div>';
   const cc=$('#newsCountries');
   _newsCtry.forEach(c=>{ const b=el('button','nctry'+(NEWS_SEL.includes(c.code)?' on':'')); b.type='button'; b.setAttribute('aria-pressed',NEWS_SEL.includes(c.code)); b.textContent=c.name;
     b.onclick=()=>{ if(NEWS_SEL.includes(c.code)) NEWS_SEL=NEWS_SEL.filter(x=>x!==c.code); else NEWS_SEL.push(c.code);
@@ -1403,8 +1418,8 @@ async function panelNews(){
   loadNewsFeed();
 }
 async function loadNewsFeed(){
-  const feed=$('#newsFeed'); if(!NEWS_SEL.length){ feed.innerHTML='<div class="pbd">pick at least one country</div>'; return; }
-  feed.innerHTML='<div class="pbd">loading headlines…</div>';
+  const feed=$('#newsFeed'); if(!NEWS_SEL.length){ feed.innerHTML='<div class="pbd">'+_t('pick at least one country')+'</div>'; return; }
+  feed.innerHTML='<div class="pbd">'+_t('loading headlines…')+'</div>';
   let d; try{ d=await api('/api/v2/news?countries='+NEWS_SEL.join(',')); }catch(e){ feed.textContent='error: '+e.message; return; }
   const nameByCode={}; (_newsCtry||[]).forEach(c=>nameByCode[c.code]=c.name);
   feed.innerHTML='';
@@ -1422,50 +1437,50 @@ async function loadNewsFeed(){
 /* news lives in the map's right panel (LIVE NEWS) — no standalone dock button */
 async function panelStats(){
   const ov=$('#stats');
-  ov.innerHTML='<span class="cerrar" id="stCerrar">✕</span><h2>📊 investigation stats</h2><div id="statBody">loading…</div>';
+  ov.innerHTML='<span class="cerrar" id="stCerrar">✕</span><h2>'+_t('📊 investigation stats')+'</h2><div id="statBody">'+_t('loading…')+'</div>';
   ov.style.display='block'; $('#stCerrar').onclick=()=>ov.style.display='none';
   let d={}; try{ d=await api('/api/v2/stats'); }catch(e){ $('#statBody').textContent='error: '+e.message; return; }
   const h=d.headline||{}, sev=d.severity||{};
   const scoreCls=h.risk_score>=70?'crit':h.risk_score>=35?'warn':'ok';
   const card=(n,l,cls)=>'<div class="statcard '+(cls||'')+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>';
   let html='<div class="statbig"><span class="score '+scoreCls+'" style="color:var(--'+(scoreCls==="crit"?"red":scoreCls==="warn"?"amber":"green")+')">'+(h.risk_score||0)+'</span>'
-    +'<span class="sl">/100 risk score · '+(Number(h.entities)||0)+' entities · '+esc(d.workspace||'no workspace')+'</span></div>';
+    +'<span class="sl">'+_t('/100 risk score · ')+(Number(h.entities)||0)+_t(' entities · ')+esc(d.workspace||_t('no workspace'))+'</span></div>';
   html+='<div class="statgrid">';
-  html+=card(sev.critical||0,'critical', (sev.critical? 'crit':''));
-  html+=card(sev.high||0,'high',(sev.high?'warn':''));
-  html+=card(h.cves_actively_exploited||0,'exploited CVEs',(h.cves_actively_exploited?'crit':''));
-  html+=card(h.exposed_secrets||0,'exposed secrets',(h.exposed_secrets?'crit':''));
-  html+=card(h.exposed_files||0,'exposed files',(h.exposed_files?'warn':''));
-  html+=card(h.open_ports||0,'open ports');
-  html+=card(h.cves||0,'CVEs total');
-  html+=card(h.subdomains||0,'subdomains');
+  html+=card(sev.critical||0,_t('critical'), (sev.critical? 'crit':''));
+  html+=card(sev.high||0,_t('high'),(sev.high?'warn':''));
+  html+=card(h.cves_actively_exploited||0,_t('exploited CVEs'),(h.cves_actively_exploited?'crit':''));
+  html+=card(h.exposed_secrets||0,_t('exposed secrets'),(h.exposed_secrets?'crit':''));
+  html+=card(h.exposed_files||0,_t('exposed files'),(h.exposed_files?'warn':''));
+  html+=card(h.open_ports||0,_t('open ports'));
+  html+=card(h.cves||0,_t('CVEs total'));
+  html+=card(h.subdomains||0,_t('subdomains'));
   html+=card(h.ips||0,'IPs');
-  html+=card(h.located_on_map||0,'on map');
+  html+=card(h.located_on_map||0,_t('on map'));
   html+='</div>';
-  if((d.countries||[]).length) html+='<div class="nsec">countries</div><div class="pbd">'+d.countries.map(esc).join(' · ')+'</div>';
-  if((d.by_type)){ html+='<div class="nsec">entities by type</div><div class="pbd">'+Object.entries(d.by_type).sort((a,b)=>b[1]-a[1]).map(([k,v])=>esc(k)+': '+v).join(' · ')+'</div>'; }
+  if((d.countries||[]).length) html+='<div class="nsec">'+_t('countries')+'</div><div class="pbd">'+d.countries.map(esc).join(' · ')+'</div>';
+  if((d.by_type)){ html+='<div class="nsec">'+_t('entities by type')+'</div><div class="pbd">'+Object.entries(d.by_type).sort((a,b)=>b[1]-a[1]).map(([k,v])=>esc(k)+': '+v).join(' · ')+'</div>'; }
   $('#statBody').innerHTML=html;
 }
 $('#btnStats').onclick=(e)=>{ e.preventDefault(); panelStats(); };
 async function panelBrief(){
   const ov=$('#brief');
-  ov.innerHTML='<span class="cerrar" id="brCerrar">✕</span><h2>📋 world briefing · <span style="color:var(--muted);font-size:.7rem">live feeds · no AI needed</span></h2>'
-    +'<div id="briefText">loading…</div><div id="briefAIwrap"></div>';
+  ov.innerHTML='<span class="cerrar" id="brCerrar">✕</span><h2>'+_t('📋 world briefing · ')+'<span style="color:var(--muted);font-size:.7rem">'+_t('live feeds · no AI needed')+'</span></h2>'
+    +'<div id="briefText">'+_t('loading…')+'</div><div id="briefAIwrap"></div>';
   ov.style.display='block'; $('#brCerrar').onclick=()=>ov.style.display='none';
   let d={}; try{ d=await api('/api/v2/briefing'); }catch(e){ $('#briefText').textContent='error: '+e.message; return; }
-  $('#briefText').textContent=d.digest||'(no data)';
+  $('#briefText').textContent=d.digest||_t('(no data)');
   const w=$('#briefAIwrap');
   const b=el('button','modbtn');
-  b.textContent=d.ai_available?'✨ enhance with local AI (Ollama)':'AI off — Ollama not detected';
+  b.textContent=d.ai_available?_t('✨ enhance with local AI (Ollama)'):_t('AI off — Ollama not detected');
   if(!d.ai_available){ b.disabled=true; b.style.opacity=.5; }
-  b.onclick=async()=>{ b.textContent='thinking… (runs Ollama only now, then frees RAM)'; b.disabled=true;
+  b.onclick=async()=>{ b.textContent=_t('thinking… (runs Ollama only now, then frees RAM)'); b.disabled=true;
     try{ const r=await(await fetch('/api/v2/briefing?ai=1')).json();
       if(r.ai){ const a=el('div'); a.id='briefAI'; a.textContent=r.ai; w.innerHTML=''; w.appendChild(a); }
-      else { b.textContent=r.ai_note||'AI unavailable'; b.disabled=false; }
+      else { b.textContent=r.ai_note||_t('AI unavailable'); b.disabled=false; }
     }catch(e){ b.textContent='error: '+e.message; b.disabled=false; } };
   w.innerHTML=''; w.appendChild(b);
   const note=el('div'); note.style.cssText='color:var(--muted);font-size:.64rem;margin-top:.5rem';
-  note.textContent='Base briefing is pure data (instant, works on any machine). AI is optional and only runs when you click.';
+  note.textContent=_t('Base briefing is pure data (instant, works on any machine). AI is optional and only runs when you click.');
   w.appendChild(note);
 }
 $('#btnBrief').onclick=(e)=>{ e.preventDefault(); panelBrief(); };
@@ -1478,7 +1493,7 @@ let MAP_NOTES={};          // why a layer brought nothing (no key, source down):
 async function mapFetch(name,url){
   try{ const d=await api(url); if(d.error) throw new Error(d.error);   // fuente caida: llega con 200 y 0 puntos
     MAP_NOTES[name]=(d.points||d.zones||d.sats||[]).length?'':(d.note||''); return d; }
-  catch(e){ MAP_NOTES[name]='not loaded: '+e.message; return {}; }
+  catch(e){ MAP_NOTES[name]=_t('not loaded: ')+e.message; return {}; }
 }
 const LAYER_STYLE={
   case:{color:'#f7768e',radius:6}, quakes:{color:'#e0af68',radius:4},
@@ -1648,7 +1663,7 @@ async function mapLoadRain(){
   if(!MAP_ON.rain){ if(MAP.getLayer('rain')) MAP.removeLayer('rain'); if(MAP.getSource('rain')) MAP.removeSource('rain'); return; }
   if(MAP.getSource('rain')) return;
   const w=await mapFetch('rain','/api/v2/map/weather');
-  if(!w.host||!w.path){ MAP_NOTES.rain=MAP_NOTES.rain||'no radar data'; updateMapInfo(); return; }
+  if(!w.host||!w.path){ MAP_NOTES.rain=MAP_NOTES.rain||_t('no radar data'); updateMapInfo(); return; }
   MAP.addSource('rain',{type:'raster',tiles:[w.host+w.path+'/256/{z}/{x}/{y}/2/1_1.png'],tileSize:256});
   // put rain under the point layers so dots stay on top
   const firstPt = ['case','quakes','flights','fires','disasters','news'].find(id=>MAP.getLayer(id));
@@ -1722,10 +1737,10 @@ const MAP_STYLE={
 };
 // layers menu (icon, label). data comes from the functions already wired.
 const WM_LAYERS=[
-  ['case','🎯','CASE'],['arcs','↔','ARCS'],['news','📰','LIVE NEWS'],
-  ['quakes','🌋','EARTHQUAKES'],['flights','✈️','AVIATION'],['fires','🔥','FIRES'],
-  ['disasters','🌊','DISASTERS'],['rain','🌧️','SEVERE WEATHER'],['cables','🔌','UNDERSEA CABLES'],
-  ['sats','🛰️','SATELLITES'],['webcams','📷','LIVE WEBCAMS']
+  ['case','🎯',_t('CASE')],['arcs','↔',_t('ARCS')],['news','📰',_t('LIVE NEWS')],
+  ['quakes','🌋',_t('EARTHQUAKES')],['flights','✈️',_t('AVIATION')],['fires','🔥',_t('FIRES')],
+  ['disasters','🌊',_t('DISASTERS')],['rain','🌧️',_t('SEVERE WEATHER')],['cables','🔌',_t('UNDERSEA CABLES')],
+  ['sats','🛰️',_t('SATELLITES')],['webcams','📷',_t('LIVE WEBCAMS')]
 ];
 let MAP_3D=false;
 function buildLayerMenu(){
@@ -1751,7 +1766,7 @@ function panelMap(){
   if(!$('#wmClock').dataset.on){ $('#wmClock').dataset.on='1';
     setInterval(()=>{ $('#wmClock').textContent=new Date().toISOString().slice(0,19).replace('T',' ')+' UTC'; },1000); }
   if(!MAP){
-    if(typeof maplibregl==='undefined'){ $('#mapinfo').textContent='map library failed to load — hard-refresh (Ctrl+Shift+R)'; return; }
+    if(typeof maplibregl==='undefined'){ $('#mapinfo').textContent=_t('map library failed to load — hard-refresh (Ctrl+Shift+R)'); return; }
     MAP=new maplibregl.Map({container:'mapcanvas',style:MAP_STYLE,center:[20,25],zoom:1.6,
       attributionControl:false,renderWorldCopies:true});
     MAP.on('style.load',()=>{ mapRefreshAll();
@@ -1816,8 +1831,8 @@ async function wmBuildCams(){
   if(!cams.length){
     tabs.innerHTML='';
     $('#wmCamBox').innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.68rem;line-height:1.5">'
-      +esc(MAP_NOTES.webcams||'no cameras')+'<br><a href="https://api.windy.com/keys" target="_blank" style="color:var(--cyan)">get a free Windy key</a>'
-      +' → paste it in 🔑 keys (windy). Real public cameras then appear here and on the map.</div>';
+      +esc(MAP_NOTES.webcams||_t('no cameras'))+'<br><a href="https://api.windy.com/keys" target="_blank" style="color:var(--cyan)">'+_t('get a free Windy key')+'</a>'
+      +_t(' → paste it in 🔑 keys (windy). Real public cameras then appear here and on the map.')+'</div>';
     return;
   }
   cams.slice(0,12).forEach((c,i)=>{ const b=el('button','wmtv'); b.type='button'; b.textContent=(c.city||c.label||('cam '+(i+1))).slice(0,14);
@@ -1834,8 +1849,8 @@ function wmBuildNewsChips(){
       c.setAttribute('aria-pressed',c.classList.toggle('on')); wmLoadNews(); }; box.appendChild(c); });
 }
 async function wmLoadNews(){
-  const list=$('#wmNewsList'); list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">loading…</div>';
-  if(!NEWS_SEL.length){ list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">pick countries above</div>'; return; }
+  const list=$('#wmNewsList'); list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">'+_t('loading…')+'</div>';
+  if(!NEWS_SEL.length){ list.innerHTML='<div style="padding:.7rem;color:var(--muted);font-size:.7rem">'+_t('pick countries above')+'</div>'; return; }
   let d; try{ d=await api('/api/v2/news?countries='+NEWS_SEL.join(',')); }catch(e){ list.textContent='error: '+e.message; return; }
   const arts=[]; Object.values(d.news||{}).forEach(a=>arts.push(...a));
   $('#wmNewsN').textContent=arts.length||'';
@@ -1870,9 +1885,9 @@ const KEYS_INFO=[
 async function panelKeys(){
   const ov=$('#keys');
   let conf=new Set(); try{ conf=new Set((await (await fetch('/api/v2/keys')).json()).servicios||[]); }catch(_){}
-  ov.innerHTML='<span class="cerrar" id="kCerrar">✕</span><h2>API keys · <span>encrypted vault (Fernet) · keys never leave your machine</span></h2>'
-    +'<div style="color:var(--muted);font-size:.7rem;margin-bottom:.6rem;line-height:1.5">OBSIDIAN is <b style="color:var(--green)">keyless-first</b> — most of it works with no key at all. '
-    +'These are optional & bring-your-own; almost all have a free tier. Each row says what it unlocks.</div>';
+  ov.innerHTML='<span class="cerrar" id="kCerrar">✕</span><h2>'+_t('API keys · ')+'<span>'+_t('encrypted vault (Fernet) · keys never leave your machine')+'</span></h2>'
+    +'<div style="color:var(--muted);font-size:.7rem;margin-bottom:.6rem;line-height:1.5">'+_t('OBSIDIAN is ')+'<b style="color:var(--green)">keyless-first</b>'+_t(' — most of it works with no key at all. ')
+    +_t('These are optional & bring-your-own; almost all have a free tier. Each row says what it unlocks.')+'</div>';
   let cat='';
   KEYS_INFO.forEach(([s,hint,desc,free,link,category])=>{
     if(category!==cat){ cat=category; const h=el('div'); h.textContent=cat.toUpperCase();
@@ -1880,22 +1895,22 @@ async function panelKeys(){
     const wrap=el('div'); wrap.style.cssText='border-bottom:1px solid var(--line);padding:.4rem 0';
     const row=el('div','krow'); const ok=conf.has(s);
     const lab=el('span','ks'); lab.innerHTML=esc(s)+(ok?' <b style="color:var(--green)">●</b>':'')
-      +' <span style="font-size:.58rem;color:'+(free?'var(--green)':'var(--red)')+'">'+(free?'FREE':'PAID')+'</span>';
+      +' <span style="font-size:.58rem;color:'+(free?'var(--green)':'var(--red)')+'">'+(free?_t('FREE'):_t('PAID'))+'</span>';
     row.appendChild(lab);
-    const inp=el('input'); inp.type='password'; inp.placeholder=ok?'(configured) — enter a new one to replace':hint; row.appendChild(inp);
-    const g=el('button'); g.textContent='save'; g.onclick=async()=>{ if(!inp.value)return;
+    const inp=el('input'); inp.type='password'; inp.placeholder=ok?_t('(configured) — enter a new one to replace'):hint; row.appendChild(inp);
+    const g=el('button'); g.textContent=_t('save'); g.onclick=async()=>{ if(!inp.value)return;
       try{ await api('/api/v2/keys',jsonOpts({service:s,value:inp.value})); }
-      catch(e){ st.textContent='not saved: '+e.message; st.style.color='var(--red)'; return; }
-      inp.value=''; setStatus(''+s+' saved'); panelKeys(); }; row.appendChild(g);
+      catch(e){ st.textContent=_t('not saved: ')+e.message; st.style.color='var(--red)'; return; }
+      inp.value=''; setStatus(''+s+_t(' saved')); panelKeys(); }; row.appendChild(g);
     const st=el('span','kst');
-    if(link){ const o=el('a'); o.textContent='get key ↗'; o.href=link; o.target='_blank'; o.rel='noopener noreferrer';
+    if(link){ const o=el('a'); o.textContent=_t('get key ↗'); o.href=link; o.target='_blank'; o.rel='noopener noreferrer';
       o.style.cssText='color:var(--cyan);font-size:.66rem;text-decoration:underline;white-space:nowrap'; row.appendChild(o); }
-    const p=el('button'); p.textContent='test'; p.onclick=async()=>{ st.textContent='testing '+s+'…'; st.style.color='var(--muted)';
+    const p=el('button'); p.textContent=_t('test'); p.onclick=async()=>{ st.textContent=_t('testing ')+s+'…'; st.style.color='var(--muted)';
       try{ const d=await (await fetch('/api/v2/keys/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({service:s})})).json();
-        st.textContent=d.nota||d.error||'no response'; st.style.color=d.ok?'var(--green)':'var(--amber)'; }catch(e){ st.textContent='error: '+e.message; } };
+        st.textContent=d.nota||d.error||_t('no response'); st.style.color=d.ok?'var(--green)':'var(--amber)'; }catch(e){ st.textContent='error: '+e.message; } };
     row.appendChild(p);
-    if(ok){ const b=el('button'); b.textContent='delete'; b.onclick=async()=>{
-      try{ await api('/api/v2/keys',jsonOpts({service:s},'DELETE')); }catch(e){ st.textContent='not deleted: '+e.message; st.style.color='var(--red)'; return; }
+    if(ok){ const b=el('button'); b.textContent=_t('delete'); b.onclick=async()=>{
+      try{ await api('/api/v2/keys',jsonOpts({service:s},'DELETE')); }catch(e){ st.textContent=_t('not deleted: ')+e.message; st.style.color='var(--red)'; return; }
       panelKeys(); }; row.appendChild(b); }
     wrap.appendChild(row);
     const d2=el('div'); d2.textContent=desc; d2.style.cssText='color:var(--muted);font-size:.64rem;margin:.2rem 0 0 .1rem'; wrap.appendChild(d2);
@@ -1908,18 +1923,18 @@ async function panelOpsec(){
   const ov=$('#opsec');
   // abre YA: el estado verifica la IP de salida por red y puede tardar segundos
   const abierto=ov.style.display==='block';
-  if(!abierto){ ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>🛡 OPSEC shield · <span>checking…</span></h2>';
+  if(!abierto){ ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>'+_t('🛡 OPSEC shield · ')+'<span>'+_t('checking…')+'</span></h2>';
     ov.style.display='block'; $('#opCerrar').onclick=()=>ov.style.display='none'; }
   const turno=ov.dataset.turno=String(+(ov.dataset.turno||0)+1);
   let d={}; try{ d=await(await fetch('/api/v2/opsec/status')).json(); }catch(_){}
   if(ov.style.display!=='block'||ov.dataset.turno!==turno) return;   // lo cerraron o hay una respuesta mas nueva
   const engaged=d.shield==='engaged';
   const pill=$('#btnOpsec'); if(pill){ pill.classList.toggle('up',!!engaged); pill.classList.toggle('down',!engaged); }   // classList: no borrar 'dockbtn'
-  ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>🛡 OPSEC shield · <span>'
-    +(engaged?'<b style="color:var(--green)">ENGAGED</b>':'<b style="color:var(--red)">DOWN</b>')+'</span></h2>';
-  [['PARANOID MODE',d.paranoid,'/api/v2/opsec/paranoid'],
-   ['Kill-switch (fail-closed)',d.killswitch,'/api/v2/opsec/killswitch'],
-   ['Tor route',d.anonymous,'/api/v2/opsec/anonymous']].forEach(([label,on,url])=>{
+  ov.innerHTML='<span class="cerrar" id="opCerrar">✕</span><h2>'+_t('🛡 OPSEC shield · ')+'<span>'
+    +(engaged?'<b style="color:var(--green)">'+_t('ENGAGED')+'</b>':'<b style="color:var(--red)">'+_t('DOWN')+'</b>')+'</span></h2>';
+  [[_t('PARANOID MODE'),d.paranoid,'/api/v2/opsec/paranoid'],
+   [_t('Kill-switch (fail-closed)'),d.killswitch,'/api/v2/opsec/killswitch'],
+   [_t('Tor route'),d.anonymous,'/api/v2/opsec/anonymous']].forEach(([label,on,url])=>{
     const r=el('div','oprow'); const s=el('span'); s.textContent=label; r.appendChild(s);
     const b=el('button','optog '+(on?'on':'off')); b.textContent=on?'ON':'OFF';
     b.onclick=async()=>{ b.textContent='…';
@@ -1928,22 +1943,22 @@ async function panelOpsec(){
       panelOpsec(); };
     r.appendChild(b); ov.appendChild(r);
   });
-  const yn=v=> v===true?'<b style="color:var(--red)">yes</b>':(v===false?'<b style="color:var(--green)">no</b>':'—');
+  const yn=v=> v===true?'<b style="color:var(--red)">'+_t('yes')+'</b>':(v===false?'<b style="color:var(--green)">no</b>':'—');
   const info=el('div','opinfo');
-  info.innerHTML='Tor available: '+(d.tor_available?'<b style="color:var(--green)">yes</b>':'<b style="color:var(--red)">no</b>')
-    +'<br>Exit IP: <b>'+esc(d.exit_ip||'—')+'</b>'+(d.exit_country?' ('+esc(d.exit_country)+')':'')
-    +'<br>IP leak: '+yn(d.leak)
-    +'<br>Proxies: '+(Number(d.proxies)||0)+' · UA hygiene: '+(d.hygiene?'on':'off')
+  info.innerHTML=_t('Tor available: ')+(d.tor_available?'<b style="color:var(--green)">'+_t('yes')+'</b>':'<b style="color:var(--red)">no</b>')
+    +'<br>'+_t('Exit IP: ')+'<b>'+esc(d.exit_ip||'—')+'</b>'+(d.exit_country?' ('+esc(d.exit_country)+')':'')
+    +'<br>'+_t('IP leak: ')+yn(d.leak)
+    +'<br>Proxies: '+(Number(d.proxies)||0)+_t(' · UA hygiene: ')+(d.hygiene?_t('enabled'):_t('off'))
     +' · Jitter: '+(d.jitter&&d.jitter.max>0?d.jitter.min+'–'+d.jitter.max+'s':'off')
-    +'<br>Footprint exposed: '+(d.footprint_exposed||0)+'/'+(d.footprint_total||0)
-    +'<br>These switches apply to every tab and case.';
+    +'<br>'+_t('Footprint exposed: ')+(d.footprint_exposed||0)+'/'+(d.footprint_total||0)
+    +'<br>'+_t('These switches apply to every tab and case.');
   ov.appendChild(info);
   const acts=el('div','opacts');
-  const rot=el('button','modbtn'); rot.textContent='↻ new Tor identity';
-  rot.onclick=async()=>{ rot.textContent='rotating…';
-    try{ const r=await(await fetch('/api/v2/opsec/identity',{method:'POST'})).json(); setStatus(r.nota||(r.rotated?'new Tor identity':'no'),r.rotated?'':'run'); }
+  const rot=el('button','modbtn'); rot.textContent=_t('↻ new Tor identity');
+  rot.onclick=async()=>{ rot.textContent=_t('rotating…');
+    try{ const r=await(await fetch('/api/v2/opsec/identity',{method:'POST'})).json(); setStatus(r.nota||(r.rotated?_t('new Tor identity'):'no'),r.rotated?'':'run'); }
     catch(e){ setStatus('error: '+e.message,'err'); } panelOpsec(); };
-  const rec=el('button','modbtn'); rec.textContent='⟳ re-check';
+  const rec=el('button','modbtn'); rec.textContent=_t('⟳ re-check');
   rec.onclick=async()=>{ try{ await fetch('/api/v2/opsec/status?verify=1'); }catch(_){} panelOpsec(); };
   acts.appendChild(rot); acts.appendChild(rec); ov.appendChild(acts);
   ov.style.display='block'; $('#opCerrar').onclick=()=>ov.style.display='none';
@@ -1959,17 +1974,17 @@ async function setupPtyButton(){
     const on=$('#ptyBox').style.display!=='none';
     if(on){ // back to basic
       $('#ptyBox').style.display='none'; $('#termout').style.display='block'; $('.termin').style.display='flex';
-      btn.textContent='▶ interactive (vim/top)';
+      btn.textContent=_t('▶ interactive (vim/top)');
       if(PTY_WS){ try{PTY_WS.close();}catch(_){} PTY_WS=null; }
       return;
     }
     $('#termout').style.display='none'; $('.termin').style.display='none'; $('#ptyBox').style.display='block';
-    btn.textContent='▉ basic shell';
+    btn.textContent=_t('▉ basic shell');
     startPty();
   };
 }
 function startPty(){
-  if(typeof Terminal==='undefined'){ $('#ptyBox').textContent='xterm not loaded (hard-refresh)'; return; }
+  if(typeof Terminal==='undefined'){ $('#ptyBox').textContent=_t('xterm not loaded (hard-refresh)'); return; }
   const box=$('#ptyBox'); box.innerHTML='';
   PTY_TERM=new Terminal({fontSize:13,fontFamily:'ui-monospace,monospace',theme:{background:'#05070a',foreground:'#c8d2dc'},cursorBlink:true});
   try{ PTY_FIT=new FitAddon.FitAddon(); PTY_TERM.loadAddon(PTY_FIT); }catch(_){ PTY_FIT=null; }
@@ -1990,18 +2005,18 @@ async function panelTerminal(){
   const ov=$('#terminal');
   if(!_termInit){
     ov.innerHTML='<span class="cerrar" id="tmCerrar">✕</span>'
-      +'<h2>⌨ terminal · <span>runs on THIS host · localhost only</span> '
-      +'<button class="modbtn" id="termPtyBtn" style="margin-left:.5rem">▶ interactive (vim/top)</button></h2>'
+      +'<h2>⌨ terminal · <span>'+_t('runs on THIS host · localhost only')+'</span> '
+      +'<button class="modbtn" id="termPtyBtn" style="margin-left:.5rem">'+_t('▶ interactive (vim/top)')+'</button></h2>'
       +'<pre id="termout"></pre>'
       +'<div id="ptyBox" style="display:none;flex:1;min-height:0"></div>'
-      +'<div class="termin"><span id="termcwd">$</span><input id="termcmd" autocomplete="off" spellcheck="false" placeholder="type a command… (git clone, ls, pip, cd)"><button class="modbtn" id="termRun">run ▶</button></div>';
+      +'<div class="termin"><span id="termcwd">$</span><input id="termcmd" autocomplete="off" spellcheck="false" placeholder="'+_t('type a command… (git clone, ls, pip, cd)')+'"><button class="modbtn" id="termRun">'+_t('run ▶')+'</button></div>';
     setupPtyButton();
     const out=$('#termout');
     try{ const s=await(await fetch('/api/v2/terminal')).json();
       if(s && s.enabled && !s.error){ TERM_CWD=s.cwd||'~';
         out.textContent='OBSIDIAN shell — real commands on this host. cd persists, type "clear" to wipe.\n(not a full PTY: interactive apps like vim/top won\'t work)\n\n'; }
-      else { out.textContent='terminal disabled: '+((s&&s.error)||'OBSIDIAN is exposed to the network')+'\n'; }
-    }catch(e){ out.textContent='could not reach terminal: '+e.message+'\n'; }
+      else { out.textContent=_t('terminal disabled: ')+((s&&s.error)||_t('OBSIDIAN is exposed to the network'))+'\n'; }
+    }catch(e){ out.textContent=_t('could not reach terminal: ')+e.message+'\n'; }
     $('#termcwd').textContent=TERM_CWD+' $';
     const inp=$('#termcmd');
     async function termRun(){
@@ -2031,30 +2046,30 @@ $('#btnTerminal').onclick=(e)=>{ e.preventDefault(); panelTerminal(); };
 let MSF_CID=null, MSF_POLL=null;
 async function panelMsf(){
   const ov=$('#msf'); ov.style.display='flex'; ov.style.flexDirection='column';
-  ov.innerHTML='<span class="cerrar" id="msfCerrar">✕</span><h2>💥 metasploit console</h2>'
-    +'<div class="msfwarn">⚠ EXPLOITATION FRAMEWORK — use ONLY against systems you are authorized to test (your lab, a CTF, an engagement). Loopback-only + login-gated.</div>'
-    +'<div id="msfStatus">checking msfrpcd…</div><div id="msfBody"></div>';
+  ov.innerHTML='<span class="cerrar" id="msfCerrar">✕</span><h2>'+_t('💥 metasploit console')+'</h2>'
+    +'<div class="msfwarn">'+_t('⚠ EXPLOITATION FRAMEWORK — use ONLY against systems you are authorized to test (your lab, a CTF, an engagement). Loopback-only + login-gated.')+'</div>'
+    +'<div id="msfStatus">'+_t('checking msfrpcd…')+'</div><div id="msfBody"></div>';
   $('#msfCerrar').onclick=()=>{ ov.style.display='none'; if(MSF_POLL){clearInterval(MSF_POLL);MSF_POLL=null;} };
   let s={}; try{ s=await(await fetch('/api/v2/msf/status')).json(); }catch(e){ $('#msfStatus').textContent='error: '+e.message; return; }
   if(s.gated){ $('#msfStatus').textContent='🔒 '+s.note; return; }
   if(s.connected){
     const m=s.modules||{};
-    $('#msfStatus').innerHTML='<b>connected</b> · Metasploit '+esc(String(s.version&&s.version.version||''))
-      +' · '+(m.exploits||0)+' exploits · '+(m.auxiliary||0)+' aux · '+(m.payloads||0)+' payloads';
+    $('#msfStatus').innerHTML='<b>'+_t('connected')+'</b> · Metasploit '+esc(String(s.version&&s.version.version||''))
+      +' · '+(m.exploits||0)+' exploits · '+(m.auxiliary||0)+' aux · '+(m.payloads||0)+_t(' payloads');
     $('#msfBody').innerHTML='<pre id="msfOut">starting console…\n</pre>'
-      +'<div class="msfin"><span id="msfPrompt">msf ></span><input id="msfCmd" autocomplete="off" spellcheck="false" placeholder="msfconsole command… (e.g. search type:exploit smb)"></div>';
+      +'<div class="msfin"><span id="msfPrompt">msf ></span><input id="msfCmd" autocomplete="off" spellcheck="false" placeholder="'+_t('msfconsole command… (e.g. search type:exploit smb)')+'"></div>';
     startMsfConsole();
   } else {
     // not connected -> show setup + config form
-    $('#msfStatus').textContent = s.error ? ('not connected: '+s.error) : (s.note||'not configured');
+    $('#msfStatus').textContent = s.error ? (_t('not connected: ')+s.error) : (s.note||_t('not configured'));
     $('#msfBody').innerHTML='<div id="msfCfg" style="margin-top:.5rem;font-family:var(--mono);font-size:.72rem;color:var(--muted)">'
-      +'<div>1) On the host: <b style="color:var(--text)">msfrpcd -P yourpass -S -a 127.0.0.1</b></div>'
-      +'<div style="margin:.4rem 0">2) Save the connection here:</div>'
-      +'<input id="msfP" type="password" placeholder="msfrpcd password"><input id="msfH" placeholder="host (127.0.0.1)"><input id="msfPort" placeholder="port (55553)">'
+      +'<div>'+_t('1) On the host: ')+'<b style="color:var(--text)">msfrpcd -P yourpass -S -a 127.0.0.1</b></div>'
+      +'<div style="margin:.4rem 0">'+_t('2) Save the connection here:')+'</div>'
+      +'<input id="msfP" type="password" placeholder="'+_t('msfrpcd password')+'"><input id="msfH" placeholder="host (127.0.0.1)"><input id="msfPort" placeholder="'+_t('port (55553)')+'">'
       +'<button class="modbtn" id="msfSave">save &amp; connect</button></div>';
     $('#msfSave').onclick=async()=>{
       try{ await api('/api/v2/msf/config',jsonOpts({password:$('#msfP').value,host:$('#msfH').value||undefined,port:$('#msfPort').value||undefined})); }
-      catch(e){ $('#msfStatus').textContent='not saved: '+e.message; return; }
+      catch(e){ $('#msfStatus').textContent=_t('not saved: ')+e.message; return; }
       panelMsf();
     };
   }
@@ -2062,7 +2077,7 @@ async function panelMsf(){
 async function startMsfConsole(){
   const out=$('#msfOut'), inp=$('#msfCmd');
   try{ const c=await(await fetch('/api/v2/msf/console',{method:'POST'})).json(); MSF_CID=c.id!=null?c.id:'0'; }
-  catch(e){ out.textContent+='could not create console: '+e.message; return; }
+  catch(e){ out.textContent+=_t('could not create console: ')+e.message; return; }
   async function poll(){
     try{ const d=await(await fetch('/api/v2/msf/console/read?id='+MSF_CID)).json();
       if(d.data){ out.textContent+=d.data; out.scrollTop=out.scrollHeight; }
@@ -2082,81 +2097,81 @@ $('#btnMsf').onclick=(e)=>{ e.preventDefault(); panelMsf(); };
 async function panelPlaybooks(){
   const ov=$('#playbooks');
   let pbs=[]; try{ pbs=(await(await fetch('/api/v2/playbooks')).json()).playbooks||[]; }catch(_){}
-  ov.innerHTML='<span class="cerrar" id="pbCerrar">✕</span><h2>▶ playbooks · <span>1-click recon chains</span></h2>';
+  ov.innerHTML='<span class="cerrar" id="pbCerrar">✕</span><h2>▶ playbooks · <span>'+_t('1-click recon chains')+'</span></h2>';
   const tgt=el('input'); tgt.id='pbTarget'; tgt.autocomplete='off'; tgt.spellcheck=false;
-  tgt.placeholder='target — domain / ip / user / email'; ov.appendChild(tgt);
+  tgt.placeholder=_t('target — domain / ip / user / email'); ov.appendChild(tgt);
   pbs.forEach(p=>{
     const row=el('div','pbrow');
     const info=el('div');
     info.innerHTML='<b>'+esc(p.name)+'</b> <span class="pbin">'+esc(p.input)+'</span>'
-      +(p.user?' <span class="pbin">yours</span>':'')
-      +((p.active_steps||[]).length?' <span class="pbin" style="color:var(--red)" title="'+esc(p.active_steps.join(', '))+'">ACTIVE</span>':'')+'<br>'
-      +'<span class="pbd">'+esc(p.description)+' · '+p.steps+' steps</span>';
+      +(p.user?' <span class="pbin">'+_t('yours')+'</span>':'')
+      +((p.active_steps||[]).length?' <span class="pbin" style="color:var(--red)" title="'+esc(p.active_steps.join(', '))+'">'+_t('ACTIVE')+'</span>':'')+'<br>'
+      +'<span class="pbd">'+esc(p.description)+' · '+p.steps+_t(' steps')+'</span>';
     row.appendChild(info);
-    const b=el('button','modbtn'); b.textContent='run';
+    const b=el('button','modbtn'); b.textContent=_t('run');
     b.onclick=async()=>{ const v=tgt.value.trim(); if(!v){ tgt.focus(); return; }
-      b.textContent='running…'; setStatus('playbook '+p.name+' on '+v+'… (may take a bit)','run');
+      b.textContent=_t('running…'); setStatus('playbook '+p.name+_t(' on ')+v+_t('… (may take a bit)'),'run');
       try{ const d=await(await fetch('/api/v2/playbook',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({playbook:p.name,value:v})})).json();
         if(d.error){ setStatus(d.error,'err'); }
-        else { setStatus('✓ '+p.name+': +'+d.produced+' entities ('+d.total_entities+' total)');
+        else { setStatus('✓ '+p.name+': +'+d.produced+_t(' entities (')+d.total_entities+' total)');
                pintarGrafo(); pintarHallazgos(); } }
       catch(e){ setStatus('error: '+e.message,'err'); }
-      b.textContent='run'; };
+      b.textContent=_t('run'); };
     row.appendChild(b); ov.appendChild(row);
   });
   const imp=el('div','pbimport');
   imp.innerHTML='<div class="modtit">BULK IMPORT — paste targets (one per line; type auto-detected)</div>';
   const ta=el('textarea'); ta.id='pbImportText'; ta.placeholder='example.com\n1.2.3.4\nuser@mail.com';
   imp.appendChild(ta);
-  const ib=el('button','modbtn'); ib.textContent='import to graph';
-  ib.onclick=async()=>{ const t=ta.value.trim(); if(!t) return; ib.textContent='importing…';
+  const ib=el('button','modbtn'); ib.textContent=_t('import to graph');
+  ib.onclick=async()=>{ const t=ta.value.trim(); if(!t) return; ib.textContent=_t('importing…');
     try{ const d=await api('/api/v2/import',jsonOpts({text:t}));
-      setStatus('✓ imported '+d.added+' ('+d.total_entities+' total)'); pintarGrafo(); }
+      setStatus(_t('✓ imported ')+d.added+' ('+d.total_entities+' total)'); pintarGrafo(); }
     catch(e){ setStatus('error: '+e.message,'err'); }
-    ib.textContent='import to graph'; };
+    ib.textContent=_t('import to graph'); };
   imp.appendChild(ib);
-  const fi=el('div','modtit'); fi.style.marginTop='.6rem'; fi.textContent='IMPORT CASE — Maltego (.mtgx / .graphml) or SpiderFoot (CSV / JSON export)';
+  const fi=el('div','modtit'); fi.style.marginTop='.6rem'; fi.textContent=_t('IMPORT CASE — Maltego (.mtgx / .graphml) or SpiderFoot (CSV / JSON export)');
   imp.appendChild(fi);
   const fin=document.createElement('input'); fin.type='file'; fin.id='pbImportFile'; fin.accept='.mtgx,.graphml,.xml,.csv,.json';
-  fin.setAttribute('aria-label','import Maltego or SpiderFoot file');
-  fin.onchange=async()=>{ const f=fin.files[0]; if(!f) return; setStatus('importing '+f.name+' …','run');
+  fin.setAttribute('aria-label',_t('import Maltego or SpiderFoot file'));
+  fin.onchange=async()=>{ const f=fin.files[0]; if(!f) return; setStatus(_t('importing ')+f.name+' …','run');
     const fd=new FormData(); fd.append('file',f);
     try{ const d=await api('/api/v2/import/file',{method:'POST',body:fd});
-      setStatus('✓ '+d.origen+': +'+d.entidades+' entities, '+d.relaciones+' links'+(d.saltadas?' · '+d.saltadas+' skipped':'')+' ('+d.total_entities+' total)');
+      setStatus('✓ '+d.origen+': +'+d.entidades+_t(' entities, ')+d.relaciones+_t(' links')+(d.saltadas?' · '+d.saltadas+_t(' skipped'):'')+' ('+d.total_entities+' total)');
       pintarGrafo(); }
-    catch(e){ setStatus('import failed: '+e.message,'err'); }
+    catch(e){ setStatus(_t('import failed: ')+e.message,'err'); }
     fin.value=''; };
   imp.appendChild(fin);
   const rt=el('div','modtit'); rt.style.marginTop='.6rem'; imp.appendChild(rt);
   const rta=el('textarea'); rta.id='pbRules'; rta.spellcheck=false; rta.style.minHeight='9rem';
   rta.placeholder="- name: mi-regla\n  severity: high\n  message: \"{value} sin DNS y con CNAME\"\n  when:\n    type: subdomain\n    tags_all: [no-dns]\n    related: {type: ip, tags_any: [abusive]}";
   imp.appendChild(rta);
-  const rb=el('button','modbtn'); rb.textContent='save rules';
+  const rb=el('button','modbtn'); rb.textContent=_t('save rules');
   const cargarReglas=async()=>{ try{ const d=await api('/api/v2/rules');
-      rt.textContent='CORRELATION RULES (YAML) — yours: '+d.reglas.length+' · built-in pack: '+d.paquete.length+' (reglas/default.yaml documents the format)';
-      rta.value=d.yaml||''; }catch(e){ rt.textContent='CORRELATION RULES — '+e.message; } };
-  rb.onclick=async()=>{ rb.textContent='saving…';
+      rt.textContent=_t('CORRELATION RULES (YAML) — yours: ')+d.reglas.length+_t(' · built-in pack: ')+d.paquete.length+_t(' (reglas/default.yaml documents the format)');
+      rta.value=d.yaml||''; }catch(e){ rt.textContent=_t('CORRELATION RULES — ')+e.message; } };
+  rb.onclick=async()=>{ rb.textContent=_t('saving…');
     try{ const r=await fetch('/api/v2/rules',jsonOpts({yaml:rta.value})); const d=await r.json();
-      if(!r.ok||d.error){ setStatus('rules rejected: '+((d.errores||[]).join(' · ')||d.error),'err'); }
-      else { setStatus('✓ '+d.cargadas+' rules active'+(d.errores.length?' · skipped: '+d.errores.join(' · '):''), d.errores.length?'err':undefined);
+      if(!r.ok||d.error){ setStatus(_t('rules rejected: ')+((d.errores||[]).join(' · ')||d.error),'err'); }
+      else { setStatus('✓ '+d.cargadas+_t(' rules active')+(d.errores.length?_t(' · skipped: ')+d.errores.join(' · '):''), d.errores.length?'err':undefined);
              pintarHallazgos(); cargarReglas(); } }
     catch(e){ setStatus('error: '+e.message,'err'); }
-    rb.textContent='save rules'; };
+    rb.textContent=_t('save rules'); };
   imp.appendChild(rb); cargarReglas();
-  const pt=el('div','modtit'); pt.style.marginTop='.6rem'; pt.textContent='YOUR PLAYBOOKS (YAML) — name / input / description / steps: [transform, …]'; imp.appendChild(pt);
+  const pt=el('div','modtit'); pt.style.marginTop='.6rem'; pt.textContent=_t('YOUR PLAYBOOKS (YAML) — name / input / description / steps: [transform, …]'); imp.appendChild(pt);
   const pta=el('textarea'); pta.id='pbYaml'; pta.spellcheck=false; pta.style.minHeight='7rem';
   pta.placeholder="- name: my-chain\n  input: domain\n  description: subdomains then takeover + headers\n  steps: [crtsh, takeover, security_headers_sub]";
   imp.appendChild(pta);
-  const pbt=el('button','modbtn'); pbt.textContent='save playbooks';
+  const pbt=el('button','modbtn'); pbt.textContent=_t('save playbooks');
   api('/api/v2/playbooks/yaml').then(d=>{ pta.value=d.yaml||''; }).catch(e=>{ pt.textContent+=' · '+e.message; });
-  pbt.onclick=async()=>{ pbt.textContent='saving…';
+  pbt.onclick=async()=>{ pbt.textContent=_t('saving…');
     try{ const r=await fetch('/api/v2/playbooks/yaml',jsonOpts({yaml:pta.value})); const d=await r.json();
-      if(!r.ok||d.error) setStatus('playbooks rejected: '+((d.errores||[]).join(' · ')||d.error),'err');
-      else { setStatus('✓ '+d.cargados+' playbook(s) saved'+(d.errores.length?' · skipped: '+d.errores.join(' · '):''), d.errores.length?'err':undefined);
+      if(!r.ok||d.error) setStatus(_t('playbooks rejected: ')+((d.errores||[]).join(' · ')||d.error),'err');
+      else { setStatus('✓ '+d.cargados+_t(' playbook(s) saved')+(d.errores.length?_t(' · skipped: ')+d.errores.join(' · '):''), d.errores.length?'err':undefined);
              ov.style.display='none'; panelPlaybooks(); } }
     catch(e){ setStatus('error: '+e.message,'err'); }
-    pbt.textContent='save playbooks'; };
+    pbt.textContent=_t('save playbooks'); };
   imp.appendChild(pbt);
   ov.appendChild(imp);
   ov.style.display='block'; $('#pbCerrar').onclick=()=>ov.style.display='none';
@@ -2171,15 +2186,15 @@ async function panelRepeater(){
       +'<div class="rprow"><select id="rpMethod">'
       +['GET','POST','PUT','DELETE','PATCH','HEAD','OPTIONS'].map(m=>'<option>'+m+'</option>').join('')
       +'</select><input id="rpUrl" placeholder="https://target.com/path" autocomplete="off" spellcheck="false">'
-      +'<button class="modbtn" id="rpSend">send ▶</button></div>'
-      +'<div class="rplab">request headers</div>'
+      +'<button class="modbtn" id="rpSend">'+_t('send ▶')+'</button></div>'
+      +'<div class="rplab">'+_t('request headers')+'</div>'
       +'<textarea id="rpHeaders" placeholder="User-Agent: x&#10;Authorization: Bearer …"></textarea>'
-      +'<div class="rplab">request body</div><textarea id="rpBody" placeholder="(POST/PUT body)"></textarea>'
+      +'<div class="rplab">'+_t('request body')+'</div><textarea id="rpBody" placeholder="'+_t('(POST/PUT body)')+'"></textarea>'
       +'<div id="rpStatus" class="rpstatus"></div><pre id="rpResp"></pre>';
     $('#rpSend').onclick=async()=>{
       const url=$('#rpUrl').value.trim(); if(!url) return;
       const st=$('#rpStatus'), resp=$('#rpResp');
-      st.textContent='sending…'; st.className='rpstatus'; resp.textContent='';
+      st.textContent=_t('sending…'); st.className='rpstatus'; resp.textContent='';
       try{
         const d=await(await fetch('/api/v2/repeater',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({method:$('#rpMethod').value,url,headers:$('#rpHeaders').value,body:$('#rpBody').value})})).json();
@@ -2201,33 +2216,33 @@ async function panelDiff(){
   const ov=$('#diff');
   let wss=[]; try{ wss=(await(await fetch('/api/v2/workspaces')).json()).workspaces||[]; }catch(_){}
   const opts=wss.map(w=>'<option>'+esc(w)+'</option>').join('');
-  ov.innerHTML='<span class="cerrar" id="dfCerrar">✕</span><h2>⇄ diff · <span>compare two workspaces</span></h2>'
+  ov.innerHTML='<span class="cerrar" id="dfCerrar">✕</span><h2>'+_t('⇄ diff · ')+'<span>'+_t('compare two workspaces')+'</span></h2>'
     +'<div class="rprow"><select id="dfA">'+opts+'</select><select id="dfB">'+opts+'</select>'
-    +'<button class="modbtn" id="dfGo">compare</button></div><div id="dfOut"></div>';
+    +'<button class="modbtn" id="dfGo">'+_t('compare')+'</button></div><div id="dfOut"></div>';
   $('#dfGo').onclick=async()=>{
     const a=$('#dfA').value, b=$('#dfB').value, out=$('#dfOut');
-    out.textContent='comparing…';
+    out.textContent=_t('comparing…');
     try{ const d=await(await fetch('/api/v2/diff?a='+encodeURIComponent(a)+'&b='+encodeURIComponent(b))).json();
       if(d.error){ out.textContent=d.error; return; }
-      const list=arr=>arr.map(e=>'<div class="diffitem"><span class="pbin">'+esc(e.type)+'</span> '+esc(e.value)+'</div>').join('')||'<div class="pbd">(none)</div>';
-      out.innerHTML='<div class="pbd" style="margin:.5rem 0">'+esc(a)+': '+d.count_a+' · '+esc(b)+': '+d.count_b+' · shared: '+d.common+'</div>'
-        +'<div class="diffcols"><div class="diffcol"><h3>only in '+esc(a)+' ('+d.only_a.length+')</h3>'+list(d.only_a)+'</div>'
-        +'<div class="diffcol"><h3>only in '+esc(b)+' ('+d.only_b.length+')</h3>'+list(d.only_b)+'</div></div>';
+      const list=arr=>arr.map(e=>'<div class="diffitem"><span class="pbin">'+esc(e.type)+'</span> '+esc(e.value)+'</div>').join('')||'<div class="pbd">'+_t('(none)')+'</div>';
+      out.innerHTML='<div class="pbd" style="margin:.5rem 0">'+esc(a)+': '+d.count_a+' · '+esc(b)+': '+d.count_b+_t(' · shared: ')+d.common+'</div>'
+        +'<div class="diffcols"><div class="diffcol"><h3>'+_t('only in ')+esc(a)+' ('+d.only_a.length+')</h3>'+list(d.only_a)+'</div>'
+        +'<div class="diffcol"><h3>'+_t('only in ')+esc(b)+' ('+d.only_b.length+')</h3>'+list(d.only_b)+'</div></div>';
     }catch(e){ out.textContent='error: '+e.message; }
   };
   ov.style.display='block'; $('#dfCerrar').onclick=()=>ov.style.display='none';
 }
 $('#btnDiff').onclick=(e)=>{ e.preventDefault(); panelDiff(); };
-const TR_COLS=['new','investigating','confirmed','dismissed'];
+const TR_COLS=['new','investigating','confirmed','dismissed']; const TR_TXT={new:_t('new'),investigating:_t('investigating'),confirmed:_t('confirmed'),dismissed:_t('dismissed')};
 async function panelTriage(){
   const ov=$('#triage');
-  let data={columns:{},counts:{}}, fallo=''; try{ data=await api('/api/v2/triage'); }catch(e){ fallo='not loaded: '+e.message; }
-  ov.innerHTML='<span class="cerrar" id="trCerrar">✕</span><h2>▦ triage · <span>move findings across the board (◀ ▶)</span></h2><div class="trboard" id="trBoard"></div>';
+  let data={columns:{},counts:{}}, fallo=''; try{ data=await api('/api/v2/triage'); }catch(e){ fallo=_t('not loaded: ')+e.message; }
+  ov.innerHTML='<span class="cerrar" id="trCerrar">✕</span><h2>▦ triage · <span>'+_t('move findings across the board (◀ ▶)')+'</span></h2><div class="trboard" id="trBoard"></div>';
   if(fallo) $('#triage h2 span').textContent=fallo;
   const board=$('#trBoard');
   TR_COLS.forEach((col,ci)=>{
     const c=el('div','trcol');
-    c.innerHTML='<h3>'+col+' ('+((data.counts&&data.counts[col])||0)+')</h3>';
+    c.innerHTML='<h3>'+TR_TXT[col]+' ('+((data.counts&&data.counts[col])||0)+')</h3>';
     (data.columns[col]||[]).forEach(en=>{
       const chip=el('div','trchip');
       const v=el('div','trv'); v.innerHTML='<span class="pbin">'+esc(en.type)+'</span> '+esc(en.value); chip.appendChild(v);
@@ -2241,24 +2256,24 @@ async function panelTriage(){
   ov.style.display='flex'; $('#trCerrar').onclick=()=>ov.style.display='none';
 }
 async function moveTriage(id,status){
-  try{ await api('/api/v2/triage',jsonOpts({id,status})); }catch(e){ $('#triage h2 span').textContent='not moved: '+e.message; return; }
+  try{ await api('/api/v2/triage',jsonOpts({id,status})); }catch(e){ $('#triage h2 span').textContent=_t('not moved: ')+e.message; return; }
   panelTriage();
 }
 $('#btnTriage').onclick=(e)=>{ e.preventDefault(); panelTriage(); };
 async function iaCaso(modo){
-  const out=$('#iaResumen'); out.innerHTML='<div class="iaresumen">AI ('+esc(modo)+') analyzing the case…</div>';
+  const out=$('#iaResumen'); out.innerHTML='<div class="iaresumen">'+_t('AI (')+esc(modo)+_t(') analyzing the case…')+'</div>';
   try{ const r=await fetch('/api/v2/ia/'+modo,{method:'POST'}); const d=await r.json();
-    out.innerHTML='<div class="iaresumen">'+esc(d.result||d.error||'no response')+'</div>'; }
+    out.innerHTML='<div class="iaresumen">'+esc(d.result||d.error||_t('no response'))+'</div>'; }
   catch(e){ out.textContent='Error: '+e.message; }
 }
 
 async function pintarMonitor(d){
   const est=$('#monEstado'), info=$('#monInfo'), al=$('#monAlertas'), btn=$('#btnMonitor');
-  est.textContent = d.active?'watching':'off'; est.className='score '+(d.active?'on':'off');
-  btn.textContent = d.active?'■ stop':'▶ watch';
-  if(d.active){ info.className=''; info.textContent='every '+Math.round(d.interval/60)+' min · '+(d.tasks||[]).length+' transform(s)'+(d.last_cycle?' · last: '+d.last_cycle:'')
-    +((d.workspace||'~')!==CASO?' · watching case: '+(d.workspace||'scratch'):''); }
-  else if(!(d.alerts||[]).length){ info.className='vacio'; info.textContent='Re-scans the target every N minutes and alerts if something changes.'; }
+  est.textContent = d.active?_t('watching'):_t('off'); est.className='score '+(d.active?'on':'off');
+  btn.textContent = d.active?_t('■ stop'):_t('▶ watch');
+  if(d.active){ info.className=''; info.textContent=_t('every ')+Math.round(d.interval/60)+' min · '+(d.tasks||[]).length+' transform(s)'+(d.last_cycle?_t(' · last: ')+d.last_cycle:'')
+    +((d.workspace||'~')!==CASO?_t(' · watching case: ')+(d.workspace||_t('scratch')):''); }
+  else if(!(d.alerts||[]).length){ info.className='vacio'; info.textContent=_t('Re-scans the target every N minutes and alerts if something changes.'); }
   else { info.className='vacio'; info.textContent=''; }
   al.textContent='';
   (d.alerts||[]).forEach(a=>{ const x=el('div','alerta');
@@ -2266,14 +2281,14 @@ async function pintarMonitor(d){
 }
 async function cargarMonitor(){ try{ pintarMonitor(await api('/api/v2/monitor')); }catch(_){} }
 $('#btnMonitor').onclick=async()=>{
-  let d; try{ d=await api('/api/v2/monitor'); if(d.active){ await api('/api/v2/monitor/stop',{method:'POST'}); setStatus('monitor stopped'); } }
+  let d; try{ d=await api('/api/v2/monitor'); if(d.active){ await api('/api/v2/monitor/stop',{method:'POST'}); setStatus(_t('monitor stopped')); } }
   catch(e){ setStatus('monitor: '+e.message,'err'); return; }
   if(!d.active){
     const min=Math.max(1,parseInt($('#monIntervalo').value)||10);
     const r=await fetch('/api/v2/monitor/start',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({interval:min*60})});
     const j=await r.json();
-    if(!r.ok){ setStatus('error: '+(j.error||r.status),'err'); } else setStatus('monitor active every '+min+' min'+(j.persistent?' · survives restarts':' · scratch case: open a workspace so it survives restarts'));
+    if(!r.ok){ setStatus('error: '+(j.error||r.status),'err'); } else setStatus(_t('monitor active every ')+min+' min'+(j.persistent?_t(' · survives restarts'):_t(' · scratch case: open a workspace so it survives restarts')));
   }
   cargarMonitor();
 };
@@ -2297,32 +2312,32 @@ document.addEventListener('touchend',e=>{ if(_sx==null)return; const dx=e.change
 $('#tLoad').onclick=async()=>{
   const type=$('#tType').value, val=$('#tValue').value.trim();
   const cont=$('#tTransforms'); cont.innerHTML=''; $('#tResult').innerHTML='';
-  if(!val){ cont.innerHTML='<div class="tnotice">enter a target first</div>'; return; }
+  if(!val){ cont.innerHTML='<div class="tnotice">'+_t('enter a target first')+'</div>'; return; }
   let list; try{ list=await transformsDe(type); }
-  catch(e){ const n=el('div','tnotice'); n.textContent='tools not loaded: '+e.message; cont.appendChild(n); return; }
-  if(!list.length){ cont.innerHTML='<div class="tnotice">no tools for this type</div>'; return; }
+  catch(e){ const n=el('div','tnotice'); n.textContent=_t('tools not loaded: ')+e.message; cont.appendChild(n); return; }
+  if(!list.length){ cont.innerHTML='<div class="tnotice">'+_t('no tools for this type')+'</div>'; return; }
   list.forEach(t=>{ const b=el('button','tagbtn'); b.textContent=t.name+(t.requires_key?' ·key':'');
     b.title=t.description||''; b.onclick=()=>runScratch(type,val,t.name); cont.appendChild(b); });
 };
 async function runScratch(type,value,name){
   const out=$('#tResult'); out.innerHTML='';
-  const st=el('div','tnotice'); st.textContent='running '+name+'…'; out.appendChild(st);
+  const st=el('div','tnotice'); st.textContent=_t('running ')+name+'…'; out.appendChild(st);
   let r; try{ r=await api('/api/v2/scratch',jsonOpts({type,value,transform:name})); }
   catch(e){ st.textContent='error: '+e.message; return; }
   out.innerHTML='';
-  if(r.error||r.status==='error'){ const n=el('div','tnotice'); n.textContent='⚠ '+name+' failed: '+(r.error||'the source did not respond'); out.appendChild(n); return; }
+  if(r.error||r.status==='error'){ const n=el('div','tnotice'); n.textContent='⚠ '+name+_t(' failed: ')+(r.error||_t('the source did not respond')); out.appendChild(n); return; }
   const prod=r.produced||[];
   const head=el('div','tres'); const b=el('b'); b.textContent=name; head.appendChild(b);
-  head.appendChild(document.createTextNode(' → '+prod.length+' result(s)  '));
-  const send=el('button','tvback'); send.textContent='→ send to graph'; send.onclick=()=>sendToGraph(type,value,name);
+  head.appendChild(document.createTextNode(' → '+prod.length+_t(' result(s)  ')));
+  const send=el('button','tvback'); send.textContent=_t('→ send to graph'); send.onclick=()=>sendToGraph(type,value,name);
   head.appendChild(send); out.appendChild(head);
-  if(!prod.length){ const n=el('div','tnotice'); n.textContent=r.status?'0 new entities (the target may just have been tagged)':'0 results (nothing found, or the source did not respond)'; out.appendChild(n); }
+  if(!prod.length){ const n=el('div','tnotice'); n.textContent=r.status?_t('0 new entities (the target may just have been tagged)'):_t('0 results (nothing found, or the source did not respond)'); out.appendChild(n); }
   prod.forEach(p=>{ const d=el('div','tres'); const tt=el('span','tt'); tt.textContent=p.type; d.appendChild(tt); d.appendChild(document.createTextNode(p.value)); out.appendChild(d); });
 }
 async function sendToGraph(type,value,name){
   try{ await correrTransform(type,value,name); }
-  catch(e){ const n=el('div','tnotice'); n.textContent='not added to the case: '+e.message; $('#tResult').prepend(n); return; }
-  closeTools(); if(await pintarGrafo()) setStatus('added '+name+' results to the case');
+  catch(e){ const n=el('div','tnotice'); n.textContent=_t('not added to the case: ')+e.message; $('#tResult').prepend(n); return; }
+  closeTools(); if(await pintarGrafo()) setStatus(_t('added ')+name+_t(' results to the case'));
 }
 async function loadDistros(){
   ['kali','parrot','remnux','blackarch'].forEach(f=>buildFamily(f));
@@ -2333,10 +2348,10 @@ async function buildFamily(fam){
   (data.tools||[]).forEach(t=>{
     const row=el('div','trow');
     const nm=el('span','tnm'); nm.textContent=t.name;
-    if(!t.installed){ const w=el('span','tmiss'); w.textContent=' (not installed)'; nm.appendChild(w); }
+    if(!t.installed){ const w=el('span','tmiss'); w.textContent=_t(' (not installed)'); nm.appendChild(w); }
     row.appendChild(nm);
     const inp=el('input'); inp.placeholder=t.placeholder||'target'; row.appendChild(inp);
-    const b=el('button'); b.textContent='run'; b.onclick=()=>runTool(fam,t.id,inp.value,row); row.appendChild(b);
+    const b=el('button'); b.textContent=_t('run'); b.onclick=()=>runTool(fam,t.id,inp.value,row); row.appendChild(b);
     if(t.desc){ const ds=el('span','tds'); ds.textContent=t.desc; row.appendChild(ds); }
     body.appendChild(row);
   });
@@ -2344,10 +2359,10 @@ async function buildFamily(fam){
 async function runTool(fam,tool,arg,row){
   let pre=row.nextElementSibling && row.nextElementSibling.classList.contains('tout')?row.nextElementSibling:null;
   if(!pre){ pre=el('div','tout'); row.after(pre); }
-  pre.textContent='running…';
+  pre.textContent=_t('running…');
   let r; try{ r=await (await fetch('/api/v2/distro/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({distro:fam,tool,arg})})).json(); }
   catch(e){ pre.textContent='error'; return; }
-  pre.textContent = r.needs_install ? ('['+r.error+']') : (r.output || r.error || '(no output)');
+  pre.textContent = r.needs_install ? ('['+r.error+']') : (r.output || r.error || _t('(no output)'));
 }
 </script>
 </body>

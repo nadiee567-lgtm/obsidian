@@ -119,7 +119,7 @@ def _t_eol(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'endoflife.date HTTP {r.status_code} -- no pudimos comprobar EOL')
+        raise RuntimeError(f'endoflife.date HTTP {r.status_code} -- could not check EOL')
     cycles = r.json()
     if not isinstance(cycles, list) or not cycles:
         return
@@ -150,7 +150,7 @@ def _t_comb(entity, ctx):
     r = W.SESSION.get('https://api.proxynova.com/comb',
                     params={'query': entity.value, 'limit': 25}, timeout=10)
     if r.status_code != 200:
-        raise RuntimeError(f'COMB/ProxyNova HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'COMB/ProxyNova HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     lines = d.get('lines') or []
     hits = [l for l in lines if str(l).lower().startswith(entity.value.lower() + ':')]
@@ -173,7 +173,7 @@ def _t_gravatar(entity, ctx):
             raise RuntimeError(f'HTTP {r.status_code}')
         prof = ((r.json() or {}).get('entry') or [{}])[0]
     except Exception as _e:
-        raise RuntimeError(f'gravatar unavailable: {_e} -- no pudimos comprobar') from _e
+        raise RuntimeError(f'gravatar unavailable: {_e} -- could not check') from _e
     name = (prof.get('displayName') or (prof.get('name') or {}).get('formatted') or '').strip()
     if name:
         ctx.emit('person', name, label='gravatar')

@@ -228,7 +228,7 @@ def test_motores_sin_key_es_error(monkeypatch):
     for name in ('shodan', 'censys', 'zoomeye', 'fofa', 'quake',
                  'hunter', 'netlas', 'criminalip', 'binaryedge'):
         _, status, err = _status(name, 'ip', '1.2.3.4')
-        assert status == 'error' and 'requiere' in err.lower(), name
+        assert status == 'error' and 'needs' in err.lower(), name
 
 
 def test_motores_rate_limit_es_error(monkeypatch):

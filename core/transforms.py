@@ -204,7 +204,7 @@ def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
     try:
         if sem is not None:
             if not sem.acquire(timeout=ESPERA_LIMITE):
-                raise TimeoutError(f"{t.name} sigue ocupado tras {ESPERA_LIMITE}s (limite de concurrencia)")
+                raise TimeoutError(f"{t.name} still busy after {ESPERA_LIMITE}s (concurrency limit)")
             try:
                 t.fn(entity, ctx)
             finally:
@@ -215,7 +215,7 @@ def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
         ctx.status = 'error'
         from core.registro import redactar
         ctx.error = redactar(f"{e.__class__.__name__}: {e}")   # la URL del error traia la key
-        log.warning("transform %s fallo sobre %s=%s: %s",
+        log.warning("transform %s failed on %s=%s: %s",
                     t.name, entity.type, entity.value, ctx.error)
     else:
         if not ctx.emitidas:
@@ -294,7 +294,7 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
                 n = len(ents)
         except BaseException as e:   # SystemExit incluido: sin resultado el batch esperaria todo el presupuesto
             status, error = 'error', f"{e.__class__.__name__}: {e}"
-            log.warning("run_batch %s fallo: %s", name, error)
+            log.warning("run_batch %s failed: %s", name, error)
         return name, n, status, error, local
 
     results, total = [], len(tasks)
@@ -527,7 +527,7 @@ def load_plugins(directorio: str, strict: bool = False, errores: list | None = N
         if base.startswith('_'):
             continue
         if verificar_permisos and _escribible_por_otros(ruta):
-            log.warning("plugin %s omitido: escribible por otros usuarios (chmod 600)", base)
+            log.warning("plugin %s skipped: writable by other users (chmod 600)", base)
             if errores is not None:
                 errores.append((os.path.basename(ruta), 'symlink, unreadable or writable by other users -- skipped (real file, chmod 600)'))
             continue
@@ -548,7 +548,7 @@ def load_plugins(directorio: str, strict: bool = False, errores: list | None = N
                 raise
             # A broken plugin is skipped LOUDLY, not fatal to the rest of the load.
             # (No sandboxing: local plugins are trusted by design, like Maltego's.)
-            log.warning("plugin %s fallo al cargar: %s: %s", base, e.__class__.__name__, e)
+            log.warning("plugin %s failed to load: %s: %s", base, e.__class__.__name__, e)
             if errores is not None:
                 errores.append((os.path.basename(ruta), f'{e.__class__.__name__}: {e}'))
             continue

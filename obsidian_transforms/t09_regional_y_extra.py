@@ -74,7 +74,7 @@ def _t_ip_blocklist(entity, ctx):
             entity.properties['blocklist_feeds_caidos'] = bl['caidos']
             if len(bl['caidos']) * 2 >= len(W._THREAT_FEEDS):   # mitad o mas caidos: no es "limpio"
                 raise RuntimeError(f"{len(bl['caidos'])} de {len(W._THREAT_FEEDS)} feeds caidos "
-                                   f"({', '.join(bl['caidos'])}) -- no se puede decir que este limpia")
+                                   f"({', '.join(bl['caidos'])}) -- cannot say it is clean")
         return
     for tag in sorted({t for _, t in hits}):
         entity.tag(tag)
@@ -159,7 +159,7 @@ def _t_cert_pivot(entity, ctx):
         except Exception:
             cn = None
     if not cn:
-        raise RuntimeError('sin CN del certificado (TLS fallo o kill-switch) -- no se pivoto')
+        raise RuntimeError('no certificate CN (TLS failed or kill-switch) -- not pivoted')
     ips = W._pivot_ips({'cert': cn})
     if len(ips) > 50:   # CN de CDN/hosting compartido: 800 IPs ajenas no son "misma infra"
         entity.properties['cert_pivot_shared'] = len(ips)

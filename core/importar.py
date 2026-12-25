@@ -62,7 +62,7 @@ def _xml(data: bytes):
                 pass
     for v in vistas:
         if b'<!DOCTYPE' in v.upper() or b'<!ENTITY' in v.upper():
-            raise ValueError('XML con DOCTYPE/ENTITY rechazado (XXE)')
+            raise ValueError('XML with DOCTYPE/ENTITY rejected (XXE)')
     return ET.fromstring(data)
 
 
@@ -195,7 +195,7 @@ def _mtgx(data: bytes, store: Store, st: Counter):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         grafos = [i for i in z.infolist() if i.filename.lower().endswith('.graphml')]
         if not grafos:
-            raise ValueError('.mtgx sin Graphs/*.graphml')
+            raise ValueError('.mtgx without Graphs/*.graphml')
         if sum(i.file_size for i in grafos) > MAX_DESCOMPRIMIDO:
             raise ValueError('.mtgx demasiado grande al descomprimir')
         for i in grafos:
@@ -303,7 +303,7 @@ def _spiderfoot_csv(texto: str, store: Store, st: Counter):
     lector = csv.DictReader(io.StringIO(texto))
     lector.fieldnames = [c.strip().lower() for c in (lector.fieldnames or [])]
     if not {'type', 'data'} <= set(lector.fieldnames):
-        raise ValueError('CSV sin columnas Type/Data de SpiderFoot')
+        raise ValueError('CSV without SpiderFoot Type/Data columns')
     _spiderfoot_filas(lector, store, st)
 
 

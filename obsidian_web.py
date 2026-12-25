@@ -483,9 +483,9 @@ def _bloqueo_directo(tool):
     if os.path.basename(tool) in _OFFLINE_TOOLS:
         return ''
     if _OPSEC.get('killswitch'):
-        return f'OPSEC kill-switch: {os.path.basename(tool)} sale directo (sin Tor/proxy) -- bloqueado'
+        return f'OPSEC kill-switch: {os.path.basename(tool)} would go out directly (no Tor/proxy) -- blocked'
     if SESSION.proxies:
-        return f'OPSEC: modo anonimo/proxy activo y {os.path.basename(tool)} saldria directo con tu IP real -- bloqueado'
+        return f'OPSEC: anonymous/proxy mode is on and {os.path.basename(tool)} would go out directly with your real IP -- blocked'
     return ''
 
 
@@ -527,7 +527,7 @@ def _check_tool(out):
     head = (out or '')[:400]
     if head.startswith(('[Timeout', '[Error:')) or "can't open file" in head \
             or 'Traceback (most recent call last)' in head:
-        raise RuntimeError(f'tool failed -- NO se corrio bien: {head[:200]}')
+        raise RuntimeError(f'tool failed -- did NOT run properly: {head[:200]}')
     return out
 
 _FETCH_MAX = 25 * 2**20
@@ -883,6 +883,11 @@ def icon(size):
     except Exception as _e: log.debug("source unavailable: %s", _e)
     return Response(svg.encode(), mimetype='image/svg+xml')
 
+@app.route('/v2/es.js')
+def v2_es():
+    """Spanish dictionary of the UI (web/es.js)."""
+    return Response(_load_web('es.js'), mimetype='text/javascript')
+
 @app.route('/sw.js')
 def service_worker():
     sw = """
@@ -919,9 +924,9 @@ def _get_json(fuente, url, **kw):
     try:
         r = SESSION.get(url, **kw)
     except requests.RequestException as _e:
-        raise RuntimeError(f'{fuente}: {type(_e).__name__} -- no pudimos comprobar') from None
+        raise RuntimeError(f'{fuente}: {type(_e).__name__} -- could not check') from None
     if r.status_code != 200:
-        raise RuntimeError(f'{fuente} HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'{fuente} HTTP {r.status_code} -- could not check')
     return r.json()
 
 
@@ -1002,7 +1007,7 @@ def _pivot_ips(campos):
             fallos.append(str(_e))
             log.debug("pivote shodan: %s", _e)
     if ok == 0:
-        raise RuntimeError('NO se pivoto: ' + ('; '.join(fallos) or 'falta API key de FOFA o Shodan'))
+        raise RuntimeError('NOT pivoted: ' + ('; '.join(fallos) or 'FOFA or Shodan API key missing'))
     return ips
 
 # A default framework favicon (nginx/Apache/WordPress welcome page) is served by
@@ -1019,7 +1024,7 @@ def _pastes_github(entity):
     GitHub token (in the vault)."""
     token = _rotating_key('github') or os.environ.get('GITHUB_TOKEN', '')
     if not token:
-        raise RuntimeError('GitHub code search requiere GITHUB_TOKEN (free) -- NO se busco')
+        raise RuntimeError('GitHub code search needs GITHUB_TOKEN (free) -- NOT searched')
     d = _get_json('GitHub code search', 'https://api.github.com/search/code',
                   params={'q': f'"{entity.value}" (password OR secret OR api_key OR token)', 'per_page': 10},
                   headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'},
@@ -1050,7 +1055,7 @@ def _dig(name, rtype, timeout=10):
         datos.append(m.group(2) if m else l)
     st = re.search(r'->>HEADER<<-.*?status: (\w+)', out)
     if (st.group(1) not in ('NOERROR', 'NXDOMAIN')) if st else not datos:
-        raise RuntimeError(f'dig {rtype} {name}: {st.group(1) if st else "DNS no respondio"} -- no pudimos comprobar')
+        raise RuntimeError(f'dig {rtype} {name}: {st.group(1) if st else "DNS did not answer"} -- could not check')
     return datos
 
 
@@ -1228,7 +1233,7 @@ def _screenshot(entity):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        raise RuntimeError('playwright no instalado -- NO se capturo') from None
+        raise RuntimeError('playwright not installed -- NOT captured') from None
     shots = os.path.join(STATIC_DIR, 'screenshots')
     os.makedirs(shots, exist_ok=True)
     archivo = hashlib.md5(entity.value.encode()).hexdigest()[:12] + '.png'
@@ -1249,7 +1254,7 @@ def _nuclei(entity):
     if _muerto(entity) or not _host_publico('https://' + entity.value):
         return   # sin DNS, o host interno (guard SSRF): no se escanea (vacio intencional)
     if not _which('nuclei'):
-        raise RuntimeError('nuclei no instalado -- NO se escaneo, no es "sin vulnerabilidades"')
+        raise RuntimeError('nuclei not installed -- NOT scanned, this is NOT "no vulnerabilities"')
     out = run_tool(['nuclei', '-u', 'https://' + entity.value, '-jsonl', '-silent',
                     '-severity', 'medium,high,critical', '-timeout', '5'], timeout=150)
     _check_tool(out)
@@ -1396,7 +1401,7 @@ def _cisa_kev_set():
     r = SESSION.get('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
                     timeout=20)
     if r.status_code != 200:
-        raise RuntimeError(f'CISA KEV HTTP {r.status_code} -- no pudimos comprobar explotacion activa')
+        raise RuntimeError(f'CISA KEV HTTP {r.status_code} -- could not check active exploitation')
     data = r.json()
     s = {v.get('cveID') for v in (data.get('vulnerabilities') or []) if v.get('cveID')}
     _KEV_CACHE.update({'ts': now, 'set': s})
@@ -1463,8 +1468,8 @@ def _gh_raise_si_falla(r, contexto=''):
     if r.status_code in (403, 429) and r.headers.get('X-RateLimit-Remaining') == '0':
         req = getattr(r, 'request', None)
         con_token = bool(req and 'Authorization' in (getattr(req, 'headers', {}) or {}))
-        raise RuntimeError(f'GitHub rate limit agotado{contexto} -- resultado incompleto, NO "limpio"'
-                           + ('' if con_token else ' (sin token: solo 60 req/h, exporta GITHUB_TOKEN)'))
+        raise RuntimeError(f'GitHub rate limit used up{contexto} -- incomplete result, NOT "clean"'
+                           + ('' if con_token else ' (no token: only 60 req/h, export GITHUB_TOKEN)'))
     raise RuntimeError(f'GitHub HTTP {r.status_code}{contexto}')
 
 
@@ -1545,7 +1550,7 @@ def _tg_mensajes(username, limite=30):
 
 
 _LEAK_KW = ['leak', 'breach', 'database', 'combolist', 'stealer', 'ransomware',
-            'dump', 'fullz', 'rdp access', 'initial access', 'base de data', 'filtracion']
+            'dump', 'fullz', 'rdp access', 'initial access', 'database', 'filtracion']
 
 def leak_matches(textos, keywords=None):
     """Messages that mention leak/breach terms (step 131). PURE/testable."""
@@ -1567,7 +1572,7 @@ def _download_image(url):
     try:
         r = _fetch_ok(url, timeout=10, stream=True)
     except Exception as _e:
-        raise RuntimeError(f'no se pudo descargar ({_e}) -- NO se analizo') from _e
+        raise RuntimeError(f'could not download ({_e}) -- NOT analyzed') from _e
     with tempfile.NamedTemporaryFile(delete=False, suffix='.img') as f:
         for chunk in r.iter_content(8192):
             f.write(chunk)
@@ -1645,7 +1650,7 @@ def _ransom_addrs():
     d = _get_json('Ransomwhere', 'https://api.ransomwhe.re/export', timeout=20) or {}
     addrs = {x.get('address') for x in d.get('result', []) if x.get('address')}
     if not addrs:
-        raise RuntimeError('Ransomwhere devolvio un feed vacio -- la wallet NO quedo "limpia"')
+        raise RuntimeError('Ransomwhere returned an empty feed -- the wallet is NOT "clean"')
     _RANSOM.update({'addrs': addrs, 'ts': time.time()})
     return addrs
 
@@ -1694,7 +1699,7 @@ def _load_blocklist():
     # H4: si NINGUN feed cargo, no se puede afirmar "IP no listada". No cachear el
     # fallo (si lo cacheaba, toda IP salia "limpia" 6h) y propagar como error.
     if ok == 0:
-        raise RuntimeError('no se pudo cargar ningun feed de amenazas -- la IP NO quedo "limpia"')
+        raise RuntimeError('no threat feed could be loaded -- the IP is NOT "clean"')
     nets = {'hosts': hosts, 'nets': redes, 'caidos': caidos}
     _BLOCKLIST['nets'] = nets
     _BLOCKLIST['ts'] = time.time()
@@ -2885,7 +2890,7 @@ def _opsec_guard():
     dropped. No-op when the kill-switch is off. Primero pone la red con el perfil del caso."""
     _red_asegurar(_ws())
     if _OPSEC.get('requiere_anon') and not _anon_engaged():
-        raise ValueError('OPSEC: el perfil del caso exige anonimato y Tor/proxy no esta activo -- bloqueado')
+        raise ValueError('OPSEC: the case profile requires anonymity and Tor/proxy is not active -- blocked')
     if not _OPSEC.get('killswitch'):
         return
     if not _anon_engaged():
@@ -4219,7 +4224,7 @@ def api_v2_ia_modo(modo):
     if not ia.available():
         return _error('AI (Ollama) unavailable', 503)
     contexto = json.dumps(_st().to_dict(), default=str)[:3500]
-    prompt = _AI_PROMPTS[modo].format(target=_target_of_store() or 'el target', data=contexto)
+    prompt = _AI_PROMPTS[modo].format(target=_target_of_store() or 'the target', data=contexto)
     try:
         resp = ia.ask(prompt, max_tokens=700, temp=0.4)
     except Exception as e:

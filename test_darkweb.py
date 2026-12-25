@@ -132,7 +132,7 @@ def test_intelx_sin_key_es_error(monkeypatch):
     monkeypatch.setattr(ob._boveda, 'get', lambda s: None)
     monkeypatch.setenv('INTELX_KEY', '')
     _, status, err = _status('intelx', 'email', 'a@b.com')
-    assert status == 'error' and 'requiere' in err.lower()
+    assert status == 'error' and 'needs' in err.lower()
 
 
 def test_intelx_http_malo_es_error(monkeypatch):

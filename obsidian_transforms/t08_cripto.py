@@ -25,9 +25,9 @@ def _t_tx_graph(entity, ctx):
         d = W.SESSION.get(f'https://blockchain.info/rawaddr/{addr}',
                         params={'limit': 5}, timeout=12).json() or {}
     except Exception as _e:
-        raise RuntimeError(f'tx_graph unavailable: {_e} -- no pudimos comprobar') from _e
+        raise RuntimeError(f'tx_graph unavailable: {_e} -- could not check') from _e
     if 'txs' not in d:   # rate-limit: JSON de error, no "sin transacciones"
-        raise RuntimeError(f"blockchain.info: {d.get('error') or 'respuesta sin txs'} -- no pudimos comprobar")
+        raise RuntimeError(f"blockchain.info: {d.get('error') or 'answer without txs'} -- could not check")
     contrapartes = set()
     for tx in d.get('txs', [])[:5]:
         for inp in tx.get('inputs', []):
@@ -53,7 +53,7 @@ def _t_eth_balance(entity, ctx):
                      json={'jsonrpc': '2.0', 'method': 'eth_getBalance',
                            'params': [entity.value, 'latest'], 'id': 1}, timeout=10).json() or {}
     if not d.get('result'):   # {"error": ...} no es saldo 0
-        raise RuntimeError(f"RPC Ethereum: {d.get('error') or 'respuesta sin result'} -- no pudimos comprobar")
+        raise RuntimeError(f"RPC Ethereum: {d.get('error') or 'answer without result'} -- could not check")
     entity.properties['eth_balance'] = int(d['result'], 16) / 1e18
     entity.properties['cadena'] = 'eth'
 
@@ -89,9 +89,9 @@ def _t_cluster_wallets(entity, ctx):
         d = W.SESSION.get(f'https://blockchain.info/rawaddr/{addr}',
                         params={'limit': 20}, timeout=12).json() or {}
     except Exception as _e:
-        raise RuntimeError(f'cluster_wallets unavailable: {_e} -- no pudimos comprobar') from _e
+        raise RuntimeError(f'cluster_wallets unavailable: {_e} -- could not check') from _e
     if 'txs' not in d:   # rate-limit: JSON de error, no "sin transacciones"
-        raise RuntimeError(f"blockchain.info: {d.get('error') or 'respuesta sin txs'} -- no pudimos comprobar")
+        raise RuntimeError(f"blockchain.info: {d.get('error') or 'answer without txs'} -- could not check")
     mismo = set()
     for tx in d.get('txs', [])[:20]:
         inputs = [(i.get('prev_out') or {}).get('addr') for i in tx.get('inputs', [])]
@@ -110,7 +110,7 @@ def _t_extract_wallets(entity, ctx):
     try:
         r = W._fetch_ok(entity.value, timeout=10, stream=False)
     except Exception as _e:
-        raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin wallets"')
+        raise RuntimeError(f'could not download ({_e}) -- this is NOT "no wallets"')
     text = r.text[:200000]
     for cadena, rx in W._WALLET_RE.items():
         for addr in list(set(rx.findall(text)))[:30]:

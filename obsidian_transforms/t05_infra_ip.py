@@ -28,7 +28,7 @@ def _t_ip_rdap(entity, ctx):
             raise RuntimeError(f'HTTP {r.status_code}')
         d = r.json() or {}
     except Exception as _e:
-        raise RuntimeError(f'ip_rdap unavailable: {_e} -- no pudimos comprobar') from _e
+        raise RuntimeError(f'ip_rdap unavailable: {_e} -- could not check') from _e
     if d.get('name'):
         entity.properties['net_name'] = d['name']
     if d.get('startAddress') and d.get('endAddress'):
@@ -90,7 +90,7 @@ def _t_http_probe_sub(entity, ctx):
 def _t_reverse_whois(entity, ctx):
     key = W._rotating_key('viewdns') or os.environ.get('VIEWDNS_KEY', '')
     if not key:
-        raise RuntimeError('falta la API key -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('API key missing -- NOT run, this is NOT "no results"')
     d = W._get_json('ViewDNS', 'https://api.viewdns.info/reversewhois/',
                     params={'q': entity.value, 'apikey': key, 'output': 'json'}, timeout=12)
     for reg in (d.get('response', {}) or {}).get('matches', [])[:50]:
@@ -107,7 +107,7 @@ def _t_rdap(entity, ctx):
     if r.status_code == 404:
         return   # no registrado, o el TLD no tiene RDAP
     if r.status_code != 200:
-        raise RuntimeError(f'RDAP HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'RDAP HTTP {r.status_code} -- could not check')
     d = r.json()
     for ent in d.get('entities', []):
         if 'registrar' in (ent.get('roles') or []):
@@ -153,12 +153,12 @@ def _t_abuseipdb(entity, ctx):
     # "IP sin reportes de abuso" silencioso.
     key = W._rotating_key('abuseipdb') or os.environ.get('ABUSEIPDB_KEY', '')
     if not key:
-        raise RuntimeError('AbuseIPDB requiere ABUSEIPDB_KEY (free) -- la IP NO se comprobo')
+        raise RuntimeError('AbuseIPDB needs ABUSEIPDB_KEY (free) -- the IP was NOT checked')
     r = W.SESSION.get('https://api.abuseipdb.com/api/v2/check',
                     params={'ipAddress': entity.value, 'maxAgeInDays': 90},
                     headers={'Key': key, 'Accept': 'application/json'}, timeout=8)
     if r.status_code != 200:
-        raise RuntimeError(f'AbuseIPDB HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'AbuseIPDB HTTP {r.status_code} -- could not check')
     d = (r.json() or {}).get('data', {}) or {}
     score = d.get('abuseConfidenceScore')
     if score is not None:
@@ -173,13 +173,13 @@ def _t_abuseipdb(entity, ctx):
 def _t_shodan(entity, ctx):
     key = W._rotating_key('shodan') or os.environ.get('SHODAN_API_KEY', '')
     if not key:
-        raise RuntimeError('Shodan requiere SHODAN_API_KEY -- la IP NO se comprobo')
+        raise RuntimeError('Shodan needs SHODAN_API_KEY -- the IP was NOT checked')
     r = W.SESSION.get(f'https://api.shodan.io/shodan/host/{entity.value}',
                     params={'key': key}, timeout=12)
     if r.status_code == 404:
         return   # Shodan no tiene datos de esa IP -> empty legitimo
     if r.status_code != 200:
-        raise RuntimeError(f'Shodan HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Shodan HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if d.get('org'):
         ctx.emit('org', d['org'], label='org')
@@ -201,14 +201,14 @@ def _t_shodan(entity, ctx):
 def _t_censys(entity, ctx):
     cred = W._rotating_key('censys') or os.environ.get('CENSYS_API', '')
     if not cred or ':' not in cred:
-        raise RuntimeError('Censys requiere CENSYS_API ("id:secret") -- la IP NO se comprobo')
+        raise RuntimeError('Censys needs CENSYS_API ("id:secret") -- the IP was NOT checked')
     cid, secret = cred.split(':', 1)
     r = W.SESSION.get(f'https://search.censys.io/api/v2/hosts/{entity.value}',
                     auth=(cid, secret), timeout=12)
     if r.status_code == 404:
         return   # Censys no tiene datos de esa IP -> empty legitimo
     if r.status_code != 200:
-        raise RuntimeError(f'Censys HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Censys HTTP {r.status_code} -- could not check')
     res = (r.json() or {}).get('result', {}) or {}
     aut = res.get('autonomous_system', {}) or {}
     if aut.get('name'):
@@ -233,12 +233,12 @@ def _t_censys(entity, ctx):
 def _t_zoomeye(entity, ctx):
     key = W._rotating_key('zoomeye') or os.environ.get('ZOOMEYE_KEY', '')
     if not key:
-        raise RuntimeError('ZoomEye requiere ZOOMEYE_KEY -- la IP NO se comprobo')
+        raise RuntimeError('ZoomEye needs ZOOMEYE_KEY -- the IP was NOT checked')
     r = W.SESSION.get('https://api.zoomeye.org/host/search',
                     params={'query': W._motor_query('zoomeye', {'ip': entity.value})},
                     headers={'API-KEY': key}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'ZoomEye HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'ZoomEye HTTP {r.status_code} -- could not check')
     for m in (r.json() or {}).get('matches', []):
         pi = m.get('portinfo', {}) or {}
         p = pi.get('port') or m.get('port')
@@ -256,7 +256,7 @@ def _t_zoomeye(entity, ctx):
 def _t_fofa(entity, ctx):
     cred = W._rotating_key('fofa') or os.environ.get('FOFA_KEY', '')
     if not cred or ':' not in cred:
-        raise RuntimeError('FOFA requiere FOFA_KEY ("email:key") -- la IP NO se comprobo')
+        raise RuntimeError('FOFA needs FOFA_KEY ("email:key") -- the IP was NOT checked')
     email, key = cred.split(':', 1)
     q = W._motor_query('fofa', {'ip': entity.value})
     qb = base64.b64encode(q.encode()).decode()
@@ -264,10 +264,10 @@ def _t_fofa(entity, ctx):
                     params={'email': email, 'key': key, 'qbase64': qb,
                             'fields': 'ip,port,domain', 'size': 100}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'FOFA HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'FOFA HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if d.get('error'):
-        raise RuntimeError(f"FOFA error: {d.get('errmsg') or 'desconocido'} -- no pudimos comprobar")
+        raise RuntimeError(f"FOFA error: {d.get('errmsg') or 'unknown'} -- could not check")
     for row in d.get('results', []):
         port = row[1] if len(row) > 1 else None
         dom = row[2] if len(row) > 2 else None
@@ -283,13 +283,13 @@ def _t_fofa(entity, ctx):
 def _t_quake(entity, ctx):
     key = W._rotating_key('quake') or os.environ.get('QUAKE_KEY', '')
     if not key:
-        raise RuntimeError('Quake requiere QUAKE_KEY -- la IP NO se comprobo')
+        raise RuntimeError('Quake needs QUAKE_KEY -- the IP was NOT checked')
     r = W.SESSION.post('https://quake.360.net/api/v3/search/quake_service',
                      headers={'X-QuakeToken': key, 'Content-Type': 'application/json'},
                      json={'query': W._motor_query('quake', {'ip': entity.value}), 'size': 50},
                      timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'Quake HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Quake HTTP {r.status_code} -- could not check')
     for m in (r.json() or {}).get('data', []):
         p = m.get('port')
         name = (m.get('service', {}) or {}).get('name')
@@ -305,15 +305,15 @@ def _t_quake(entity, ctx):
 def _t_hunter(entity, ctx):
     key = W._rotating_key('hunter') or os.environ.get('HUNTER_KEY', '')
     if not key:
-        raise RuntimeError('Hunter.how requiere HUNTER_KEY -- la IP NO se comprobo')
+        raise RuntimeError('Hunter.how needs HUNTER_KEY -- the IP was NOT checked')
     q = base64.urlsafe_b64encode(W._motor_query('hunter', {'ip': entity.value}).encode()).decode()
     r = W.SESSION.get('https://api.hunter.how/search',
                     params={'api-key': key, 'query': q, 'page': 1, 'page_size': 20}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'Hunter.how HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Hunter.how HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if d.get('code') not in (200, None):   # la key mala llega como HTTP 200 con el fallo en el cuerpo
-        raise RuntimeError(f"Hunter.how code {d['code']} -- no pudimos comprobar")
+        raise RuntimeError(f"Hunter.how code {d['code']} -- could not check")
     for m in (d.get('data') or {}).get('list', []):
         p, dom = m.get('port'), m.get('domain')
         if p:
@@ -328,12 +328,12 @@ def _t_hunter(entity, ctx):
 def _t_netlas(entity, ctx):
     key = W._rotating_key('netlas') or os.environ.get('NETLAS_API_KEY') or os.environ.get('NETLAS_KEY', '')
     if not key:
-        raise RuntimeError('Netlas requiere NETLAS_KEY -- la IP NO se comprobo')
+        raise RuntimeError('Netlas needs NETLAS_KEY -- the IP was NOT checked')
     r = W.SESSION.get('https://app.netlas.io/api/responses/',
                     params={'q': W._motor_query('netlas', {'ip': entity.value})},
                     headers={'X-API-Key': key}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'Netlas HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Netlas HTTP {r.status_code} -- could not check')
     for it in (r.json() or {}).get('items', []):
         p = (it.get('data', {}) or {}).get('port')
         if p:
@@ -346,14 +346,14 @@ def _t_netlas(entity, ctx):
 def _t_criminalip(entity, ctx):
     key = W._rotating_key('criminalip') or os.environ.get('CRIMINALIP_KEY', '')
     if not key:
-        raise RuntimeError('Criminal IP requiere CRIMINALIP_KEY -- la IP NO se comprobo')
+        raise RuntimeError('Criminal IP needs CRIMINALIP_KEY -- the IP was NOT checked')
     r = W.SESSION.get('https://api.criminalip.io/v1/asset/ip/report',
                     params={'ip': entity.value}, headers={'x-api-key': key}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'Criminal IP HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Criminal IP HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if d.get('status') not in (200, None):   # la key mala llega como HTTP 200 con el fallo en el cuerpo
-        raise RuntimeError(f"Criminal IP status {d['status']} -- no pudimos comprobar")
+        raise RuntimeError(f"Criminal IP status {d['status']} -- could not check")
     for p in (d.get('port') or {}).get('data', []) or []:
         num = p.get('open_port_no') or p.get('port')
         if num:
@@ -367,11 +367,11 @@ def _t_criminalip(entity, ctx):
 def _t_binaryedge(entity, ctx):
     key = W._rotating_key('binaryedge') or os.environ.get('BINARYEDGE_KEY', '')
     if not key:
-        raise RuntimeError('BinaryEdge requiere BINARYEDGE_KEY -- la IP NO se comprobo')
+        raise RuntimeError('BinaryEdge needs BINARYEDGE_KEY -- the IP was NOT checked')
     r = W.SESSION.get(f'https://api.binaryedge.io/v2/query/ip/{entity.value}',
                     headers={'X-Key': key}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'BinaryEdge HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'BinaryEdge HTTP {r.status_code} -- could not check')
     for ev in (r.json() or {}).get('events', []):
         p = ev.get('port')
         if p:

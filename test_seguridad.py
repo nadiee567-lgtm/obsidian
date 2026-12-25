@@ -259,13 +259,13 @@ def test_v2_resumen_ia_no_va_crudo_a_innerhtml():
     # el resumen del LLM y la revision del 2o escudo NO se concatenan a innerHTML
     assert "'+(d.summary||" not in h and "'+d.summary" not in h
     assert "+r.hallazgo+" not in h
-    assert "x.textContent=d.summary||d.error||'no response'" in h
+    assert "x.textContent=d.summary||d.error||_t('no response')" in h
 
 
 def test_v2_datos_externos_escapados():
     h = _v2_html()
-    assert "esc(d.workspace||'no workspace')" in h      # nombre de workspace (lo pone el usuario/import)
-    assert "esc(MAP_NOTES.webcams||'no cameras')" in h  # nota/error que viene de la API de Windy
+    assert "esc(d.workspace||_t('no workspace'))" in h      # nombre de workspace (lo pone el usuario/import)
+    assert "esc(MAP_NOTES.webcams||_t('no cameras'))" in h  # nota/error que viene de la API de Windy
     assert "+t+' ('+n+')'" not in h                    # tipo de entidad en chips de filtro
     assert 'src="\'+c.embed+\'"' not in h               # embed de webcam ya no se concatena a HTML
     assert "esc(p.embed)" not in h and "safeUrl(p.embed)" in h   # popup del mapa: esc() solo no frena javascript:

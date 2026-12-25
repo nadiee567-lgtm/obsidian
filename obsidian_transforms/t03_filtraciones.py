@@ -24,7 +24,7 @@ def _t_email_breaches(entity, ctx):
     # comprobar -> jamas se pinta como "sin filtraciones".
     hibp_key = W._rotating_key('hibp') or os.environ.get('HIBP_API_KEY', '')
     if not hibp_key:
-        raise RuntimeError('HIBP requiere API key (configura HIBP_API_KEY) -- sin ella NO se comprobo')
+        raise RuntimeError('HIBP needs an API key (set HIBP_API_KEY) -- without it this was NOT checked')
     r = W.SESSION.get(
         f'https://haveibeenpwned.com/api/v3/breachedaccount/{requests.utils.quote(entity.value)}',
         timeout=8,
@@ -32,7 +32,7 @@ def _t_email_breaches(entity, ctx):
     if r.status_code == 404:
         return   # no aparece en ninguna filtracion -> vacio legitimo
     if r.status_code != 200:
-        raise RuntimeError(f'HIBP HTTP {r.status_code} -- no pudimos comprobar, NO "sin filtraciones"')
+        raise RuntimeError(f'HIBP HTTP {r.status_code} -- could not check, NOT "no breaches"')
     for b in r.json():
         name = b.get('Name')
         if name:
@@ -62,7 +62,7 @@ def _t_breaches_xon(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'XposedOrNot HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'XposedOrNot HTTP {r.status_code} -- could not check')
     breaches = r.json().get('breaches') or []
     lista = breaches[0] if breaches and isinstance(breaches[0], list) else breaches
     for name in (lista or [])[:30]:
@@ -81,10 +81,10 @@ def _t_stealer(entity, ctx):
     r = W.SESSION.get('https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email',
                     params={'email': entity.value}, timeout=10)
     if r.status_code != 200:
-        raise RuntimeError(f'HudsonRock HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'HudsonRock HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if 'stealers' not in d:
-        raise RuntimeError('HudsonRock: respuesta 200 sin campo stealers')
+        raise RuntimeError('HudsonRock: 200 answer without field stealers')
     if d['stealers']:
         entity.tag('stealer-infected')
         entity.properties['stealer'] = 'yes (HudsonRock)'
@@ -149,8 +149,8 @@ def _t_breaches(entity, ctx):
             caidas.append('HIBP')
             W.log.debug("breaches hibp: %s", _e)
     if ok == 0:
-        raise RuntimeError('ninguna fuente de breaches respondio (XON/LeakCheck/HIBP) -- '
-                           'no pudimos comprobar, NO "sin filtraciones"')
+        raise RuntimeError('no breach source answered (XON/LeakCheck/HIBP) -- '
+                           'could not check, NOT "no breaches"')
     if caidas:
         entity.properties['breach_sources_failed'] = sorted(set(caidas))
     if fuentes:
@@ -165,16 +165,16 @@ def _t_breaches(entity, ctx):
 def _t_intelx(entity, ctx):
     key = W._rotating_key('intelx') or os.environ.get('INTELX_KEY', '')
     if not key:
-        raise RuntimeError('Intelligence X requiere INTELX_KEY -- el selector NO se comprobo')
+        raise RuntimeError('Intelligence X needs INTELX_KEY -- the selector was NOT checked')
     rs = W.SESSION.post('https://2.intelx.io/intelligent/search',
                       headers={'x-key': key, 'Content-Type': 'application/json'},
                       json={'term': entity.value, 'maxresults': 20, 'media': 0,
                             'sort': 2, 'terminate': []}, timeout=12)
     if rs.status_code != 200:
-        raise RuntimeError(f'Intelligence X HTTP {rs.status_code} (search) -- no pudimos comprobar')
+        raise RuntimeError(f'Intelligence X HTTP {rs.status_code} (search) -- could not check')
     sid = (rs.json() or {}).get('id')
     if not sid:
-        raise RuntimeError('Intelligence X no devolvio id de busqueda -- no pudimos comprobar')
+        raise RuntimeError('Intelligence X returned no search id -- could not check')
     # status: 0 = resultados, 1 = terminado, 2 = id no existe, 3 = aun buscando. Antes se
     # leia una sola vez: con 3 (lo normal al principio) salia "sin filtraciones" falso
     import time as _t
@@ -183,19 +183,19 @@ def _t_intelx(entity, ctx):
         rr = W.SESSION.get('https://2.intelx.io/intelligent/search/result',
                          headers={'x-key': key}, params={'id': sid}, timeout=12)
         if rr.status_code != 200:
-            raise RuntimeError(f'Intelligence X HTTP {rr.status_code} (result) -- no pudimos comprobar')
+            raise RuntimeError(f'Intelligence X HTTP {rr.status_code} (result) -- could not check')
         d = rr.json() or {}
         records += d.get('records') or []
         st = d.get('status')
         if st == 2:
-            raise RuntimeError('Intelligence X: la busqueda expiro (status 2) -- no pudimos comprobar')
+            raise RuntimeError('Intelligence X: the search expired (status 2) -- could not check')
         if st in (0, 1) and (st == 1 or len(records) >= 20):
             break
         if st == 3 and intento < 5:
             _t.sleep(1.5)
             continue
         if st == 3:
-            raise RuntimeError('Intelligence X sigue buscando (status 3) -- resultado incompleto, no "limpio"')
+            raise RuntimeError('Intelligence X is still searching (status 3) -- incomplete result, NOT "clean"')
     for rec in records[:20]:
         sysid = rec.get('systemid')
         if sysid:

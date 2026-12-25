@@ -12,6 +12,7 @@ const T0 = Date.now();
 const check = (ok, msg) => { console.log((ok ? '  ok   ' : '  FAIL ') + ((Date.now() - T0) / 1000).toFixed(0).padStart(3) + 's ' + msg); if (!ok) fallos.push(msg); };
 
 async function login(ctx) {
+  ctx.setDefaultTimeout(8000);   // un selector roto falla rapido, no a los 30 s
   const p = await ctx.newPage();
   const errs = [], bad = [];
   p.on('pageerror', e => errs.push('pageerror: ' + e.message));
@@ -33,7 +34,7 @@ async function login(ctx) {
 
   if (toca('paneles') || toca('grafo') || toca('recon') || toca('mapa')) {
   console.log('# escritorio: ' + PARTE);
-  const desk = await b.newContext({ viewport: { width: 1400, height: 850 } });
+  const desk = await b.newContext({ viewport: { width: 1400, height: 850 }, locale: 'en-US' });
   const { p, errs, bad } = await login(desk);
   if (toca('paneles')) {
   const dock = await p.$$eval('#dock .dockbtn', bs => bs.map(x => [x.id, x.tagName, x.getAttribute('aria-label')]));
@@ -174,8 +175,18 @@ async function login(ctx) {
                 relations: Array.from({ length: N - 1 }, (_, i) => ({ id: 'r' + i, source: 'n' + (i >> 3), target: 'n' + (i + 1), label: 'x' })) };
     window.fetch = (u, o) => u === '/api/v2/grafo' ? Promise.resolve(new Response(JSON.stringify(g))) : real(u, o);
     await pintarGrafo(); const t = performance.now(); await pintarGrafo(); const dt = performance.now() - t;
+    const seg = async f => { const x = performance.now(); await f(); return Math.round(performance.now() - x); };
+    window._g = {};
+    for (const l of ['tree', 'radial', 'type']) _g[l] = await seg(() => { _layout = l; reacomodar(); });
+    _g.tabla = await seg(verTabla); _g.todo = await seg(() => document.querySelector('#tabla thead input').click());
+    _g.sel = SEL.size; _g.filas = document.querySelectorAll('#tabla tbody tr').length; verTabla();
+    irA('n1999'); _g.uno = [...SEL].join() + network.getSelectedNodes().join();   // estaba dentro de un grupo
+    _agrupar = false; agruparHojas(N); _g.suelto = await seg(() => { _layout = 'radial'; reacomodar(); }); _agrupar = null; _layout = 'force'; limpiarSel();
     window.fetch = real; await pintarGrafo(); return Math.round(dt);
   });
+  const gr = await p.evaluate(() => _g);
+  check(gr.sel === 2000 && gr.filas === 500 && gr.uno === 'n1999n1999', `2000 nodos: seleccionar todo, tabla por tandas, abrir el grupo del nodo buscado (${JSON.stringify(gr)})`);
+  check(['tree', 'radial', 'type', 'tabla', 'todo', 'suelto'].every(k => gr[k] < 2000), '2000 nodos: acomodos y tabla en menos de 2 s');
   check(ms < 3000, `repintar 2000 nodos sin congelar (${ms} ms)`);
 
   }
@@ -183,7 +194,7 @@ async function login(ctx) {
   if (toca('recon')) {
   // 127.0.0.2 = esta PC, pero solo con lo que escucha en 0.0.0.0 (menos puertos, nmap termina antes): perfil activo real (ports/deep_scan/ptr)
   await p.evaluate(() => { localStorage.setItem('reconPasivo', '0'); localStorage.setItem('reconSaltos', '1'); reconNodo('ip', '127.0.0.2'); });
-  await p.waitForFunction(() => /recon 127\.0\.0\.2 done/.test(document.querySelector('#status').textContent), null, { timeout: 120000 }).catch(() => {});
+  await p.waitForFunction(() => /recon 127\.0\.0\.2 done/.test(document.querySelector('#status').textContent), null, { timeout: 60000 }).catch(() => {});
   const st = await p.innerText('#status');
   check(/done/.test(st) && (await p.innerText('#filtros')).includes('port'), `recon 1-click con progreso en vivo (${st})`);
   }
@@ -210,7 +221,7 @@ async function login(ctx) {
 
   if (toca('paneles')) {
   console.log('# movil (tactil)');
-  const mov = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const mov = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'en-US' });
   const m = await login(mov);
   await m.p.fill('input[placeholder="example.com"]', 'example.com');
   await m.p.tap('text=Add to graph'); await m.p.waitForTimeout(1500);
@@ -220,6 +231,22 @@ async function login(ctx) {
   const lbl = await m.p.$eval('#dock .dockbtn .lbl', x => getComputedStyle(x).display);
   check(lbl !== 'none', 'movil: etiquetas del dock visibles');
   await mov.close();
+
+  console.log('# español');
+  const esp = await b.newContext({ viewport: { width: 1400, height: 850 }, locale: 'es-MX' });
+  const e = await login(esp);
+  check(/Agregar al grafo/.test(await e.p.innerText('#btnAgregar')) && await e.p.getAttribute('html', 'lang') === 'es', 'navegador en español: UI en español');
+  await e.p.fill('#value', 'report.com'); await e.p.click('#btnAgregar'); await e.p.waitForTimeout(700);
+  await e.p.evaluate(async () => { await fetch('/api/v2/entity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'org', value: 'Tools' }) }); await pintarGrafo(); });
+  await e.p.click('#btnTabla');
+  const filas = await e.p.$$eval('#tabla tbody tr', rs => rs.map(r => r.cells[1].textContent + ':' + r.cells[2].textContent));
+  check(filas.includes('org:Tools') && filas.includes('domain:report.com'), `los datos del caso no se traducen (${filas})`);
+  for (const id of ['btnSearch', 'btnStats', 'btnOpsec', 'btnKeys', 'btnPlaybooks', 'btnExports', 'btnTriage', 'btnDiff', 'btnBrief', 'btnMsf']) { await e.p.evaluate(x => document.getElementById(x).click(), id); await e.p.waitForTimeout(250); }
+  if (process.env.OBS_SHOTS) { await e.p.keyboard.press('Escape'); await e.p.screenshot({ path: process.env.OBS_SHOTS + '/es.png' }); }
+  check(e.errs.filter(x => !/Failed to load/.test(x)).length === 0, 'paneles en español sin errores JS' + (e.errs[0] || ''));
+  await Promise.all([e.p.waitForNavigation(), e.p.selectOption('#selLang', 'en')]);
+  check(/Add to graph/.test(await e.p.innerText('#btnAgregar')), 'selector: cambia a ingles');
+  await esp.close();
   }
 
   await b.close();

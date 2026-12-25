@@ -58,7 +58,7 @@ def _t_phone_dorks(entity, ctx):
         d = W._get_json('numverify', 'http://apilayer.net/api/validate',
                         params={'access_key': key, 'number': limpio}, timeout=8) or {}
         if 'valid' not in d:
-            raise RuntimeError('numverify rechazo la consulta -- no se comprobo el operador')
+            raise RuntimeError('numverify rejected the query -- carrier not checked')
         if d['valid']:
             entity.properties['carrier'] = d.get('carrier', '')
             entity.properties['line_type'] = d.get('line_type', '')
@@ -133,7 +133,7 @@ def _t_buckets(entity, ctx):
     for t in ths:
         t.join(timeout=15)
     if probes['ok'] == 0:
-        raise RuntimeError('ningun proveedor de nube respondio -- no se pudo comprobar buckets')
+        raise RuntimeError('no cloud provider answered -- buckets not checked')
     for bucket, info in found.items():
         # el nombre solo COINCIDE: cualquiera pudo crear 'acme-backup'; no es prueba de dueno
         b = ctx.emit('bucket', bucket, label=f"bucket ({info['access']})",
@@ -152,11 +152,11 @@ def _t_takeover(entity, ctx):
     # takeover" (crt.sh rate-limitea seguido). Un 200 con 0 subdominios SI es vacio.
     r = W.SESSION.get(f'https://crt.sh/?q=%.{dom}&output=json', timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'crt.sh HTTP {r.status_code} -- no se enumeraron subdominios, no "sin takeover"')
+        raise RuntimeError(f'crt.sh HTTP {r.status_code} -- subdomains not enumerated, NOT "no takeover"')
     try:
         certs = r.json()
     except Exception:
-        raise RuntimeError('crt.sh devolvio cuerpo no-JSON (posible rate-limit) -- no "sin takeover"')
+        raise RuntimeError('crt.sh returned a non-JSON body (rate limit?) -- NOT "no takeover"')
     subs = {s.strip().lstrip('*.') for cert in certs
             for s in cert.get('name_value', '').split('\n')
             if s.strip().lstrip('*.').endswith('.' + dom)}
@@ -201,7 +201,7 @@ def _t_takeover(entity, ctx):
 def _t_passivedns(entity, ctx):
     key = W._rotating_key('virustotal') or os.environ.get('VT_API_KEY', '')
     if not key:
-        raise RuntimeError('falta la API key -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('API key missing -- NOT run, this is NOT "no results"')
     d = W._get_json('VirusTotal', f'https://www.virustotal.com/api/v3/domains/{entity.value}/resolutions',
                     headers={'x-apikey': key}, params={'limit': 20}, timeout=12) or {}
     for item in d.get('data', []):
@@ -225,7 +225,7 @@ def _t_github_sec(entity, ctx):
     rr = W.SESSION.get(f'https://api.github.com/users/{user}/repos?per_page=20', headers=hdr, timeout=8)
     if rr.status_code == 404:   # no es usuario; prueba org antes de rendirse
         rr = W.SESSION.get(f'https://api.github.com/orgs/{user}/repos?per_page=20', headers=hdr, timeout=8)
-    W._gh_raise_si_falla(rr, f' (repos de {user})')
+    W._gh_raise_si_falla(rr, f' (repos of {user})')
     if rr.status_code == 404:
         return   # ni usuario ni org en GitHub: nada que escanear -> vacio legitimo
     repos = rr.json()
@@ -252,7 +252,7 @@ def _t_github_sec(entity, ctx):
         for full, cr in zip(fulls, listados):
             if cr.status_code == 409:   # repo vacio (sin commits): no es fallo de fuente
                 continue
-            W._gh_raise_si_falla(cr, f' (commits de {full})')
+            W._gh_raise_si_falla(cr, f' (commits of {full})')
             if cr.status_code != 200:
                 continue
             for commit in (cr.json() or [])[:3]:
@@ -305,7 +305,7 @@ def _t_person(entity, ctx):
     # al final: si DuckDuckGo falla lanza, pero los dorks ya quedaron guardados
     r = W.SESSION.get(f'https://api.duckduckgo.com/?q={_q(name)}&format=json&no_html=1', timeout=8)
     if r.status_code >= 400:
-        raise RuntimeError(f'DuckDuckGo HTTP {r.status_code} -- sin resumen, no pudimos comprobar')
+        raise RuntimeError(f'DuckDuckGo HTTP {r.status_code} -- no summary, could not check')
     d = r.json()
     if d.get('AbstractText'):
         entity.properties['summary'] = d['AbstractText'][:400]
@@ -317,9 +317,9 @@ def _t_darkweb(entity, ctx):
     from urllib.parse import quote as _q
     r = W.SESSION.get(f'https://ahmia.fi/search/?q={_q(entity.value)}', timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'Ahmia HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Ahmia HTTP {r.status_code} -- could not check')
     if '/search' not in W.urlparse(r.url).path:   # rechaza la busqueda mandando a su portada
-        raise RuntimeError('Ahmia redirigio fuera de /search -- NO se busco')
+        raise RuntimeError('Ahmia redirected outside /search -- NOT searched')
     n = 0
     for m in re.finditer(r'<h4[^>]*><a href="([^"]+)"[^>]*>([^<]+)</a>', r.text, re.DOTALL):
         href = html.unescape(m.group(1))
@@ -336,11 +336,11 @@ def _t_url_check(entity, ctx):
     # H4: URLhaus ya exige Auth-Key (401 sin ella). 'no_results' = no catalogada (empty legitimo)
     key = W._rotating_key('abusech') or os.environ.get('ABUSECH_KEY', '')
     if not key:
-        raise RuntimeError('URLhaus requiere ABUSECH_KEY (free) -- la URL NO se comprobo')
+        raise RuntimeError('URLhaus needs ABUSECH_KEY (free) -- the URL was NOT checked')
     r = W.SESSION.post('https://urlhaus-api.abuse.ch/v1/url/',
                      data={'url': entity.value}, headers={'Auth-Key': key}, timeout=8)
     if r.status_code != 200:
-        raise RuntimeError(f'URLhaus HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'URLhaus HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     qs = d.get('query_status')
     if qs == 'no_results':
@@ -362,7 +362,7 @@ def _t_render_js(entity, ctx):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        raise RuntimeError('playwright no instalado -- NO se renderizo') from None
+        raise RuntimeError('playwright not installed -- NOT rendered') from None
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, proxy=W._playwright_proxy())
         page = browser.new_page(viewport={'width': 1280, 'height': 900})
@@ -404,7 +404,7 @@ def _t_exposed_files(entity, ctx):
         if u:
             u.tag('exposed-file')
     if ok == 0:
-        raise RuntimeError(f'{entity.value} no respondio en ninguna ruta -- host caido o WAF bloqueando, no "sin archivos expuestos"')
+        raise RuntimeError(f'{entity.value} did not answer on any path -- host down or WAF blocking, NOT "no exposed files"')
 
 
 @transform(input='url', outputs=('credential',), name='secret_scan', toca_objetivo=True,
@@ -416,7 +416,7 @@ def _t_secret_scan(entity, ctx):
     try:
         corpus = (W._fetch_ok(entity.value, timeout=10).text or '')[:500000]
     except Exception as _e:
-        raise RuntimeError(f'no se pudo bajar {entity.value} -- no se escaneo, no "sin secretos": {_e}')
+        raise RuntimeError(f'could not download {entity.value} -- not scanned, NOT "no secrets": {_e}')
     for src in re.findall(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', corpus)[:8]:
         try:
             corpus += '\n' + (W._fetch_seguro(W.urljoin(entity.value, src), timeout=8).text or '')[:300000]
@@ -443,12 +443,12 @@ def _t_yara_bulk(entity, ctx):
     import glob
     folder = os.path.abspath(entity.value)   # abs: una carpeta "-x" no se lee como flag
     if not os.path.exists(folder):
-        raise RuntimeError(f'{folder} no existe -- NO se escaneo, no es "sin malware"')
+        raise RuntimeError(f'{folder} does not exist -- NOT scanned, this is NOT "no malware"')
     if not W._which('yara'):
-        raise RuntimeError('yara no instalado -- NO se escaneo, no es "sin malware"')
+        raise RuntimeError('yara not installed -- NOT scanned, this is NOT "no malware"')
     reglas = sorted(glob.glob(os.path.join(W.HOME, '.obsidian', 'yara', '*.yar')) + glob.glob('/etc/yara/*.yar'))
     if not reglas:
-        raise RuntimeError('sin reglas YARA en ~/.obsidian/yara/*.yar -- NO se escaneo, no es "sin malware"')
+        raise RuntimeError('no YARA rules in ~/.obsidian/yara/*.yar -- NOT scanned, this is NOT "no malware"')
     # una sola pasada: yara compila las reglas UNA vez y recorre la carpeta en C con 4 hilos
     # (antes: un proceso por archivo recompilando todo, tope 200 archivos)
     out = W.run_tool(['yara', '-r', '-w', '-p', '4', *reglas, folder], timeout=600)
@@ -459,14 +459,14 @@ def _t_yara_bulk(entity, ctx):
             saltados += 1
             continue
         if linea.startswith('error'):
-            raise RuntimeError('yara no compilo las reglas: ' + linea[:200])
+            raise RuntimeError('yara did not compile the rules: ' + linea[:200])
         regla, _, archivo = linea.partition(' ')
         if archivo.startswith(folder):
             findings.append({'file': archivo, 'result': regla})
     if saltados:
         entity.properties['yara_no_leidos'] = saltados
         if os.path.isfile(folder):
-            raise RuntimeError(f'yara no pudo leer {folder} -- NO se escaneo, no es "sin malware"')
+            raise RuntimeError(f'yara no pudo leer {folder} -- NOT scanned, this is NOT "no malware"')
     if findings:
         entity.properties['yara_hallazgos'] = findings[:50]
         entity.properties['yara_total'] = len(findings)

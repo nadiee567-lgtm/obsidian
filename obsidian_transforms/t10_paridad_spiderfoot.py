@@ -103,7 +103,7 @@ def _t_dns_posture(entity, ctx):
     d = entity.value
     res = W._dig_lote([d, f'_dmarc.{d}', f'_mta-sts.{d}', f'_smtp._tls.{d}'], 'TXT')
     if d not in res:   # sin el TXT del apex no sabemos si hay SPF: no inventar "spoofable"
-        raise RuntimeError(f'DNS no contesto TXT de {d} -- no se comprobo')
+        raise RuntimeError(f'DNS did not answer TXT for {d} -- not checked')
     caa = W._dig(d, 'CAA')
     dnskey = W._dig(d, 'DNSKEY')
     spf = next((t for t in res.get(d, []) if 'v=spf1' in t.lower()), '')
@@ -116,7 +116,7 @@ def _t_dns_posture(entity, ctx):
     # misma regla que email_security (_spoof_eval: DMARC del dominio organizacional, SPF
     # debil). Antes: si el DNS de _dmarc no contestaba, "sin DMARC" -> 'spoofable' falso
     if f'_dmarc.{d}' not in res:
-        raise RuntimeError(f'DNS no contesto _dmarc.{d} -- no se evaluo spoofing')
+        raise RuntimeError(f'DNS no contesto _dmarc.{d} -- spoofing not evaluated')
     motivos = W._spoof_eval(d)['reasons']
     entity.properties['postura']['spoof_reasons'] = motivos
     if motivos:
@@ -162,7 +162,7 @@ def _t_hashlookup(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'hashlookup HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'hashlookup HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     entity.properties['archivo_conocido'] = d.get('FileName') or True
     if d.get('ProductCode'):
@@ -229,14 +229,14 @@ def _t_web_links(entity, ctx):
 def _t_commoncrawl(entity, ctx):
     idx = W._get_json('Common Crawl', 'https://index.commoncrawl.org/collinfo.json', timeout=15)
     if not idx:
-        raise RuntimeError('Common Crawl: sin indices')
+        raise RuntimeError('Common Crawl: no indexes')
     api = idx[0]['cdx-api']
     r = W.SESSION.get(api, params={'url': f'*.{entity.value}', 'output': 'json', 'limit': 300,
                                    'fl': 'url,status'}, timeout=30)
     if r.status_code == 404:   # "No Captures found"
         return
     if r.status_code != 200:
-        raise RuntimeError(f'Common Crawl HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Common Crawl HTTP {r.status_code} -- could not check')
     import json as _json
     vistos = set()
     for linea in r.text.splitlines():
@@ -312,7 +312,7 @@ def _dnsbl(nombre_consulta, listas):
         elif any(a.startswith('127.') for a in rr):
             listado[l] = rr[0]
     if len(fallos) == len(listas):
-        raise RuntimeError('DNSBL: ninguna lista contesto (resolver bloqueado?) -- no se comprobo')
+        raise RuntimeError('DNSBL: no list answered (resolver blocked?) -- not checked')
     return listado, fallos
 
 
@@ -321,7 +321,7 @@ def _dnsbl(nombre_consulta, listas):
 def _t_dnsbl_ip(entity, ctx):
     ip = ipaddress.ip_address(entity.value)
     if ip.version != 4:
-        raise ValueError('dnsbl_ip: solo IPv4 (las DNSBL publicas no cubren IPv6) -- no se comprobo')
+        raise ValueError('dnsbl_ip: IPv4 only (public DNSBLs do not cover IPv6) -- not checked')
     rev = '.'.join(reversed(entity.value.split('.')))
     listado, fallos = _dnsbl(rev, ('zen.spamhaus.org', 'bl.spamcop.net', 'b.barracudacentral.org', 'dnsbl.dronebl.org'))
     if fallos:
@@ -375,7 +375,7 @@ def _t_pgp_keys(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'keyserver HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'keyserver HTTP {r.status_code} -- could not check')
     from urllib.parse import unquote
     claves = []
     for linea in r.text.splitlines():
@@ -435,7 +435,7 @@ def _t_dockerhub_user(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'Docker Hub HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Docker Hub HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     _perfil(entity, ctx, f'https://hub.docker.com/u/{entity.value}', d.get('full_name'),
             {'docker_empresa': d.get('company'), 'docker_ubicacion': d.get('location'),
@@ -449,7 +449,7 @@ def _t_phone_info(entity, ctx):
         import phonenumbers
         from phonenumbers import carrier, geocoder, timezone, PhoneNumberType as T
     except ImportError:
-        raise RuntimeError('phonenumbers no instalado (pip install phonenumbers) -- NO se analizo') from None
+        raise RuntimeError('phonenumbers not installed (pip install phonenumbers) -- NOT analyzed') from None
     v = entity.value.strip()
     if v.startswith('00'):
         v = '+' + v[2:]
@@ -461,8 +461,8 @@ def _t_phone_info(entity, ctx):
         if region is None and len(re.sub(r'\D', '', v)) >= 11:
             v = '+' + v
         elif region is None:
-            raise ValueError('numero sin codigo de pais (+52...): escribelo con + o define '
-                             'OBSIDIAN_PHONE_REGION=MX -- no se adivina el pais')
+            raise ValueError('number without country code (+52...): write it with + or set '
+                             'OBSIDIAN_PHONE_REGION=MX -- the country is not guessed')
     try:
         n = phonenumbers.parse(v, region)
     except phonenumbers.NumberParseException as e:

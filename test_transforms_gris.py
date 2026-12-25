@@ -191,7 +191,7 @@ def test_breaches_agregador_todas_fallan_es_error(monkeypatch):
     store = Store()
     e = store.create('email', 'a@b.com')
     prod, status, err = run_with_status(REGISTRO.by_name('breaches'), e, store)
-    assert status == 'error' and 'ninguna fuente' in err.lower()
+    assert status == 'error' and 'no breach source' in err.lower()
 
 
 def test_breaches_agregador_fuente_responde_vacio_es_empty(monkeypatch):
@@ -343,7 +343,7 @@ def test_exposed_files_host_caido_es_error(monkeypatch):
     store = Store()
     e = store.create('domain', 'ejemplo.com')
     prod, status, err = run_with_status(REGISTRO.by_name('exposed_files'), e, store)
-    assert status == 'error' and 'caido' in err.lower()
+    assert status == 'error' and 'host down' in err.lower()
 
 
 def test_secret_scan_pagina_no_baja_es_error(monkeypatch):
@@ -354,7 +354,7 @@ def test_secret_scan_pagina_no_baja_es_error(monkeypatch):
     store = Store()
     e = store.create('url', 'https://ejemplo.com/')
     prod, status, err = run_with_status(REGISTRO.by_name('secret_scan'), e, store)
-    assert status == 'error' and 'secretos' in err.lower()
+    assert status == 'error' and 'secrets' in err.lower()
 
 
 def test_takeover_crtsh_caido_es_error(monkeypatch):
@@ -376,7 +376,7 @@ def test_buckets_nube_caida_es_error(monkeypatch):
     store = Store()
     e = store.create('org', 'acme')
     prod, status, err = run_with_status(REGISTRO.by_name('buckets'), e, store)
-    assert status == 'error' and 'nube' in err.lower()
+    assert status == 'error' and 'cloud provider' in err.lower()
 
 
 def test_geo_ip_stores_coords(monkeypatch):
@@ -574,7 +574,7 @@ def test_herramienta_faltante_es_error(monkeypatch, nombre, tipo, valor):
     from core.transforms import REGISTRO, run_with_status
     monkeypatch.setattr(ob, '_which', lambda cmd: False)
     _, status, err = run_with_status(REGISTRO.by_name(nombre), Entity(type=tipo, value=valor), Store())
-    assert status == 'error' and 'no instalado' in err
+    assert status == 'error' and 'not installed' in err
 
 
 def test_fuente_caida_es_error(monkeypatch):
@@ -633,7 +633,7 @@ def test_yara_bulk_una_pasada_y_sin_reglas_es_error(monkeypatch, tmp_path):
     monkeypatch.setattr(ob, '_which', lambda cmd: True)
     e = Entity(type='file', value=str(tmp_path / 'scan'))
     _, status, err = run_with_status(REGISTRO.by_name('yara_bulk'), e, Store())
-    assert status == 'error' and 'sin reglas' in err
+    assert status == 'error' and 'no yara rules' in err.lower()
     (tmp_path / '.obsidian' / 'yara').mkdir(parents=True)
     (tmp_path / '.obsidian' / 'yara' / 'r.yar').write_text('rule X { condition: true }')
     llamadas = []

@@ -58,11 +58,11 @@ def _t_ptr(entity, ctx):
            description='EXIF metadata as pivotable entities: GPS, device, software, author (F9)')
 def _t_metadata(entity, ctx):
     if not W._which('exiftool'):
-        raise RuntimeError('exiftool no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('exiftool not installed -- NOT run, this is NOT "no results"')
     try:
         r = W._fetch_ok(entity.value, timeout=10, stream=True)
     except Exception as _e:
-        raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin metadatos"')
+        raise RuntimeError(f'could not download ({_e}) -- this is NOT "no metadata"')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.bin') as f:
         for chunk in r.iter_content(8192):
             f.write(chunk)
@@ -146,12 +146,12 @@ def _t_favicon_hash(entity, ctx):
         import mmh3
         import codecs
     except ImportError:
-        raise RuntimeError('mmh3 no instalado -- NO se corrio, no es "sin favicon"') from None
+        raise RuntimeError('mmh3 not installed -- NOT run, this is NOT "no favicon"') from None
     r = W._fetch_seguro(f'https://{entity.value}/favicon.ico', timeout=8, stream=False)
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'favicon HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'favicon HTTP {r.status_code} -- could not check')
     # una SPA contesta 200 con su index.html a cualquier ruta: eso no es un favicon
     if not r.content or 'text/html' in r.headers.get('Content-Type', '').lower():
         return
@@ -212,7 +212,7 @@ def _t_subdomains_ht(entity, ctx):
         raise RuntimeError(f'HackerTarget HTTP {r.status_code}')
     text = r.text
     if 'API count exceeded' in text:
-        raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
+        raise RuntimeError('HackerTarget: keyless quota used up (API count exceeded)')
     if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
         return   # host invalido / sin registros -> genuinamente vacio
     for linea in text.splitlines()[:150]:
@@ -239,7 +239,7 @@ def _t_crtsh(entity, ctx):
     if r.status_code != 200:
         raise RuntimeError(f'crt.sh HTTP {r.status_code} (posible rate-limit/baneo)')
     if 'json' not in r.headers.get('Content-Type', '').lower():
-        raise RuntimeError('crt.sh no respondio JSON (pagina de error/mantenimiento)')
+        raise RuntimeError('crt.sh did not return JSON (error/maintenance page)')
     seen = set()
     for cert in r.json():   # JSON invalido -> ValueError -> runner lo marca 'error'
         for s in cert.get('name_value', '').split('\n'):
@@ -341,7 +341,7 @@ def _t_reverse_ip(entity, ctx):
         raise RuntimeError(f'HackerTarget HTTP {r.status_code}')
     text = r.text
     if 'API count exceeded' in text:
-        raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
+        raise RuntimeError('HackerTarget: keyless quota used up (API count exceeded)')
     if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
         return   # sin vecinos / entrada invalida -> genuinamente vacio
     hosts = []
@@ -368,12 +368,12 @@ def _t_otx_passivedns(entity, ctx):
             f'https://otx.alienvault.com/api/v1/indicators/domain/{entity.value}/passive_dns',
             headers={'X-OTX-API-KEY': key} if key else None, timeout=15)
     except Exception as _e:
-        raise RuntimeError(f'OTX: {type(_e).__name__} -- no pudimos comprobar') from None
+        raise RuntimeError(f'OTX: {type(_e).__name__} -- could not check') from None
     if r.status_code in (401, 403):
-        raise RuntimeError(f'OTX HTTP {r.status_code}: ' + ('key rechazada' if key else 'requiere OTX_API_KEY (free)')
-                           + ' -- no pudimos comprobar')
+        raise RuntimeError(f'OTX HTTP {r.status_code}: ' + ('key rejected' if key else 'needs OTX_API_KEY (free)')
+                           + ' -- could not check')
     if r.status_code != 200:
-        raise RuntimeError(f'OTX HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'OTX HTTP {r.status_code} -- could not check')
     data = r.json()
     seen = set()
     for rec in ((data.get('passive_dns') or []) if isinstance(data, dict) else []):

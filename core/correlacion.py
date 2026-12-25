@@ -166,10 +166,10 @@ def _regex_peligrosa(pat: str) -> str:
 def _validar(s) -> str:
     """'' si la regla es usable, si no el motivo (para avisar en la UI)."""
     if not isinstance(s, dict) or not s.get('name'):
-        return 'falta name'
+        return 'missing name'
     when = s.get('when') or {}
     if not isinstance(when, dict) or not isinstance(s.get('severity', ''), str):
-        return "'when' debe ser un mapa y 'severity' texto"
+        return "'when' must be a map and 'severity' text"
     conds = [when] + [r for r in _as_list(when.get('related')) if isinstance(r, dict)]
     for c in conds:
         for k in ('value_regex',):
@@ -179,25 +179,25 @@ def _validar(s) -> str:
                 try:
                     re.compile(str(c[k]))
                 except re.error as e:
-                    return f'{k} invalida: {e}'
+                    return f'{k} invalid: {e}'
                 if _regex_peligrosa(str(c[k])):
                     return f'{k}: {_regex_peligrosa(str(c[k]))}'
         for pc in _as_list(c.get('properties')) + ([c['property']] if isinstance(c.get('property'), dict) else []):
             if not isinstance(pc, dict) or not pc.get('name'):
-                return 'cada propiedad necesita name'
+                return 'every property needs a name'
             if pc.get('op', 'eq') not in _OPS:
-                return f"op desconocido {pc.get('op')!r} (usa {', '.join(_OPS)})"
+                return f"unknown op {pc.get('op')!r} (usa {', '.join(_OPS)})"
             if pc.get('op') == 'regex':
                 if len(str(pc.get('value'))) > 300:
                     return 'regex too long (max 300 chars)'
                 try:
                     re.compile(str(pc.get('value')))
                 except re.error as e:
-                    return f'regex invalida: {e}'
+                    return f'regex invalid: {e}'
                 if _regex_peligrosa(str(pc.get('value'))):
                     return f"regex: {_regex_peligrosa(str(pc.get('value')))}"
     if 'min_count' in s and _num(s['min_count']) is None:
-        return 'min_count debe ser numero'
+        return 'min_count must be a number'
     return ''
 
 
@@ -219,7 +219,7 @@ def parse_yaml_rules(text: str):
             s['severity'] = 'medium'
         specs.append(s)
     if not isinstance(data, list):
-        errores.append('el archivo debe ser una lista de reglas (- name: ...)')
+        errores.append('the file must be a list of rules (- name: ...)')
     return specs, errores
 
 
@@ -301,7 +301,7 @@ def correlate(store, yaml_rules=None) -> list:
         try:
             out.extend(fn(store) or [])
         except Exception as e:
-            log.warning("regla %s fallo: %s: %s", fn.__name__, e.__class__.__name__, e)
+            log.warning("rule %s failed: %s: %s", fn.__name__, e.__class__.__name__, e)
     out.extend(_evaluate_yaml(store, list(_PACK_RULES) + list(reglas)))
     idx = {e.id: e for e in store.entities}
     def suppressed(h):

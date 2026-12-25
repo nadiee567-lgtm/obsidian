@@ -20,11 +20,11 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
            description='User accounts across 400+ platforms (Sherlock)')
 def _t_sherlock(entity, ctx):
     if not W._which('sherlock'):
-        raise RuntimeError('sherlock no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('sherlock not installed -- NOT run, this is NOT "no results"')
     out = W.run_tool(['sherlock', entity.value, '--timeout', '5', '--print-found', '--no-color'], timeout=150)
     W._check_tool(out)
     if 'Problem while attempting to access' in out:   # no bajo su lista de sitios
-        raise RuntimeError('sherlock no pudo cargar su lista de sitios -- NO se comprobo')
+        raise RuntimeError('sherlock could not load its site list -- NOT checked')
     for linea in out.splitlines():
         m = re.match(r'\[\+\]\s*(.+?):\s*(https?://\S+)', linea.strip())
         if m:
@@ -45,7 +45,7 @@ def _t_github(entity, ctx):
         ctx.emit('email', gh['email'], label='github email')
     repos = W.SESSION.get(f'https://api.github.com/users/{entity.value}/repos'
                         '?per_page=10&sort=updated', headers=hdr, timeout=8)
-    W._gh_raise_si_falla(repos, f' (repos de {entity.value})')
+    W._gh_raise_si_falla(repos, f' (repos of {entity.value})')
     if repos.status_code == 200:
         for repo in repos.json():
             if repo.get('name'):
@@ -57,12 +57,12 @@ def _nmap(ip, *flags, timeout):
     """nmap sobre UNA ip. Lanza si no llego a escanear: sin -6 rechaza IPv6 y un host
     que filtra el ping sale como 'seems down' con rc=0, igual que "sin puertos"."""
     if not W._which('nmap'):
-        raise RuntimeError('nmap no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('nmap not installed -- NOT run, this is NOT "no results"')
     # -Pn: sin el, un host que filtra ICMP (casi todo en internet) salia como 'caido' sin escanear
     out = W.run_tool(['nmap', '-Pn', *(['-6'] if ':' in ip else []), *flags, ip], timeout=timeout)
     W._check_tool(out)
     if re.search(r'Host seems down|\(0 hosts up\)|0 hosts scanned', out):
-        raise RuntimeError('nmap: el host no responde al ping (caido o filtra ICMP) -- NO se escanearon puertos')
+        raise RuntimeError('nmap: the host does not answer ping (down or filtering ICMP) -- ports NOT scanned')
     return out
 
 
@@ -109,7 +109,7 @@ def _t_internetdb(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'InternetDB HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'InternetDB HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if not isinstance(d, dict) or d.get('detail'):
         return
@@ -135,7 +135,7 @@ def _t_internetdb(entity, ctx):
 def _t_range_scan(entity, ctx):
     oct_ = entity.value.split('.')
     if len(oct_) != 4 or not all(o.isdigit() for o in oct_):
-        raise RuntimeError('range_scan solo soporta IPv4 -- NO se escaneo')
+        raise RuntimeError('range_scan only supports IPv4 -- NOT scanned')
     cidr = f'{oct_[0]}.{oct_[1]}.{oct_[2]}.0/24'
     out = _nmap(cidr, '-T4', '--top-ports', '20', '--open', '-oG', '-', timeout=300)
     for linea in out.splitlines():
@@ -160,7 +160,7 @@ def _t_range_scan(entity, ctx):
            description='Sites where the email is registered -- ~120 services (holehe, keyless)')
 def _t_holehe(entity, ctx):
     if not W._which('holehe'):
-        raise RuntimeError('holehe no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('holehe not installed -- NOT run, this is NOT "no results"')
     out = W.run_tool(['holehe', '--no-color', '--', entity.value], timeout=150)   # '--': un email '-x@..' no es flag
     W._check_tool(out)
     # tras el dominio puede venir " correo / telefono / FullName ..."
@@ -168,7 +168,7 @@ def _t_holehe(entity, ctx):
     sites = {s.lower() for k, s in marcas if k == '+'}
     bloqueados = sum(k == 'x' for k, _ in marcas)
     if not sites and bloqueados * 2 >= len(marcas):   # incluye 0 sitios revisados
-        raise RuntimeError(f'holehe: {bloqueados} de {len(marcas)} sitios con rate limit -- no pudimos comprobar')
+        raise RuntimeError(f'holehe: {bloqueados} de {len(marcas)} rate-limited sites -- could not check')
     for site in sorted(sites):
         ctx.emit('platform', site, label='registered')
     if sites:
@@ -179,7 +179,7 @@ def _t_holehe(entity, ctx):
            description='Profiles across 500+ sites for a username -- deeper than sherlock (maigret, keyless)')
 def _t_maigret(entity, ctx):
     if not W._which('maigret'):
-        raise RuntimeError('maigret no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('maigret not installed -- NOT run, this is NOT "no results"')
     out = W.run_tool(['maigret', entity.value, '--no-color', '--timeout', '10',
                     '--top-sites', '150', '-n', '30'], timeout=200)
     W._check_tool(out)
@@ -190,7 +190,7 @@ def _t_maigret(entity, ctx):
             seen.add(m.group(1))
             ctx.emit('url', m.group(1), label='maigret')
     if not seen and 'Too many errors of type' in out:   # sale con rc=0
-        raise RuntimeError('maigret: demasiados errores de conexion -- NO se comprobo')
+        raise RuntimeError('maigret: too many connection errors -- NOT checked')
 
 
 @transform(input='domain', outputs=('email', 'subdomain'), name='theharvester',
@@ -198,14 +198,14 @@ def _t_maigret(entity, ctx):
 def _t_theharvester(entity, ctx):
     bin_ = next((b for b in ('theHarvester', 'theharvester') if W._which(b)), None)
     if not bin_:
-        raise RuntimeError('theHarvester no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('theHarvester not installed -- NOT run, this is NOT "no results"')
     dom = entity.value.lower()
     # solo fuentes que OBSIDIAN no consulta ya (crtsh/certspotter/hackertarget/rapiddns son
     # transforms propios): repetirlas costaba 16-38 s por recon sin datos nuevos
     out = W.run_tool([bin_, '-d', dom, '-b', 'subdomaincenter,thc,duckduckgo,arquivo', '-l', '500'], timeout=60)
     W._check_tool(out)
     if 'Invalid source' in out:
-        raise RuntimeError('theHarvester rechazo las fuentes -- NO se corrio: ' + out.strip().splitlines()[-1])
+        raise RuntimeError('theHarvester rejected the sources -- NOT run: ' + out.strip().splitlines()[-1])
     for em in set(re.findall(r'[\w.+-]+@[\w.-]+', out)):
         em = em.rstrip('.')
         if em.lower().endswith('@' + dom) or em.lower().endswith('.' + dom):
@@ -218,7 +218,7 @@ def _t_theharvester(entity, ctx):
             ctx.emit('subdomain', hl, label='harvester')
     W._validar_subdominios(entity, ctx.emitidas)
     if not ctx.emitidas and 'stopped early' in out:
-        raise RuntimeError('theHarvester: una fuente se corto y no hubo resultados -- no pudimos comprobar')
+        raise RuntimeError('theHarvester: a source dropped and there were no results -- could not check')
 
 
 @transform(input='hash', outputs=(), name='malwarebazaar', requires_key=True,
@@ -228,7 +228,7 @@ def _t_malwarebazaar(entity, ctx):
     # = el hash no esta catalogado (empty legitimo); otro estado != 'ok' = fallo.
     key = W._rotating_key('abusech') or os.environ.get('ABUSECH_KEY', '')
     if not key:
-        raise RuntimeError('MalwareBazaar requiere ABUSECH_KEY (free) -- el hash NO se comprobo')
+        raise RuntimeError('MalwareBazaar needs ABUSECH_KEY (free) -- the hash was NOT checked')
     r = W.SESSION.post('https://mb-api.abuse.ch/api/v1/',
                      data={'query': 'get_info', 'hash': entity.value},
                      headers={'Auth-Key': key}, timeout=12)
@@ -257,7 +257,7 @@ def _t_threatfox(entity, ctx):
     # encontrado (empty legitimo); otro estado != 'ok' = fallo.
     key = W._rotating_key('abusech') or os.environ.get('ABUSECH_KEY', '')
     if not key:
-        raise RuntimeError('ThreatFox requiere ABUSECH_KEY (free) -- la IP NO se comprobo')
+        raise RuntimeError('ThreatFox needs ABUSECH_KEY (free) -- the IP was NOT checked')
     r = W.SESSION.post('https://threatfox-api.abuse.ch/api/v1/',
                      json={'query': 'search_ioc', 'search_term': entity.value},
                      headers={'Auth-Key': key}, timeout=12)
@@ -285,14 +285,14 @@ def _t_emailrep(entity, ctx):
     # H4: sin key o no-200 (401/429) -> error, no "reputacion desconocida" silenciosa.
     key = W._rotating_key('emailrep') or os.environ.get('EMAILREP_KEY', '')
     if not key:
-        raise RuntimeError('EmailRep requiere EMAILREP_KEY (free) -- el email NO se comprobo')
+        raise RuntimeError('EmailRep needs EMAILREP_KEY (free) -- the email was NOT checked')
     r = W.SESSION.get(f'https://emailrep.io/{entity.value}',
                     headers={'Key': key, 'User-Agent': 'obsidian'}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'EmailRep HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'EmailRep HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if 'reputation' not in d:
-        raise RuntimeError('EmailRep: respuesta 200 sin campo reputation')
+        raise RuntimeError('EmailRep: 200 answer without field reputation')
     entity.properties['reputation'] = d.get('reputation')
     if d.get('suspicious'):
         entity.tags.add('suspicious')
@@ -311,7 +311,7 @@ def _t_urlscan(entity, ctx):
     r = W.SESSION.get('https://urlscan.io/api/v1/search/',
                     params={'q': f'page.domain:{entity.value}', 'size': 20}, timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'urlscan HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'urlscan HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     # page.domain: con domain: salen paginas ajenas que solo cargaron algo del objetivo
     for res in d.get('results') or []:

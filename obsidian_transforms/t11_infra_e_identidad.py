@@ -87,7 +87,7 @@ def _t_cloud_provider(entity, ctx):
                     mejor = (clave, prov, serv, reg)
     if mejor is None:
         if caidas:
-            raise RuntimeError('listas de nube no disponibles: ' + ', '.join(caidas) + ' -- no se comprobo')
+            raise RuntimeError('cloud lists not available: ' + ', '.join(caidas) + ' -- not checked')
         return
     _, prov, serv, reg = mejor
     entity.properties.update({k: v for k, v in
@@ -158,7 +158,7 @@ def _t_github_commit_emails(entity, ctx):
                       params={'type': 'owner', 'sort': 'pushed', 'per_page': 10}, headers=hdr, timeout=10)
     if r.status_code == 404:
         return
-    W._gh_raise_si_falla(r, f' (repos de {u})')
+    W._gh_raise_si_falla(r, f' (repos of {u})')
     repos = [x['name'] for x in r.json() if not x.get('fork') and x.get('size')][:3]
     emails, nombres = set(), set()
     for repo in repos:
@@ -166,7 +166,7 @@ def _t_github_commit_emails(entity, ctx):
                           params={'author': u, 'per_page': 30}, headers=hdr, timeout=10)
         if c.status_code == 409:     # repo vacio
             continue
-        W._gh_raise_si_falla(c, f' (commits de {u}/{repo})')
+        W._gh_raise_si_falla(c, f' (commits of {u}/{repo})')
         for it in c.json():
             a = (it.get('commit') or {}).get('author') or {}
             mail = (a.get('email') or '').lower()
@@ -193,7 +193,7 @@ def _t_bluesky_user(entity, ctx):
     if r.status_code == 400 and 'not found' in r.text.lower():
         return
     if r.status_code != 200:
-        raise RuntimeError(f'Bluesky HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Bluesky HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     ctx.emit('url', f'https://bsky.app/profile/{handle}', label='profile')
     nombre = (d.get('displayName') or '').strip()
@@ -245,7 +245,7 @@ def _t_wp_users(entity, ctx):
         if r.status_code in (401, 403, 404, 410):
             return   # no es WordPress o la API de usuarios esta cerrada: comprobado
         if r.status_code != 200:
-            raise RuntimeError(f'wp-json HTTP {r.status_code} -- no se comprobo')
+            raise RuntimeError(f'wp-json HTTP {r.status_code} -- not checked')
         try:
             data = r.json()
         except ValueError:

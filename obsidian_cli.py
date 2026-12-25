@@ -542,7 +542,7 @@ def cmd_playbook(a):
         return _err(msg)
     act = playbooks.activos(pb)
     if act and not a.activo:
-        return _err(f"{a.name} runs ACTIVE steps ({', '.join(act)}) -- add --activo, only on authorized targets")
+        return _err(f"{a.name} runs ACTIVE steps ({', '.join(act)}) -- add --active, only on authorized targets")
     store = _store(a.workspace)
     seed = store.create(pb['input'], a.value)
     produced = Runner(store).run_machine(Machine(name=pb['name'], steps=tuple(pb['steps'])), seed)
@@ -606,7 +606,7 @@ def build_parser():
                    help='(default) only third-party sources: the target is never contacted')
     s.add_argument('--contacto', '--contact', action='store_true',
                    help='also light visits to the target (HTTP probe, TLS, headers, screenshot) -- no scans')
-    s.add_argument('--activo', action='store_true',
+    s.add_argument('--activo', '--active', action='store_true',
                    help='also run active scans (nmap, nuclei, sensitive paths) -- only on targets you are authorized to test')
     s.add_argument('--depth', type=int, default=1, help='chain recon N hops over new in-scope entities (1-4)')
     s.add_argument('--budget', type=int, default=80, help='max transforms in total (default 80)')
@@ -663,7 +663,7 @@ def build_parser():
     s = sub.add_parser('playbook', help='run a playbook on a seed')
     s.add_argument('name'); s.add_argument('value')
     s.add_argument('-w', '--workspace')
-    s.add_argument('--activo', action='store_true', help='allow its active steps (authorized targets only)')
+    s.add_argument('--activo', '--active', action='store_true', help='allow its active steps (authorized targets only)')
     s.set_defaults(fn=cmd_playbook)
 
     s = sub.add_parser('workspaces', help='list the workspaces')

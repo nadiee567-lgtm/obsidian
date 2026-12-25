@@ -29,7 +29,7 @@ def _t_keybase_user(entity, ctx):
     d = W._get_json('Keybase', 'https://keybase.io/_/api/1.0/user/lookup.json',
                     params={'usernames': entity.value, 'fields': 'basics,profile,proofs_summary'}, timeout=12) or {}
     if (d.get('status') or {}).get('code') not in (0, None):
-        raise RuntimeError(f"Keybase status {d['status']} -- no pudimos comprobar")
+        raise RuntimeError(f"Keybase status {d['status']} -- could not check")
     u = (d.get('them') or [None])[0]
     if not u:
         return
@@ -71,7 +71,7 @@ def _t_wikipedia_user(entity, ctx):
         headers={'User-Agent': 'OBSIDIAN-OSINT/2.0 (open-source OSINT framework)'}) or {}
     users = ((d.get('query') or {}).get('users')) or []
     if not users:
-        raise RuntimeError('Wikipedia: respuesta sin usuarios -- no pudimos comprobar')
+        raise RuntimeError('Wikipedia: answer without users -- could not check')
     u = users[0]
     if 'missing' in u or 'invalid' in u:
         return
@@ -95,7 +95,7 @@ def _t_lichess_user(entity, ctx):
     if r.status_code == 404:
         return
     if r.status_code != 200:
-        raise RuntimeError(f'Lichess HTTP {r.status_code} -- no pudimos comprobar')
+        raise RuntimeError(f'Lichess HTTP {r.status_code} -- could not check')
     d = r.json() or {}
     if d.get('disabled') or d.get('closed'):
         entity.properties['lichess_cerrada'] = True

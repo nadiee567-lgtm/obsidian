@@ -25,7 +25,7 @@ W = sys.modules.get('obsidian_web') or sys.modules['__main__']
            description='Likely password wordlist from the case via AI (Ollama)')
 def _t_wordlist(entity, ctx):
     if not W.ia.available():
-        raise RuntimeError('Ollama no responde -- NO se genero la wordlist')
+        raise RuntimeError('Ollama does not answer -- wordlist NOT generated')
     contexto = json.dumps(ctx.store.to_dict(), default=str)[:3000]
     prompt = (f'From the OSINT of the target "{entity.value}", generate a wordlist of '
               f'likely passwords: names, dates, organization, combinations (name+year, '
@@ -34,10 +34,10 @@ def _t_wordlist(entity, ctx):
     try:
         resp = W.ia.ask(prompt, max_tokens=600, temp=0.6) or ''
     except Exception as _e:
-        raise RuntimeError(f'wordlist ia: {_e} -- no pudimos comprobar') from _e
+        raise RuntimeError(f'wordlist ia: {_e} -- could not check') from _e
     words = [w.strip() for w in resp.split('\n') if len(w.strip()) >= 6][:50]
     if not words:
-        raise RuntimeError('la IA no devolvio ninguna palabra (modelo no instalado?) -- NO se genero la wordlist')
+        raise RuntimeError('the AI returned no words (model not installed?) -- wordlist NOT generated')
     entity.properties['wordlist'] = words
     entity.properties['wordlist_total'] = len(words)
     try:
@@ -89,11 +89,11 @@ def _t_landmarks(entity, ctx):
            description='Cyrillic/Chinese/Latin OCR of the image (tesseract, langs rus+chi_sim+eng) (F9 step 125)')
 def _t_ocr(entity, ctx):
     if not W._which('tesseract'):
-        raise RuntimeError('tesseract no instalado -- NO se corrio, no es "sin resultados"')
+        raise RuntimeError('tesseract not installed -- NOT run, this is NOT "no results"')
     try:
         r = W._fetch_ok(entity.value, timeout=10, stream=True)
     except Exception as _e:
-        raise RuntimeError(f'no se pudo descargar ({_e}) -- no es "sin texto"')
+        raise RuntimeError(f'could not download ({_e}) -- this is NOT "no text"')
     with tempfile.NamedTemporaryFile(delete=False, suffix='.img') as f:
         for chunk in r.iter_content(8192):
             f.write(chunk)
@@ -111,7 +111,7 @@ def _t_ocr(entity, ctx):
             text = ''
             diag = W._check_tool(W.run_tool(['tesseract', fn, 'stdout'], timeout=25))
             if re.search(r'\berror\b', diag, re.I):
-                raise RuntimeError(f'tesseract no pudo leer la imagen -- no es "sin texto": {diag[:200]}')
+                raise RuntimeError(f'tesseract could not read the image -- this is NOT "no text": {diag[:200]}')
         if text:
             entity.properties['ocr'] = text[:1000]
             entity.tag('has-text')
@@ -135,7 +135,7 @@ def _t_onion_fetch(entity, ctx):
     try:   # Tor esta activo: un fallo aqui es "no se pudo abrir el onion", no "vacio"
         r = W._fetch_tor(url)
     except Exception as _e:
-        raise RuntimeError(f'no se pudo abrir el onion via Tor: {_e}')
+        raise RuntimeError(f'could not open the onion through Tor: {_e}')
     m = re.search(r'<title[^>]*>(.*?)</title>', r.text[:8000], re.I | re.S)
     if m:
         entity.properties['onion_title'] = re.sub(r'\s+', ' ', m.group(1)).strip()[:120]
@@ -192,7 +192,7 @@ def _t_haystak(entity, ctx):
     try:   # Tor activo: un fallo es "no se pudo buscar", no "sin resultados"
         r = W._fetch_tor(f'{W._HAYSTAK_ONION}/?q={_q(entity.value)}', timeout=30)
     except Exception as _e:
-        raise RuntimeError(f'no se pudo buscar en Haystak via Tor: {_e}')
+        raise RuntimeError(f'could not search Haystak through Tor: {_e}')
     for on in list(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
         ctx.emit('url', 'http://' + on, label='haystak')
 
@@ -207,7 +207,7 @@ def _t_ela(entity, ctx):
         nombre_img = f'{hashlib.md5(entity.value.encode()).hexdigest()[:10]}.png'
         max_diff = _ela(fn, os.path.join(salida_dir, nombre_img))
         if max_diff is None:
-            raise RuntimeError('no es una imagen legible (o falta Pillow) -- NO se analizo')
+            raise RuntimeError('not a readable image (or Pillow is missing) -- NOT analyzed')
         entity.properties['ela_img'] = f'/static/ela/{nombre_img}'
         entity.properties['ela_max_diff'] = max_diff
         entity.tag('ela-generated')
@@ -227,7 +227,7 @@ def _t_phash(entity, ctx):
     try:
         h = _phash(fn)
         if not h:
-            raise RuntimeError('no es una imagen legible (o falta Pillow) -- NO se analizo')
+            raise RuntimeError('not a readable image (or Pillow is missing) -- NOT analyzed')
         entity.properties['phash'] = h
         ctx.emit('hash', h, label='phash', hash_type='phash')
     finally:
