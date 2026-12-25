@@ -146,6 +146,7 @@ def test_http_probe_detects_panel_login(monkeypatch):
         headers = {}
         text = '<html><title>Admin</title><input type="password" name="pw"></html>'
     monkeypatch.setattr(ob, '_fetch_seguro', lambda *a, **k: R())
+    monkeypatch.setattr(ob, '_nxdomain', lambda h: False)  # sin DNS real: en CI admin.x.com no resuelve
     _, e, _ = _run_one('http_probe', 'domain', 'admin.x.com')
     assert 'login-panel' in e.tags
 
