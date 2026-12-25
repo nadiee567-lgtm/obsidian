@@ -1915,26 +1915,29 @@ def api_v2_relation_delete():
 def api_v2_note():
     """Analyst note on an entity (F6 step 88)."""
     d = request.json or {}
-    e = _store.get(d.get('id', ''))
-    if not e:
-        return _error('entity not found', 404)
-    e.properties['nota'] = (d.get('nota', '') or '')[:1000]
-    _autosave()
+    with _almacen_lock:   # sin lock, el autosave podia correr a la vez que una mezcla de recon
+        e = _store.get(str(d.get('id', '')))
+        if not e:
+            return _error('entity not found', 404)
+        e.properties['nota'] = str(d.get('nota', '') or '')[:1000]
+        _autosave()
     return jsonify({'ok': True})
 
 @app.route('/api/v2/entity/tag', methods=['POST'])
 def api_v2_tag():
     """Toggle an analyst tag (interesante/descartado/falso-positivo)."""
     d = request.json or {}
-    e = _store.get(d.get('id', ''))
-    if not e:
-        return _error('entity not found', 404)
-    tag = (d.get('tag', '') or '').strip()[:30]
+    tag = str(d.get('tag', '') or '').strip()[:30]
     if not tag:
         return _error('missing tag', 400)
-    e.tags.discard(tag) if tag in e.tags else e.tags.add(tag)
-    _autosave()
-    return jsonify({'ok': True, 'tags': sorted(e.tags)})
+    with _almacen_lock:
+        e = _store.get(str(d.get('id', '')))
+        if not e:
+            return _error('entity not found', 404)
+        e.tags.discard(tag) if tag in e.tags else e.tags.add(tag)
+        tags = sorted(e.tags)
+        _autosave()
+    return jsonify({'ok': True, 'tags': tags})
 
 @app.route('/api/v2/grafo')
 def api_v2_graph():

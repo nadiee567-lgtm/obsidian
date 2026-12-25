@@ -114,3 +114,16 @@ def test_export_surrogate_no_rompe():
     s.create('person', 'Ana \ud800 \uffff Lopez')
     assert zipfile.ZipFile(io.BytesIO(export_mtgx(s))).read('Graphs/Graph1.graphml')
     export_graphml(s).encode('utf-8')
+
+
+def test_nota_y_tag_con_tipos_raros(monkeypatch):
+    s = Store(); e = s.create('domain', 'example.com')
+    monkeypatch.setattr(W, '_store', s)
+    monkeypatch.setattr(W, '_ws_activo', None)
+    cl = W.app.test_client()
+    with cl.session_transaction() as ses:
+        ses['auth'] = True
+    assert cl.post('/api/v2/entity/note', json={'id': e.id, 'nota': 12345}).status_code == 200
+    assert e.properties['nota'] == '12345'
+    assert cl.post('/api/v2/entity/tag', json={'id': e.id, 'tag': 7}).get_json()['tags'] == ['7']
+    assert cl.post('/api/v2/entity/tag', json={'id': ['x'], 'tag': 'a'}).status_code == 404
