@@ -6,6 +6,38 @@ to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-25
+
+### Added
+- **Undo / redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) for edits, transforms, recon runs and imports: up
+  to 50 steps per case, kept in memory until the server restarts.
+- **One case per browser tab**: a recon in one case no longer blocks or mixes with another. A
+  deleted case answers 410 instead of falling back to the active one.
+- **Graph**: box selection (Shift+drag), actions on many nodes, sortable and filterable table,
+  and tree, radial and by-type layouts.
+- **Interface in Spanish and English** (header selector; follows the browser by default).
+  Findings, case data and exports stay in English.
+- **Search in all saved cases** (values, notes and tags), free Shodan / Netlas queries, a
+  local password checker with an optional k-anonymity breach check, and a phishing-exposure
+  report. All four are also in the CLI: `search`, `query`, `password`, `phishing`.
+- Website in `docs/`: two languages, no third-party requests, no analytics.
+- `--contact` and `--active` as English names of `--contacto` and `--activo`.
+
+### Changed
+- DNS lookups in bulk go through one UDP socket instead of one `dig` process per name.
+- Autosave writes only the rows that changed.
+- Deleting nodes no longer asks twice: it can be undone.
+- The OPSEC profile is reserved while a case uses the network; a case with a different
+  profile waits.
+
+### Fixed
+- Opening a case leaves the whole graph in view (it was cut at the top and bottom).
+- Labels no longer touch the icon below in the by-type and tree layouts, and the buttons of
+  the Findings panel wrap instead of overflowing.
+
+### Removed
+- The unused `casos.db` database that the old version left behind.
+
 ## [2.1.0] - 2026-12-25
 
 Fixes from an external review (8 independent reviewers: two competitive analyses,

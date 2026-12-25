@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "obsidian-osint"
-version = "2.1.0"
+version = "2.2.0"
 description = "OBSIDIAN — local OSINT & recon framework: typed entity graph + correlation engine, 100% self-hosted"
 readme = "README.md"
 requires-python = ">=3.11"

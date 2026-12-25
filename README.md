@@ -8,9 +8,11 @@
 
 *Security shouldn't come at an exorbitant price.*
 
+**[Website](https://nadiee567-lgtm.github.io/obsidian/)** · [Install](#install) · [Changelog](CHANGELOG.md) · Interface in English and Spanish
+
 ![License: PolyForm Internal Use](https://img.shields.io/badge/license-PolyForm%20Internal%20Use%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-823%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-873%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
 ![Transforms](https://img.shields.io/badge/transforms-145-orange)
 
@@ -99,9 +101,9 @@ methods / TRACE). Writing a new one is a decorator and a function.
 the new entities that stay **in scope** (same registrable domain; identities never jump to
 freemail domains), hop after hop, under a hard **budget** of transforms. Three profiles:
 **passive** (default) only asks third-party sources — the target's servers never see
-you; **light contact** (`--contacto` / the "allow light contact" box) adds HTTP probe,
+you; **light contact** (`--contact` / the "allow light contact" box) adds HTTP probe,
 TLS, headers, screenshot and similar visits, which the target *can* log; **active**
-(`--activo` / untick "passive only") adds port scans, nuclei and sensitive paths — only
+(`--active` / untick "passive only") adds port scans, nuclei and sensitive paths — only
 on targets you are authorized to test. Subdomains from CT logs and theHarvester are
 resolved (`dns_resolve_sub`): names that no longer exist get `no-dns`, wildcard DNS gets
 `wildcard`, so stale names don't pass as live attack surface.
@@ -110,7 +112,9 @@ resolved (`dns_resolve_sub`): names that no longer exist get `no-dns`, wildcard 
 scan export (SpiderFoot) and it becomes an OBSIDIAN case: typed entities, links,
 `MALICIOUS_*` / `VULNERABILITY_*` verdicts as tags, false positives dropped.
 
-**Interactive graph** (`/v2`). Right-click a node to run transforms on it. Edit it by hand like Maltego: **＋ link** two selected nodes (the search box text becomes the label), **✕ delete** nodes or links (button or Delete key, press twice to confirm) — deletions persist. Per-type
+**Interactive graph** (`/v2`). Right-click a node to run transforms on it. Edit it by hand like Maltego: **＋ link** two selected nodes (the search box text becomes the label), **✕ delete** nodes or links (button or Delete key). `Ctrl+Z` undoes edits, transforms, recon runs and imports, up to
+50 steps while the server is running. Shift+drag selects a box of nodes to act on all of them, a sortable **table** shares the
+selection with the graph, and there are four **layouts**: force, tree, radial and by type. Per-type
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
 was reached, a timeline, and PNG export.
 
@@ -136,6 +140,13 @@ prioritized remediation plan.
 like one person (email local part = username, Keybase proofs, graph links), with the
 evidence and a confidence; `▶ link` ties them with `same identity` edges — nothing is
 merged behind your back.
+
+**Several cases at once.** Each browser tab works on its own case, so a long recon in one never
+blocks or mixes with another. Search looks through the values, notes and tags of all your saved cases.
+
+**Exposure to phishing and weak passwords.** The *phishing* button reads the case and says how
+exposed the organization is (spoofable domain, lookalikes, leaked accounts) and how to close it. The
+password checker works locally; the optional breach check sends only the first 5 characters of a hash.
 
 **Multi-engine search.** Shodan, Censys, ZoomEye, FOFA, Quake, Hunter, Netlas,
 Criminal IP, and BinaryEdge behind one query that gets translated into each engine's
@@ -179,7 +190,9 @@ app and the graph rebuilds the case), and **interop formats — Maltego .mtgx, S
 re-importing .mtgx, GraphML or JSON in OBSIDIAN keeps entities, links, properties,
 provenance and confidence; Maltego itself only reads the standard properties)
 (for TIPs, Gephi/yEd/Cytoscape/Maltego). A **token-authed webhook** triggers playbooks over
-HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--activo`), import, insights, findings + attack paths, identities, rules, monitor, report and JSON/CSV/vault/Maltego/STIX/MISP/GraphML export.
+HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--active`), import, insights, findings + attack paths, identities, rules, monitor, report and JSON/CSV/vault/Maltego/STIX/MISP/GraphML export.
+
+![The same case in the tree layout](docs/img/arbol.jpg)
 
 ![Report](docs/img/reporte.jpg)
 
@@ -335,6 +348,10 @@ python obsidian_cli.py export obsidian -w case1 -o vault/case1  # a notes vault:
 python obsidian_cli.py export mtgx -w case1          # also stix / misp / graphml
 python obsidian_cli.py playbook defense_posture example.com -w case1   # or your own from ~/.obsidian/playbooks.yaml
 python obsidian_cli.py findings -w case1             # findings with MITRE ATT&CK + attack paths (--json)
+python obsidian_cli.py phishing -w case1             # phishing exposure and how to close it
+python obsidian_cli.py search acme                    # text in every saved case
+python obsidian_cli.py query shodan 'org:"Acme" port:22' -w case1   # free query, with your key
+python obsidian_cli.py password                      # check a password (prompted, never in argv)
 python obsidian_cli.py identities -w case1 --link 1  # tie identity group 1 under one person
 python obsidian_cli.py rules check my-rules.yaml     # validate; `rules install` backs up the old file
 python obsidian_cli.py monitor -w case1 --interval 900   # foreground watch (--once for cron)
@@ -398,13 +415,16 @@ shows what loaded and why anything failed. Contract, flags and safety rules:
 ```
 obsidian_web.py     Flask server + the transforms (endpoints under /api/v2/*)
 obsidian_cli.py     the same engine from the terminal
-web/                v2.html (graph UI), login.html
+blueprints/         export and search endpoints
+web/                v2.html (graph UI), es.js (Spanish), login.html
 core/
   modelo.py         Entity, Relation, Store (dedup, events)
   transforms.py     @transform, Context.emit, the runner, machines, cache
   correlacion.py    @rule, correlate, risk_score
   reporte.py        self-contained HTML report
   persistencia.py   SQLite persistence with automatic schema migration
+  deshacer.py       undo / redo steps
+  dns_lote.py       batch DNS over one UDP socket
   monitor.py        snapshot + diff + background Monitor
   workspaces.py     case manager (SQLite, snapshots, history)
   boveda.py         encrypted API-key vault (Fernet)
@@ -447,7 +467,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 823 tests
+python -m pytest -q       # 873 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads

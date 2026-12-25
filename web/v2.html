@@ -102,7 +102,7 @@
   .modbtn{background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:.2rem .5rem;font-size:.7rem;font-family:var(--mono);cursor:pointer}
   .modbtn:hover{border-color:var(--cyan);color:var(--cyan)}
   .modbtn .key{color:var(--amber);font-size:.58rem}
-  .iabtns{display:flex;gap:.3rem;margin:.4rem 0}
+  .iabtns{display:flex;flex-wrap:wrap;gap:.3rem;margin:.4rem 0}
   .iabtns button{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:5px;padding:.25rem;font-size:.68rem;font-family:var(--mono);cursor:pointer}
   .iabtns button:hover{border-color:var(--mauve);color:var(--mauve)}
   #keys{display:none;position:fixed;z-index:95;top:50%;left:50%;transform:translate(-50%,-50%);width:min(620px,92vw);max-height:78vh;overflow:auto;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:1.2rem;box-shadow:0 20px 60px rgba(0,0,0,.6)}
@@ -637,7 +637,8 @@ const network=new vis.Network($('#grafo'),{nodes,edges},{
            stabilization:{iterations:120}},
   interaction:{hover:true,multiselect:true,navigationButtons:false}
 });
-network.on('stabilizationIterationsDone',()=>network.setOptions({physics:{enabled:false}}));
+let _encuadrar=false;   // al abrir un caso o re-acomodar, el grafo entero queda a la vista
+network.on('stabilizationIterationsDone',()=>{ network.setOptions({physics:{enabled:false}}); if(_encuadrar){ _encuadrar=false; network.fit({animation:false}); } });
 network.on('click',p=>{ ocultarCtx(); if(p.nodes.length) mostrarDetalle(p.nodes[0]); });
 network.on('dragStart',ocultarCtx);
 network.on('select',tomarSel); network.on('deselectNode',tomarSel);
@@ -681,7 +682,7 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
   const grado={}; g.relations.forEach(r=>{ grado[r.source]=(grado[r.source]||0)+1; grado[r.target]=(grado[r.target]||0)+1; });
   _grado=grado; [...SEL].forEach(id=>{ if(!idsAhora.has(id)) SEL.delete(id); });
   nodes.remove(nodes.getIds().filter(id=>!idsAhora.has(id)));
-  const cerca=_layout==='force'&&nodes.length?juntoAVecino(g):{};   // lo nuevo aparece junto a su origen, no al azar
+  const vacio=!nodes.length, cerca=_layout==='force'&&!vacio?juntoAVecino(g):{};   // lo nuevo aparece junto a su origen, no al azar
   nodes.update(g.entities.map(e=>{
     const nodo={id:e.id,label:e.value.length>26?e.value.slice(0,26)+'…':e.value,
       color:{background:COLOR[e.type]||'#8b8b98',border:'#0b0d12'},shape:SHAPE[e.type]||'dot',
@@ -698,7 +699,7 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
   edges.update(g.relations.map(r=>({id:r.id,from:r.source,to:r.target,label:r.label})));
   reconstruirFiltros(g);
   agruparHojas(g.entities.length);
-  if(_layout!=='force') aplicarLayout(false);
+  if(_layout!=='force') aplicarLayout(false); else if(vacio&&nodes.length) reacomodar();
   pintarSel(); if(_tabla) pintarTabla();
   estadoDeshacer(); pintarHallazgos();
   if($('#cardInsights').style.display!=='none') insights(true);
@@ -843,7 +844,7 @@ network.on('doubleClick',p=>{ const id=p.nodes&&p.nodes[0]; if(id&&network.isClu
 
 function reacomodar(){
   if(_layout!=='force'){ aplicarLayout(true); return; }
-  network.setOptions({physics:{enabled:true}}); network.stabilize(150);
+  _encuadrar=true; network.setOptions({physics:{enabled:true}}); network.stabilize(150);
   setTimeout(()=>{ if(_layout==='force') network.setOptions({physics:{enabled:false}}); },3000); }
 
 // ── seleccion: SEL manda (grafo y tabla la comparten); un grupo "tipo ×N" cuenta como sus nodos
@@ -968,7 +969,7 @@ function arboles(ids){   // un arbol BFS por grupo conectado, desde la semilla (
   return out;
 }
 function posArbol({r,orden,hijos,nivel}){   // izquierda a derecha; las hojas de un mismo padre van en bloque
-  const FILA=58, COL=230, alto={}, y={[r]:0}, pos={}, columnas=n=>Math.max(1,Math.ceil(n/14));
+  const FILA=70, COL=230, alto={}, y={[r]:0}, pos={}, columnas=n=>Math.max(1,Math.ceil(n/14));
   const hojas=n=>hijos[n].filter(x=>!hijos[x].length), ramas=n=>hijos[n].filter(x=>hijos[x].length);
   [...orden].reverse().forEach(n=>{ const h=hojas(n).length; alto[n]=Math.max(FILA,ramas(n).reduce((s,x)=>s+alto[x],0)+Math.ceil(h/columnas(h))*FILA); });
   orden.forEach(n=>{ if(!pos[n]) pos[n]={x:nivel[n]*COL,y:y[n]+alto[n]/2}; let yy=y[n];
@@ -986,7 +987,7 @@ function posRadial({r,orden,hijos,nivel}){
 function posTipo(ids){
   const por={}; ids.forEach(id=>{ const t=network.isCluster(id)?id.slice(3):(entMap[id]||{}).type; (por[t]=por[t]||[]).push(id); });
   return Object.values(por).sort((a,b)=>b.length-a.length).map(l=>{ const c=Math.ceil(Math.sqrt(l.length/3)), pos={};
-    l.sort((a,b)=>(_grado[b]||0)-(_grado[a]||0)).forEach((id,i)=>{ pos[id]={x:(i%c)*200,y:Math.floor(i/c)*60}; }); return pos; });
+    l.sort((a,b)=>(_grado[b]||0)-(_grado[a]||0)).forEach((id,i)=>{ pos[id]={x:(i%c)*200,y:Math.floor(i/c)*82}; }); return pos; });
 }
 function empacar(bloques){   // bloques en renglones, sin encimarse
   const M=210, cajas=bloques.map(pos=>{ const v=Object.values(pos), xs=v.map(p=>p.x), ys=v.map(p=>p.y), min=a=>a.reduce((m,x)=>Math.min(m,x)), max=a=>a.reduce((m,x)=>Math.max(m,x));

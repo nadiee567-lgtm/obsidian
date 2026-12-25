@@ -1,0 +1,6 @@
+Syne, Manrope and JetBrains Mono (Latin subsets) are used under the
+SIL Open Font License 1.1: https://openfontlicense.org
+
+Syne            Copyright The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface)
+Manrope         Copyright The Manrope Project Authors (https://github.com/sharanda/manrope)
+JetBrains Mono  Copyright The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

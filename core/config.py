@@ -4,7 +4,7 @@ Paths, ports and constants in a single place instead of scattered through the
 code. Port and host can be overridden by environment variable."""
 import os
 
-VERSION    = '2.1.0'
+VERSION    = '2.2.0'
 
 HOME       = os.path.expanduser('~')
 HOME_INIT  = HOME
