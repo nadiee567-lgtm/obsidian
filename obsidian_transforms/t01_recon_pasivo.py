@@ -308,6 +308,9 @@ def _t_asn_netblocks(entity, ctx):
             break
 
 
+_MAX_COHOST = 50
+
+
 @transform(input='ip', outputs=('domain',), name='reverse_ip',
            description='Other domains sharing this IP — co-hosted neighbors (reverse IP lookup, keyless)')
 def _t_reverse_ip(entity, ctx):
@@ -319,15 +322,18 @@ def _t_reverse_ip(entity, ctx):
         raise RuntimeError('HackerTarget: quota keyless agotada (API count exceeded)')
     if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
         return   # sin vecinos / entrada invalida -> genuinamente vacio
-    seen = set()
+    hosts = []
     for line in text.splitlines():
         host = line.strip().lower().rstrip('.')
-        if not host or host in seen or not re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}', host):
-            continue
-        seen.add(host)
+        if host and host not in hosts and re.fullmatch(r'[a-z0-9.-]+\.[a-z]{2,}', host):
+            hosts.append(host)
+    entity.properties['vecinos_ip'] = len(hosts)
+    if len(hosts) > _MAX_COHOST:
+        # CDN / hosting compartido: cientos de sitios ajenos, no "relacionados" (= maxcohost de SpiderFoot)
+        entity.tag('shared-hosting')
+        return
+    for host in hosts:
         ctx.emit('domain', host, label='co-hosted (same IP)')
-        if len(seen) >= 200:
-            break
 
 
 @transform(input='domain', outputs=('ip',), name='otx_passivedns', requires_key=True,

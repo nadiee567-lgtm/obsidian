@@ -668,3 +668,14 @@ def test_metadata_descarga_fallida_es_error(monkeypatch):
     for nombre in ('metadata', 'ocr', 'extract_wallets'):
         _, status, _ = run_with_status(REGISTRO.by_name(nombre), Entity(type='url', value='https://x.com/a.jpg'), Store())
         assert status == 'error', nombre
+
+
+def test_reverse_ip_cdn_no_inunda_el_grafo(monkeypatch):
+    from core.transforms import REGISTRO, run_with_status
+    from core.modelo import Store
+    texto = '\n'.join(f'sitio{i}.com' for i in range(300))
+    monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: type('R', (), {'status_code': 200, 'text': texto})())
+    s = Store()
+    e = s.create('ip', '104.20.23.154')
+    prod, status, _ = run_with_status(REGISTRO.by_name('reverse_ip'), e, s)
+    assert prod == [] and 'shared-hosting' in e.tags and e.properties['vecinos_ip'] == 300
