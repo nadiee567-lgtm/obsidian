@@ -21,8 +21,16 @@ def test_phone_dorks_keyless():
 
 def test_typosquatting(monkeypatch):
     monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: '1.2.3.4\n')
+    monkeypatch.setattr(ob, '_variantes_mismo_dueno', lambda o, v: set())
     prod, _, _ = _run_one('typosquatting', 'domain', 'google.com')
     assert prod and all(p.type == 'domain' and 'typosquat' in p.tags for p in prod)
+
+
+def test_typosquat_mismo_ns_es_registro_defensivo(monkeypatch):
+    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: '1.2.3.4\n')
+    monkeypatch.setattr(ob, '_variantes_mismo_dueno', lambda o, v: set(v))
+    prod, _, _ = _run_one('typosquatting', 'domain', 'google.com')
+    assert prod and all('same-owner' in p.tags and 'typosquat' not in p.tags for p in prod)
 
 
 def test_buckets(monkeypatch):

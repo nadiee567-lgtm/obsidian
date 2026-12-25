@@ -17,13 +17,13 @@ from core.transforms import transform
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 
 
-@transform(input='domain', outputs=(), name='screenshot',
+@transform(input='domain', outputs=(), name='screenshot', toca_objetivo=True,
            description='Screenshot of the site (headless browser)')
 def _t_screenshot_dom(entity, ctx):
     W._screenshot(entity)
 
 
-@transform(input='subdomain', outputs=(), name='screenshot_sub',
+@transform(input='subdomain', outputs=(), name='screenshot_sub', toca_objetivo=True,
            description='Screenshot of the subdomain (headless)')
 def _t_screenshot_sub(entity, ctx):
     W._screenshot(entity)
@@ -41,14 +41,14 @@ def _t_nuclei_sub(entity, ctx):
     W._nuclei(entity)
 
 
-@transform(input='domain', outputs=('tech',), name='tech',
+@transform(input='domain', outputs=('tech',), name='tech', toca_objetivo=True,
            description='Technologies the site uses (HTTP fingerprint)')
 def _t_tech_dom(entity, ctx):
     for t in W._tech_detect(entity):
         ctx.emit('tech', t, label='uses')
 
 
-@transform(input='subdomain', outputs=('tech',), name='tech_sub',
+@transform(input='subdomain', outputs=('tech',), name='tech_sub', toca_objetivo=True,
            description='Subdomain technologies (HTTP fingerprint)')
 def _t_tech_sub(entity, ctx):
     for t in W._tech_detect(entity):

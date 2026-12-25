@@ -69,6 +69,9 @@ def _t_ip_blocklist(entity, ctx):
     if not hits:
         if bl['caidos']:   # limpio solo en los feeds que SI cargaron: que se vea cuales no
             entity.properties['blocklist_feeds_caidos'] = bl['caidos']
+            if len(bl['caidos']) * 2 >= len(W._THREAT_FEEDS):   # mitad o mas caidos: no es "limpio"
+                raise RuntimeError(f"{len(bl['caidos'])} de {len(W._THREAT_FEEDS)} feeds caidos "
+                                   f"({', '.join(bl['caidos'])}) -- no se puede decir que este limpia")
         return
     for tag in sorted({t for _, t in hits}):
         entity.tag(tag)
@@ -109,7 +112,7 @@ def _t_dns_txt(entity, ctx):
         entity.properties['txt'] = txt[:10]
 
 
-@transform(input='domain', outputs=('org',), name='ssl',
+@transform(input='domain', outputs=('org',), name='ssl', toca_objetivo=True,
            description='TLS certificate of the domain: issuer and validity')
 def _t_ssl(entity, ctx):
     if W._bloqueo_directo('tls-socket'):
@@ -139,7 +142,7 @@ def _t_ssl(entity, ctx):
         raise RuntimeError(f'TLS no disponible en {entity.value}:443 -- {_e}') from _e
 
 
-@transform(input='domain', outputs=('ip',), name='cert_pivot', requires_key=True,
+@transform(input='domain', outputs=('ip',), name='cert_pivot', toca_objetivo=True, requires_key=True,
            description='IPs with the same TLS cert (CN) across FOFA/Shodan -- same infra (F8)')
 def _t_cert_pivot(entity, ctx):
     cn = entity.properties.get('cert_cn')
@@ -154,5 +157,9 @@ def _t_cert_pivot(entity, ctx):
             cn = None
     if not cn:
         raise RuntimeError('sin CN del certificado (TLS fallo o kill-switch) -- no se pivoto')
-    for ip in W._pivot_ips({'cert': cn}):
+    ips = W._pivot_ips({'cert': cn})
+    if len(ips) > 50:   # CN de CDN/hosting compartido: 800 IPs ajenas no son "misma infra"
+        entity.properties['cert_pivot_shared'] = len(ips)
+        return
+    for ip in sorted(ips):
         ctx.emit('ip', ip, label='same-cert')

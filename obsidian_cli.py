@@ -141,7 +141,8 @@ def cmd_recon(a):
         return _err(msg)
     store = _store(a.workspace)
     pasivo = not a.activo
-    print(f"recon on {a.type} {a.value} -- {'passive' if pasivo else 'ACTIVE'}, "
+    modo = 'ACTIVE' if not pasivo else ('passive + light contact' if a.contacto else 'passive (target never contacted)')
+    print(f"recon on {a.type} {a.value} -- {modo}, "
           f"depth {a.depth}, budget {a.budget} transform(s)")
     t0 = time.time()
     errores = {}
@@ -152,7 +153,7 @@ def cmd_recon(a):
         print(f"  hop {n}: {tareas} transform(s) over {frontera} entity(ies)")
     try:
         r = run_recursivo(store, a.type, a.value, a.depth, a.budget, a.with_keys, pasivo,
-                          on_progreso=_prog, on_salto=_salto)
+                          on_progreso=_prog, on_salto=_salto, contacto=a.contacto)
     except KeyboardInterrupt:
         return _err("interrupted -- nothing saved (results merge at the end of the batch)")
     res = r['results']
@@ -480,7 +481,10 @@ def build_parser():
     s.add_argument('type'); s.add_argument('value')
     s.add_argument('-w', '--workspace')
     s.add_argument('--with-keys', action='store_true', help='include transforms that require a key')
-    s.add_argument('--pasivo', action='store_true', help='(default) passive profile')
+    s.add_argument('--pasivo', '--passive', action='store_true',
+                   help='(default) only third-party sources: the target is never contacted')
+    s.add_argument('--contacto', '--contact', action='store_true',
+                   help='also light visits to the target (HTTP probe, TLS, headers, screenshot) -- no scans')
     s.add_argument('--activo', action='store_true',
                    help='also run active scans (nmap, nuclei, sensitive paths) -- only on targets you are authorized to test')
     s.add_argument('--depth', type=int, default=1, help='chain recon N hops over new in-scope entities (1-4)')

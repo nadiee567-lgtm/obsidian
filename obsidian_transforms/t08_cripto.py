@@ -104,7 +104,7 @@ def _t_cluster_wallets(entity, ctx):
             w.tag('same-owner')
 
 
-@transform(input='url', outputs=('wallet',), name='extract_wallets',
+@transform(input='url', outputs=('wallet',), name='extract_wallets', toca_objetivo=True,
            description='Extracts BTC/ETH addresses from a page (F11 step 137)')
 def _t_extract_wallets(entity, ctx):
     try:

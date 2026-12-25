@@ -41,6 +41,9 @@ class Transform:
     local: bool = False
     # escaneo ACTIVO (puertos, nuclei, rutas sensibles): el perfil pasivo lo salta
     activo: bool = False
+    # conecta con el host del objetivo desde tu IP (HTTP, TLS, navegador) aunque no
+    # escanee: el objetivo ve la visita. El perfil pasivo lo salta; 'contacto' lo permite
+    toca_objetivo: bool = False
     # archivo del plugin de usuario que lo registro ('' = integrado)
     plugin: str = ''
 
@@ -70,12 +73,15 @@ class _Registry:
         """Transforms that run on an entity of this type (step 35)."""
         return list(self._by_input.get(type, ()))
 
-    def para_recon(self, type: str, value: str = '', con_keys: bool = False, pasivo: bool = False) -> list:
+    def para_recon(self, type: str, value: str = '', con_keys: bool = False, pasivo: bool = False,
+                   contacto: bool = False) -> list:
         """Lo que un recon automatico corre: nunca third_party; sin key salvo con_keys;
         en IP privada solo los locales (mandar 192.168.x.x a APIs externas no da nada
-        y filtra la red interna a terceros)."""
+        y filtra la red interna a terceros). pasivo = solo fuentes de terceros (nada
+        toca el objetivo); pasivo+contacto = tambien visitas ligeras (HTTP/TLS) pero
+        sin escaneos; pasivo=False = todo."""
         ts = [t for t in self.applicable(type) if (con_keys or not t.requires_key) and not t.third_party
-              and not (pasivo and t.activo)]
+              and not (pasivo and t.activo) and not (pasivo and not contacto and t.toca_objetivo)]
         if type == 'ip':
             import ipaddress
             try:
@@ -100,7 +106,7 @@ REGISTRO = _Registry()
 
 
 def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False, local=False,
-              activo=False):
+              activo=False, toca_objetivo=False):
     """Decorator that registers a function as a transform.
 
     @transform(input='domain', outputs=('ip','subdomain'))
@@ -111,7 +117,7 @@ def transform(input: str, outputs=(), name=None, requires_key=False, description
         t = Transform(name=name or fn.__name__, input=input,
                       outputs=tuple(outputs), fn=fn,
                       requires_key=requires_key, description=description or (fn.__doc__ or '').strip(),
-                      third_party=third_party, local=local, activo=activo)
+                      third_party=third_party, local=local, activo=activo, toca_objetivo=toca_objetivo)
         REGISTRO.registrar(t)
         return fn
     return deco
@@ -389,7 +395,7 @@ def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
 
 def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, presupuesto: int = 80,
                   con_keys: bool = False, pasivo: bool = True, lock=None, on_progreso=None,
-                  on_salto=None, task_timeout: float = 90) -> dict:
+                  on_salto=None, task_timeout: float = 90, contacto: bool = False) -> dict:
     """Recon que se encadena solo (lo que SpiderFoot hace por eventos): salto 1 =
     transforms sobre la semilla; salto N = sobre las entidades NUEVAS del salto
     N-1 que esten en_alcance. Tope duro `presupuesto` = transforms totales, asi
@@ -407,7 +413,7 @@ def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, pre
         tasks = []
         for e in frontera:
             hechos = set(e.properties.get('explorado') or ()) if n > 1 else set()
-            tasks += [(e.type, e.value, t.name) for t in REGISTRO.para_recon(e.type, e.value, con_keys, pasivo)
+            tasks += [(e.type, e.value, t.name) for t in REGISTRO.para_recon(e.type, e.value, con_keys, pasivo, contacto)
                       if t.name not in hechos]
         tasks = tasks[:presupuesto - gastado]
         if not tasks:

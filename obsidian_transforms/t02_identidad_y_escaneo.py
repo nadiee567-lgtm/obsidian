@@ -207,12 +207,14 @@ def _t_theharvester(entity, ctx):
     if 'Invalid source' in out:
         raise RuntimeError('theHarvester rechazo las fuentes -- NO se corrio: ' + out.strip().splitlines()[-1])
     for em in set(re.findall(r'[\w.+-]+@[\w.-]+', out)):
+        em = em.rstrip('.')
         if em.lower().endswith('@' + dom) or em.lower().endswith('.' + dom):
             ctx.emit('email', em.lower(), label='harvester')
     from core.modelo import normalize as _norm
-    for h in set(re.findall(r'[a-zA-Z0-9.-]+\.' + re.escape(dom), out)):
+    # bordes: 'mail.example.com.br' contenia 'mail.example.com' y salia como subdominio
+    for h in set(re.findall(r'(?<![a-zA-Z0-9.-])[a-zA-Z0-9.-]+\.' + re.escape(dom) + r'(?![a-zA-Z0-9-]|\.[a-zA-Z0-9])', out)):
         hl = h.lower()
-        if hl.endswith(dom) and _norm('subdomain', hl) != dom:
+        if hl.endswith('.' + dom) and _norm('subdomain', hl) != dom:
             ctx.emit('subdomain', hl, label='harvester')
     if not ctx.emitidas and 'stopped early' in out:
         raise RuntimeError('theHarvester: una fuente se corto y no hubo resultados -- no pudimos comprobar')

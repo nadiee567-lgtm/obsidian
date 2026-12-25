@@ -694,8 +694,9 @@ async function insights(silencioso){
 
 async function reconNodo(type,value){
   const pasivo=localStorage.getItem('reconPasivo')!=='0';   // pasivo por defecto: sin nmap/nuclei/rutas
+  const contacto=localStorage.getItem('reconContacto')==='1';   // visitas ligeras al objetivo (HTTP/TLS)
   const profundidad=+(localStorage.getItem('reconSaltos')||'2');   // recon encadenado (saltos)
-  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value,pasivo,profundidad}))).job_id; }
+  let job; try{ job=(await api('/api/v2/recon_async',jsonOpts({type,value,pasivo,contacto,profundidad}))).job_id; }
   catch(e){ setStatus('recon not started: '+e.message,'err'); return; }
   if(!job){ setStatus('recon not started','err'); return; }
   setStatus('recon '+value+' …','run');
@@ -791,6 +792,12 @@ function mostrarDetalle(id){
   pc.onchange=()=>localStorage.setItem('reconPasivo',pc.checked?'1':'0');
   pl.appendChild(pc); pl.appendChild(document.createTextNode(' passive only (uncheck = port scan / nuclei / sensitive paths: authorized targets only)'));
   d.appendChild(pl);
+  const cl=el('label'); cl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
+  const cc=document.createElement('input'); cc.type='checkbox'; cc.id='reconContacto';
+  cc.checked=localStorage.getItem('reconContacto')==='1';
+  cc.onchange=()=>localStorage.setItem('reconContacto',cc.checked?'1':'0');
+  cl.appendChild(cc); cl.appendChild(document.createTextNode(' allow light contact (HTTP probe, TLS, headers, screenshot: the target sees your IP)'));
+  d.appendChild(cl);
   const sl=el('label'); sl.style.cssText='display:block;font-size:.75rem;opacity:.8;margin-bottom:.4rem';
   sl.appendChild(document.createTextNode('chain hops '));
   const ss=document.createElement('select'); ss.id='reconSaltos';

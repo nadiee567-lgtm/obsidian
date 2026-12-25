@@ -81,7 +81,7 @@ def _t_landmarks(entity, ctx):
         ctx.emit('url', url, label=f'landmark:{herr}', tool=herr)
 
 
-@transform(input='url', outputs=(), name='ocr',
+@transform(input='url', outputs=(), name='ocr', toca_objetivo=True,
            description='Cyrillic/Chinese/Latin OCR of the image (tesseract, langs rus+chi_sim+eng) (F9 step 125)')
 def _t_ocr(entity, ctx):
     if not W._which('tesseract'):
@@ -193,7 +193,7 @@ def _t_haystak(entity, ctx):
         ctx.emit('url', 'http://' + on, label='haystak')
 
 
-@transform(input='url', outputs=(), name='ela', requires_key=False,
+@transform(input='url', outputs=(), name='ela', toca_objetivo=True, requires_key=False,
            description='Edit detection via Error Level Analysis (generates ELA image) (F9 step 126)')
 def _t_ela(entity, ctx):
     fn = W._download_image(entity.value)
@@ -216,7 +216,7 @@ def _t_ela(entity, ctx):
             pass
 
 
-@transform(input='url', outputs=('hash',), name='phash',
+@transform(input='url', outputs=('hash',), name='phash', toca_objetivo=True,
            description='Perceptual hash (dHash): groups the same image reused across profiles (F9 step 127)')
 def _t_phash(entity, ctx):
     fn = W._download_image(entity.value)

@@ -96,11 +96,15 @@ def _t_breaches(entity, ctx):
     # Agregador multi-fuente: toleramos que UNA fuente caiga (seguimos con las demas),
     # pero si NINGUNA respondio no se puede afirmar "sin filtraciones" -> 'error' (H4).
     # ok cuenta fuentes que respondieron de verdad (incluye "no encontrado" legitimo).
+    from urllib.parse import quote
     email = entity.value
     fuentes = set()
     ok = 0
+    caidas = []   # fuentes que NO contestaron: "limpio" solo vale para las que si
     try:   # XposedOrNot (keyless): 404 = sin filtraciones, 200 = con datos
-        r = W.SESSION.get(f'https://api.xposedornot.com/v1/check-email/{email}', timeout=10)
+        r = W.SESSION.get(f'https://api.xposedornot.com/v1/check-email/{quote(email, safe="@")}', timeout=10)
+        if r.status_code not in (200, 404):
+            caidas.append('XposedOrNot')
         if r.status_code in (200, 404):
             ok += 1
             if r.status_code == 200:
@@ -108,34 +112,47 @@ def _t_breaches(entity, ctx):
                 if isinstance(br, list) and br and isinstance(br[0], list):
                     fuentes.update(b for b in br[0] if b)
     except Exception as _e:
+        caidas.append('XposedOrNot')
         W.log.debug("breaches xon: %s", _e)
     try:   # LeakCheck public (keyless)
         r = W.SESSION.get('https://leakcheck.io/api/public', params={'check': email}, timeout=10)
         if r.status_code == 200:
             d = r.json() or {}
-            if 'success' in d and 'error' not in d:   # respuesta valida (no error/rate-limit)
+            # "no encontrado" llega como 200 {success:false, error:'Not found'}: es respuesta valida
+            no_hallado = str(d.get('error', '')).lower() == 'not found'
+            if 'success' in d and ('error' not in d or no_hallado):
                 ok += 1
-                if d.get('success'):
-                    for s in d.get('sources', []):
-                        name = s.get('name') if isinstance(s, dict) else s
-                        if name:
-                            fuentes.add(name)
+            else:
+                caidas.append('LeakCheck')
+            if d.get('success'):
+                for s in d.get('sources', []):
+                    name = s.get('name') if isinstance(s, dict) else s
+                    if name:
+                        fuentes.add(name)
+        else:
+            caidas.append('LeakCheck')
     except Exception as _e:
+        caidas.append('LeakCheck')
         W.log.debug("breaches leakcheck: %s", _e)
     hibp = W._rotating_key('hibp') or os.environ.get('HIBP_API_KEY', '')
     if hibp:
         try:   # HIBP (con key): 404 = limpio, 200 = con datos
-            r = W.SESSION.get(f'https://haveibeenpwned.com/api/v3/breachedaccount/{email}',
+            r = W.SESSION.get(f'https://haveibeenpwned.com/api/v3/breachedaccount/{quote(email, safe="@")}',
                             headers={'hibp-api-key': hibp, 'User-Agent': 'OBSIDIAN'}, timeout=10)
             if r.status_code in (200, 404):
                 ok += 1
                 if r.status_code == 200:
                     fuentes.update(b['Name'] for b in (r.json() or []) if b.get('Name'))
+            else:
+                caidas.append('HIBP')
         except Exception as _e:
+            caidas.append('HIBP')
             W.log.debug("breaches hibp: %s", _e)
     if ok == 0:
         raise RuntimeError('ninguna fuente de breaches respondio (XON/LeakCheck/HIBP) -- '
                            'no pudimos comprobar, NO "sin filtraciones"')
+    if caidas:
+        entity.properties['breach_sources_failed'] = sorted(set(caidas))
     if fuentes:
         entity.tag('leaked')
         entity.properties['breaches'] = sorted(fuentes)
@@ -158,11 +175,28 @@ def _t_intelx(entity, ctx):
     sid = (rs.json() or {}).get('id')
     if not sid:
         raise RuntimeError('Intelligence X no devolvio id de busqueda -- no pudimos comprobar')
-    rr = W.SESSION.get('https://2.intelx.io/intelligent/search/result',
-                     headers={'x-key': key}, params={'id': sid}, timeout=12)
-    if rr.status_code != 200:
-        raise RuntimeError(f'Intelligence X HTTP {rr.status_code} (result) -- no pudimos comprobar')
-    for rec in ((rr.json() or {}).get('records', []))[:20]:
+    # status: 0 = resultados, 1 = terminado, 2 = id no existe, 3 = aun buscando. Antes se
+    # leia una sola vez: con 3 (lo normal al principio) salia "sin filtraciones" falso
+    import time as _t
+    records = []
+    for intento in range(6):
+        rr = W.SESSION.get('https://2.intelx.io/intelligent/search/result',
+                         headers={'x-key': key}, params={'id': sid}, timeout=12)
+        if rr.status_code != 200:
+            raise RuntimeError(f'Intelligence X HTTP {rr.status_code} (result) -- no pudimos comprobar')
+        d = rr.json() or {}
+        records += d.get('records') or []
+        st = d.get('status')
+        if st == 2:
+            raise RuntimeError('Intelligence X: la busqueda expiro (status 2) -- no pudimos comprobar')
+        if st in (0, 1) and (st == 1 or len(records) >= 20):
+            break
+        if st == 3 and intento < 5:
+            _t.sleep(1.5)
+            continue
+        if st == 3:
+            raise RuntimeError('Intelligence X sigue buscando (status 3) -- resultado incompleto, no "limpio"')
+    for rec in records[:20]:
         sysid = rec.get('systemid')
         if sysid:
             ctx.emit('url', f'https://intelx.io/?did={sysid}', label='intelx',

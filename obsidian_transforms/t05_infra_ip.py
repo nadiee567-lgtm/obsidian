@@ -64,21 +64,22 @@ def _t_dnstwister(entity, ctx):
     d = W._get_json('dnstwister', f'https://dnstwister.report/api/fuzz/{hexdom}', timeout=12) or {}
     perms = [f['domain'] for f in d.get('fuzzy_domains', [])
              if f.get('domain') and f['domain'] != entity.value][:40]
-    for dom, ips in W._dig_lote(perms, 'A').items():
-        if not ips:
-            continue
-        e = ctx.emit('domain', dom, label='typosquat', resolves=ips[0])
+    vivas = {d: ips for d, ips in W._dig_lote(perms, 'A').items() if ips}
+    propias = W._variantes_mismo_dueno(entity.value, vivas)
+    for dom, ips in vivas.items():
+        propia = dom in propias
+        e = ctx.emit('domain', dom, label='defensive-registration' if propia else 'typosquat', resolves=ips[0])
         if e:
-            e.tag('typosquat')
+            e.tag('same-owner' if propia else 'typosquat')
 
 
-@transform(input='domain', outputs=(), name='http_probe',
+@transform(input='domain', outputs=(), name='http_probe', toca_objetivo=True,
            description='HTTP probe: status, title, server, redirect (httpx-style)')
 def _t_http_probe_dom(entity, ctx):
     W._http_probe(entity)
 
 
-@transform(input='subdomain', outputs=(), name='http_probe_sub',
+@transform(input='subdomain', outputs=(), name='http_probe_sub', toca_objetivo=True,
            description='HTTP probe of the subdomain (httpx-style)')
 def _t_http_probe_sub(entity, ctx):
     W._http_probe(entity)

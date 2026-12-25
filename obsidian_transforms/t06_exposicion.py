@@ -84,12 +84,13 @@ def _t_typosquatting(entity, ctx):
     variants = sorted(v for v in variants if W._validate(v, 'domain'))
     contestadas = W._dig_lote(variants[:W._DNS_LOTE_MAX], 'A')
     entity.properties['typosquat_checked'] = f'{len(contestadas)} of {len(variants)}'
-    for v, ips in contestadas.items():
-        if not ips:
-            continue
-        d = ctx.emit('domain', v, label='typosquat', resolves=ips[0])
+    vivas = {v: ips for v, ips in contestadas.items() if ips}
+    propias = W._variantes_mismo_dueno(dom, vivas)   # mismo NS = registro defensivo, no ataque
+    for v, ips in vivas.items():
+        propia = v in propias
+        d = ctx.emit('domain', v, label='defensive-registration' if propia else 'typosquat', resolves=ips[0])
         if d:
-            d.tag('typosquat')
+            d.tag('same-owner' if propia else 'typosquat')
 
 
 @transform(input='org', outputs=('bucket',), name='buckets',
@@ -103,9 +104,10 @@ def _t_buckets(entity, ctx):
     found, lock = {}, threading.Lock()
     probes = {'ok': 0}   # H4: cuantas sondas obtuvieron respuesta (no excepcion)
     def _chk(bucket):
+        # Azure: la raiz de la cuenta da 400 siempre; se lista el contenedor del mismo nombre
         for url in (f'https://{bucket}.s3.amazonaws.com',
                     f'https://storage.googleapis.com/{bucket}',
-                    f'https://{bucket}.blob.core.windows.net'):
+                    f'https://{bucket}.blob.core.windows.net/{bucket}?restype=container&comp=list'):
             try:
                 r = W.SESSION.get(url, timeout=5)
             except Exception:
@@ -115,7 +117,8 @@ def _t_buckets(entity, ctx):
             # 200 = open/listable (public); 403 = exists but access denied
             # (private). A non-existent name returns 404 -> NOT recorded, so the
             # bucket graph isn't inflated with names that simply don't exist.
-            if r.status_code in (200, 403):
+            azure_existe = 'windows.net' in url and r.status_code == 404 and 'ContainerNotFound' in (r.text or '')
+            if r.status_code in (200, 403) or azure_existe:
                 with lock:
                     found[bucket] = {'url': url, 'public': r.status_code == 200,
                                      'access': 'public' if r.status_code == 200 else 'private'}
@@ -128,13 +131,16 @@ def _t_buckets(entity, ctx):
     if probes['ok'] == 0:
         raise RuntimeError('ningun proveedor de nube respondio -- no se pudo comprobar buckets')
     for bucket, info in found.items():
+        # el nombre solo COINCIDE: cualquiera pudo crear 'acme-backup'; no es prueba de dueno
         b = ctx.emit('bucket', bucket, label=f"bucket ({info['access']})",
-                     url=info['url'], publico=info['public'], access=info['access'])
+                     url=info['url'], publico=info['public'], access=info['access'],
+                     attribution='name match only (unverified owner)')
         if b:
             b.tag('public' if info['public'] else 'private')
+            b.tag('unverified-owner')
 
 
-@transform(input='domain', outputs=('subdomain',), name='takeover',
+@transform(input='domain', outputs=('subdomain',), name='takeover', toca_objetivo=True,
            description='Orphaned subdomains vulnerable to takeover (CNAME to abandoned service) (F2 step 34)')
 def _t_takeover(entity, ctx):
     dom = entity.value
@@ -161,9 +167,14 @@ def _t_takeover(entity, ctx):
                 with lock:
                     vulnerables[sub] = {'cname': cname, 'service': service, 'estado': 'POSSIBLE'}
                 try:
+                    # CNAME colgando (el destino ya no existe en DNS) = evidencia fuerte
+                    if W._nxdomain(cname.rstrip('.')):
+                        with lock:
+                            vulnerables[sub].update(estado='VULNERABLE', evidencia='dangling CNAME (NXDOMAIN)')
+                        return
                     if fp.lower() in W._fetch_seguro(f'http://{sub}', timeout=5).text.lower():
                         with lock:
-                            vulnerables[sub]['estado'] = 'VULNERABLE'
+                            vulnerables[sub].update(estado='VULNERABLE', evidencia=f'fingerprint: {fp}')
                 except Exception:
                     pass
                 return
@@ -174,9 +185,11 @@ def _t_takeover(entity, ctx):
         t.join(timeout=20)
     for sub, info in [(k, dict(v)) for k, v in list(vulnerables.items())]:  # hilos colgados pueden seguir escribiendo
         s = ctx.emit('subdomain', sub, label='takeover',
-                       service=info['service'], cname=info['cname'], estado=info['estado'])
+                       service=info['service'], cname=info['cname'], estado=info['estado'],
+                       evidencia=info.get('evidencia', 'CNAME to the service only (unconfirmed)'))
         if s:
-            s.tag('takeover')
+            # solo con evidencia es hallazgo; un CNAME a github.io por si solo no es vulnerable
+            s.tag('takeover' if info['estado'] == 'VULNERABLE' else 'takeover-candidate')
 
 
 @transform(input='domain', outputs=('ip',), name='passivedns', requires_key=True,
@@ -260,9 +273,14 @@ def _t_github_sec(entity, ctx):
                             val = (m if isinstance(m, str) else ':'.join(x for x in m if x)) or nombre_pat
                             if not W._secreto_creible(nombre_pat, val, linea, filename):
                                 continue   # ejemplo/test/baja entropia -> no es fuga
-                            c = ctx.emit('credential', val[:60], label='secret',
+                            # el secreto NO se guarda en claro (caso, exports, reporte): huella
+                            # + enlace al commit, donde el analista puede verlo si hace falta
+                            huella = W.hashlib.sha256(val.encode()).hexdigest()[:12]
+                            oculto = f'{val[:4]}…{val[-4:]} (sha256:{huella})' if len(val) > 12 else f'*** (sha256:{huella})'
+                            c = ctx.emit('credential', oculto, label='secret',
                                            secret_type=nombre_pat, repo=full,
-                                           commit=sha[:8], archivo=filename)
+                                           commit=sha[:8], archivo=filename,
+                                           commit_url=f'https://github.com/{full}/commit/{sha}')
                             if c:
                                 c.tag('github-secret')
 
@@ -329,7 +347,7 @@ def _t_url_check(entity, ctx):
     entity.tag('malicious-url')
 
 
-@transform(input='url', outputs=('email',), name='render_js',
+@transform(input='url', outputs=('email',), name='render_js', toca_objetivo=True,
            description='Renders the page with a headless browser (playwright): emails from the final DOM')
 def _t_render_js(entity, ctx):
     url = entity.value
@@ -385,7 +403,7 @@ def _t_exposed_files(entity, ctx):
         raise RuntimeError(f'{entity.value} no respondio en ninguna ruta -- host caido o WAF bloqueando, no "sin archivos expuestos"')
 
 
-@transform(input='url', outputs=('credential',), name='secret_scan',
+@transform(input='url', outputs=('credential',), name='secret_scan', toca_objetivo=True,
            description='Fetches a page and its JavaScript and flags hardcoded secrets (API keys, tokens, '
                        'private keys). Public files only — no auth, no exploitation. Values are redacted in the graph')
 def _t_secret_scan(entity, ctx):

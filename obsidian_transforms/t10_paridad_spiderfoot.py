@@ -8,6 +8,7 @@ ACTIVAS no intrusivas (CORS, metodos HTTP) que el perfil pasivo salta.
 
 Contrato H4: si la fuente no contesto, LANZA; [] solo cuando SI se comprobo y
 no habia nada. `W` es obsidian_web en vivo (ver t01)."""
+import os
 import re
 import sys
 import threading
@@ -84,13 +85,13 @@ def _security_headers(entity):
         entity.tag('weak-headers')
 
 
-@transform(input='domain', outputs=(), name='security_headers',
+@transform(input='domain', outputs=(), name='security_headers', toca_objetivo=True,
            description='Defense: HTTP security headers audit (HSTS, CSP, XFO, nosniff, Referrer/Permissions-Policy) + version leaks in Server/X-Powered-By')
 def _t_security_headers(entity, ctx):
     _security_headers(entity)
 
 
-@transform(input='subdomain', outputs=(), name='security_headers_sub',
+@transform(input='subdomain', outputs=(), name='security_headers_sub', toca_objetivo=True,
            description='Defense: HTTP security headers audit of the subdomain')
 def _t_security_headers_sub(entity, ctx):
     _security_headers(entity)
@@ -112,7 +113,13 @@ def _t_dns_posture(entity, ctx):
         'spf': spf[:200] or None, 'spf_all': (re.search(r'([~?+-])all\b', spf) or [None, None])[1],
         'dmarc': pol or None, 'mta_sts': bool(res.get(f'_mta-sts.{d}')),
         'tls_rpt': bool(res.get(f'_smtp._tls.{d}')), 'caa': caa[:5], 'dnssec': bool(dnskey)}
-    if not dmarc or pol == 'none' or not spf or '+all' in spf:
+    # misma regla que email_security (_spoof_eval: DMARC del dominio organizacional, SPF
+    # debil). Antes: si el DNS de _dmarc no contestaba, "sin DMARC" -> 'spoofable' falso
+    if f'_dmarc.{d}' not in res:
+        raise RuntimeError(f'DNS no contesto _dmarc.{d} -- no se evaluo spoofing')
+    motivos = W._spoof_eval(d)['reasons']
+    entity.properties['postura']['spoof_reasons'] = motivos
+    if motivos:
         entity.tag('spoofable')
     if not caa:
         entity.tag('no-caa')
@@ -120,7 +127,7 @@ def _t_dns_posture(entity, ctx):
         entity.tag('no-dnssec')
 
 
-@transform(input='domain', outputs=('email', 'url'), name='security_txt',
+@transform(input='domain', outputs=('email', 'url'), name='security_txt', toca_objetivo=True,
            description='Defense/recon: /.well-known/security.txt (RFC 9116) -- disclosure contacts and policy')
 def _t_security_txt(entity, ctx):
     try:
@@ -165,7 +172,7 @@ def _t_hashlookup(entity, ctx):
 
 # ═══ RECON PASIVO ═════════════════════════════════════════════════════════════
 
-@transform(input='domain', outputs=('url',), name='robots_sitemap',
+@transform(input='domain', outputs=('url',), name='robots_sitemap', toca_objetivo=True,
            description='robots.txt Disallow paths + sitemap URLs (what the site asks crawlers NOT to see)')
 def _t_robots_sitemap(entity, ctx):
     try:
@@ -194,7 +201,7 @@ _ANALYTICS = re.compile(r'\b(UA-\d{4,10}-\d{1,4}|G-[A-Z0-9]{8,12}|GTM-[A-Z0-9]{5
                         r'|fbq\(\s*[\'"]init[\'"]\s*,\s*[\'"]\d{10,20})')
 
 
-@transform(input='domain', outputs=('email', 'url', 'subdomain', 'phone'), name='web_links',
+@transform(input='domain', outputs=('email', 'url', 'subdomain', 'phone'), name='web_links', toca_objetivo=True,
            description='Home page crawl (1 page): emails, phones, social profiles, own subdomains and analytics/ad IDs (UA-/G-/GTM-/AdSense/Meta pixel) -- the same ID on two sites = same owner')
 def _t_web_links(entity, ctx):
     r = _web(entity.value)
@@ -443,9 +450,21 @@ def _t_phone_info(entity, ctx):
         from phonenumbers import carrier, geocoder, timezone, PhoneNumberType as T
     except ImportError:
         raise RuntimeError('phonenumbers no instalado (pip install phonenumbers) -- NO se analizo') from None
-    v = entity.value if entity.value.startswith('+') else '+' + entity.value
+    v = entity.value.strip()
+    if v.startswith('00'):
+        v = '+' + v[2:]
+    region = None
+    if not v.startswith('+'):
+        # sin '+' el codigo de pais es ambiguo: '5512345678' (CDMX) salia como Brasil (+55).
+        # 11+ digitos casi siempre lo traen; si no, hace falta la region por defecto.
+        region = os.environ.get('OBSIDIAN_PHONE_REGION') or None
+        if region is None and len(re.sub(r'\D', '', v)) >= 11:
+            v = '+' + v
+        elif region is None:
+            raise ValueError('numero sin codigo de pais (+52...): escribelo con + o define '
+                             'OBSIDIAN_PHONE_REGION=MX -- no se adivina el pais')
     try:
-        n = phonenumbers.parse(v, None)
+        n = phonenumbers.parse(v, region)
     except phonenumbers.NumberParseException as e:
         raise ValueError(f'numero no interpretable: {e}') from None
     tipos = {T.MOBILE: 'mobile', T.FIXED_LINE: 'fixed', T.FIXED_LINE_OR_MOBILE: 'fixed/mobile',

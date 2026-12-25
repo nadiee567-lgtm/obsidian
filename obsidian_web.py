@@ -1012,6 +1012,38 @@ def _dig_lote(nombres, rtype):
     return ok
 
 
+def _variantes_mismo_dueno(original, variantes):
+    """Variantes registradas cuyo NS es identico al del original: registro defensivo del
+    mismo dueno (example.org/.net de IANA), no typosquat. Solo NS: por IP no sirve
+    (un CDN compartido haria 'mismo dueno' a cualquiera). Fallo de DNS -> set() (no se
+    descarta nada)."""
+    try:
+        ns = {x.lower().rstrip('.') for x in _dig(original, 'NS')}
+    except Exception:
+        return set()
+    if not ns:
+        return set()
+    lote = _dig_lote(sorted(variantes), 'NS') if variantes else {}
+    return {v for v, rr in lote.items() if rr and {x.lower().rstrip('.') for x in rr} == ns}
+
+
+_comodin_cache: dict = {}
+
+def _ips_comodin(nombre):
+    """IPs a las que resuelve un label aleatorio del dominio padre (DNS comodin), o set()
+    si no hay comodin. Cacheado por dominio: sin esto cada subdominio basura de los CT
+    logs parecia vivo en dominios con *.dominio."""
+    padre = nombre.split('.', 1)[1] if nombre.count('.') >= 2 else nombre
+    if padre not in _comodin_cache:
+        prueba = f'zz{secrets.token_hex(6)}.{padre}'
+        try:
+            _comodin_cache[padre] = {x for x in _dig(prueba, 'A') + _dig(prueba, 'AAAA')
+                                     if re.fullmatch(r'[\d.]+|[0-9a-fA-F:]+', x)}
+        except Exception:
+            return set()   # no se pudo comprobar: no se descarta nada
+    return _comodin_cache[padre]
+
+
 def _dig_txt(name):
     """Registros TXT de `name` via dig. [] = NO hay registros (respuesta valida).
     Si dig no esta, hace timeout o no llega a ningun DNS (';; connection timed out')
@@ -1258,7 +1290,8 @@ def _cisa_kev_set():
 _TAKEOVER_FP = {
     'github.io': "There isn't a GitHub Pages site here", 'herokuapp.com': 'No such app',
     'amazonaws.com': 'NoSuchBucket', 'azurewebsites.net': '404 Web Site not found',
-    'netlify.app': 'Not Found', 'surge.sh': 'project not found',
+    'netlify.app': 'Not Found - Request ID',   # 'Not Found' a secas = cualquier 404
+    'surge.sh': 'project not found',
     'readme.io': "Project doesnt exist", 'zendesk.com': 'Help Center Closed',
     'shopify.com': 'Sorry, this shop is currently unavailable',
 }
@@ -1428,11 +1461,59 @@ def _download_image(url):
 
 
 _WALLET_RE = {
-    'btc': re.compile(r'\b(?:bc1[a-z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b'),
+    'btc': None,   # se llena abajo con _BtcRe (regex + checksum)
     'eth': re.compile(r'\b0x[a-fA-F0-9]{40}\b'),
 }
 
-_ES_BTC = re.compile(r'(?:bc1[a-z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\Z')
+_B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+_B32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+
+
+def _btc_valida(addr):
+    """Checksum real: base58check (1.../3...) o bech32/bech32m (bc1...). Sin esto
+    cualquier ID aleatorio de 26-35 chars en una pagina salia como wallet."""
+    if addr.startswith('bc1'):
+        if addr.lower() != addr and addr.upper() != addr:
+            return False
+        a = addr.lower()
+        datos = [_B32.find(c) for c in a[3:]]
+        if -1 in datos or len(datos) < 7:
+            return False
+        gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3]
+        chk = 1
+        for v in [ord(c) >> 5 for c in 'bc'] + [0] + [ord(c) & 31 for c in 'bc'] + datos:
+            b = chk >> 25
+            chk = (chk & 0x1ffffff) << 5 ^ v
+            for i in range(5):
+                chk ^= gen[i] if (b >> i) & 1 else 0
+        return chk in (1, 0x2bc830a3)   # bech32 (v0) / bech32m (taproot)
+    n = 0
+    for c in addr:
+        i = _B58.find(c)
+        if i < 0:
+            return False
+        n = n * 58 + i
+    raw = n.to_bytes(25, 'big') if n.bit_length() <= 200 else b''
+    if len(raw) != 25 or raw[0] not in (0, 5):
+        return False
+    return hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4] == raw[21:]
+
+
+class _BtcRe:
+    """Interfaz de re.Pattern (.match/.findall) + checksum: lo usan los transforms."""
+    _rx = re.compile(r'(?:bc1[a-zA-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\Z')
+    _todas = re.compile(r'\b(?:bc1[a-z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})\b')
+
+    def match(self, s):
+        m = self._rx.match(s or '')
+        return m if m and _btc_valida(s) else None
+
+    def findall(self, texto):
+        return [a for a in self._todas.findall(texto) if _btc_valida(a)]
+
+
+_ES_BTC = _BtcRe()
+_WALLET_RE['btc'] = _ES_BTC
 
 
 _ES_ETH = re.compile(r'0x[a-fA-F0-9]{40}\Z')
@@ -1854,6 +1935,8 @@ def _recon_params(d):
     return {'type': type, 'value': value, 'con_keys': bool(d.get('con_keys')),
             # pasivo POR DEFECTO: nmap/nuclei/rutas sensibles solo si piden activo
             'pasivo': bool(d.get('pasivo', True)) and not d.get('activo'),
+            # contacto: visitas ligeras al objetivo (HTTP/TLS/navegador), sin escaneos
+            'contacto': bool(d.get('contacto')),
             'profundidad': max(1, min(prof, 4)), 'presupuesto': max(1, min(pres, 300))}, None
 
 
@@ -1880,7 +1963,8 @@ def api_v2_recon():
         if status == 'error':
             errores[name] = error
     r = run_recursivo(store, p['type'], p['value'], p['profundidad'], p['presupuesto'],
-                      p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=_prog)
+                      p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=_prog,
+                      contacto=p['contacto'])
     _guardar_recon(ws, store, 'recon')
     return jsonify({'results': r['results'], 'errors': errores, 'saltos': r['saltos'],
                     'agotado': r['agotado'], 'total_entities': len(store), 'workspace': ws})
@@ -1908,7 +1992,8 @@ def api_v2_recon_async():
                   'hechas': h, 'total': total, 'entities': len(store),
                   'status': status, 'error': error})
         r = run_recursivo(store, p['type'], p['value'], p['profundidad'], p['presupuesto'],
-                          p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=prog, on_salto=salto)
+                          p['con_keys'], p['pasivo'], lock=_almacen_lock, on_progreso=prog, on_salto=salto,
+                          contacto=p['contacto'])
         if not r['saltos']:
             emit({'type': 'inicio', 'total': 0})
         _guardar_recon(ws, store, 'recon_async')

@@ -26,6 +26,27 @@ def _t_dns_a(entity, ctx):
             ctx.emit('ip', linea, label='A')
 
 
+@transform(input='subdomain', outputs=('ip',), name='dns_resolve_sub',
+           description='A/AAAA of the subdomain (dig via your resolver, never the target web server). '
+                       'NXDOMAIN -> tag no-dns (stale name from CT logs/theHarvester); wildcard DNS -> tag wildcard')
+def _t_dns_resolve_sub(entity, ctx):
+    if W._muerto(entity):
+        return   # ya marcado no-dns: el nombre no existe (respuesta valida)
+    ips = [x for x in W._dig(entity.value, 'A') if re.fullmatch(r'\d+\.\d+\.\d+\.\d+', x)]
+    ips += [x for x in W._dig(entity.value, 'AAAA') if ':' in x]
+    entity.properties['resolves'] = bool(ips)
+    if not ips:
+        entity.tag('no-dns')
+        return
+    comodin = W._ips_comodin(entity.value)
+    if comodin and set(ips) <= comodin:
+        entity.tag('wildcard')   # resuelve por el comodin del dominio, no porque exista
+        entity.properties['wildcard_ips'] = sorted(comodin)
+        return
+    for ip in ips:
+        ctx.emit('ip', ip, label='A' if '.' in ip else 'AAAA')
+
+
 @transform(input='ip', outputs=('domain',), name='ptr', local=True,
            description='PTR / reverse DNS (dig -x)')
 def _t_ptr(entity, ctx):
@@ -33,7 +54,7 @@ def _t_ptr(entity, ctx):
         ctx.emit('domain', host.rstrip('.'), label='PTR')
 
 
-@transform(input='url', outputs=('tech', 'person', 'url'), name='metadata',
+@transform(input='url', outputs=('tech', 'person', 'url'), name='metadata', toca_objetivo=True,
            description='EXIF metadata as pivotable entities: GPS, device, software, author (F9)')
 def _t_metadata(entity, ctx):
     if not W._which('exiftool'):
@@ -118,7 +139,7 @@ def _t_wallet_balance(entity, ctx):
         entity.tag('active-wallet')
 
 
-@transform(input='domain', outputs=('hash',), name='favicon_hash',
+@transform(input='domain', outputs=('hash',), name='favicon_hash', toca_objetivo=True,
            description='mmh3 hash of the favicon -- pivotable node for Shodan/FOFA (F8)')
 def _t_favicon_hash(entity, ctx):
     try:
