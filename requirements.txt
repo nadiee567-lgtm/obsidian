@@ -9,10 +9,11 @@ requests==2.34.2
 beautifulsoup4==4.15.0
 cryptography==50.0.0
 PyYAML==6.0.3        # custom correlation rules (core/correlacion.py, lazy import)
+phonenumbers==9.0.46 # phone_info transform (offline libphonenumber)
 
 # ── Optional (screenshot / render_js transforms) ─────────────────────────────
 # Uncomment and also run:  playwright install chromium
-# playwright==1.55.0
+# playwright==1.66.1
 
 # ── System tools (NOT pip — install with your OS package manager) ─────────────
 # The transforms call them from the command line. On Debian/Ubuntu/Mint:

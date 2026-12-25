@@ -416,7 +416,7 @@ def _check_tool(out):
 
 _FETCH_MAX = 25 * 2**20
 
-def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True):
+def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, headers=None, method='GET'):
     """GET that closes SSRF: validates that EVERY hop points to a public IP. It
     follows redirects manually and revalidates each one (a public site can
     redirect to 169.254.169.254). Raises ValueError if any destination is internal.
@@ -434,7 +434,10 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True):
         p = urlparse(url)
         port = p.port or (443 if p.scheme == 'https' else 80)
         with pin_host(p.hostname, port, ip):
-            r = SESSION.get(url, timeout=timeout, stream=True, allow_redirects=False, verify=verify)
+            kw = dict(timeout=timeout, stream=True, allow_redirects=False, verify=verify)
+            if headers:
+                kw['headers'] = headers
+            r = SESSION.get(url, **kw) if method == 'GET' else SESSION.request(method, url, **kw)
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('Location'):
             r.close()
             url = urljoin(url, r.headers['Location'])

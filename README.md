@@ -10,9 +10,9 @@
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-654%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-677%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
-![Transforms](https://img.shields.io/badge/transforms-114-orange)
+![Transforms](https://img.shields.io/badge/transforms-136-orange)
 
 OBSIDIAN takes two ideas that already work — Maltego's model (entities you expand
 with transforms into a graph) and SpiderFoot's (typed events feeding a correlation
@@ -76,7 +76,7 @@ username, wallet, and 18 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
-**Transform engine — 114 of them.** DNS, RDAP, Certificate Transparency, subdomain
+**Transform engine — 136 of them.** DNS, RDAP, Certificate Transparency, subdomain
 enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**, **Anubis**), **passive DNS
 (AlienVault OTX)**, **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
@@ -87,7 +87,23 @@ TLS-cert pivots, Wayback, **historical URL/endpoint discovery (Wayback CDX)**,
 **ASN → announced-netblock mapping (RIPEstat)**, reverse WHOIS, EXIF metadata, crypto
 tracing, end-of-life detection, passive exposure from Shodan InternetDB (ports and CVEs
 with no key), active subnet scanning, and email/username footprinting (holehe, maigret,
-theHarvester). Writing a new one is a decorator and a function.
+theHarvester). SpiderFoot-parity modules: **defensive posture** (HTTP security headers,
+SPF/DMARC/MTA-STS/CAA/DNSSEC, security.txt, CIRCL known-file hashes), **passive web recon**
+(robots/sitemap, home-page links, social profiles and shared analytics/ad IDs, Common Crawl,
+SRV records, TLD variants), **reputation** (OpenPhish, Tor exits, DNS blocklists),
+**identity** (GitLab, Hacker News, Docker Hub, PGP keyservers, disposable email, offline
+phone analysis) and two non-intrusive **active checks** (CORS reflection, risky HTTP
+methods / TRACE). Writing a new one is a decorator and a function.
+
+**Recon that chains itself.** One click runs every keyless transform on the seed, then on
+the new entities that stay **in scope** (same registrable domain; identities never jump to
+freemail domains), hop after hop, under a hard **budget** of transforms. **Passive by
+default**: port scans, nuclei and sensitive-path probes only run when you untick
+"passive only" (or pass `--activo`) — on targets you are authorized to test.
+
+**Import from Maltego and SpiderFoot.** Drop a `.mtgx` / GraphML (Maltego) or a CSV / JSON
+scan export (SpiderFoot) and it becomes an OBSIDIAN case: typed entities, links,
+`MALICIOUS_*` / `VULNERABILITY_*` verdicts as tags, false positives dropped.
 
 **Interactive graph** (`/v2`). Right-click a node to run transforms on it. Per-type
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
@@ -134,7 +150,7 @@ snapshots, a self-contained HTML report, and exports to JSON / CSV / PDF, an **O
 notes vault** (each entity a note, relations as `[[wikilinks]]` — open it in the Obsidian
 app and the graph rebuilds the case), and **interop formats — STIX 2.1, MISP, and GraphML**
 (for TIPs, Gephi/yEd/Cytoscape/Maltego). A **token-authed webhook** triggers playbooks over
-HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (incl. `--pasivo`), insights, report and JSON/CSV/vault export.
+HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--activo`), import, insights, report and JSON/CSV/vault export.
 
 ![Report](docs/img/reporte.jpg)
 
@@ -280,7 +296,9 @@ The whole engine also runs from the terminal, no browser needed:
 ```bash
 python obsidian_cli.py transforms domain            # transforms for a type
 python obsidian_cli.py run domain github.com dns_a  # a single transform
-python obsidian_cli.py recon domain github.com -w case1   # all applicable, in parallel
+python obsidian_cli.py recon domain github.com -w case1   # all applicable, in parallel (passive)
+python obsidian_cli.py recon domain github.com -w case1 --depth 2 --budget 60   # chain onto in-scope finds
+python obsidian_cli.py import spiderfoot.csv -w case1   # or a Maltego .mtgx
 python obsidian_cli.py report -w case1 -o report.html
 python obsidian_cli.py export json -w case1 -o case.json
 python obsidian_cli.py export obsidian -w case1 -o vault/case1  # a notes vault: open in the Obsidian app and the graph rebuilds the case
@@ -389,7 +407,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 654 tests
+python -m pytest -q       # 677 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads
