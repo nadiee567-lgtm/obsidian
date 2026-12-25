@@ -129,6 +129,8 @@ def _validar(s) -> str:
     for c in conds:
         for k in ('value_regex',):
             if k in c:
+                if len(str(c[k])) > 300:
+                    return f'{k} too long (max 300 chars)'
                 try:
                     re.compile(str(c[k]))
                 except re.error as e:
@@ -139,6 +141,8 @@ def _validar(s) -> str:
             if pc.get('op', 'eq') not in _OPS:
                 return f"op desconocido {pc.get('op')!r} (usa {', '.join(_OPS)})"
             if pc.get('op') == 'regex':
+                if len(str(pc.get('value'))) > 300:
+                    return 'regex too long (max 300 chars)'
                 try:
                     re.compile(str(pc.get('value')))
                 except re.error as e:
@@ -253,7 +257,8 @@ def correlate(store, yaml_rules=None) -> list:
         return bool(ids) and all(_SUPPRESS & idx[eid].tags for eid in ids)
     out = [h for h in out if not suppressed(h)]
     from core.ataque import POR_REGLA
-    yaml_mitre = {s['name']: [str(x) for x in _as_list(s.get('mitre'))] for s in list(_PACK_RULES) + list(reglas)}
+    yaml_mitre = {s['name']: [str(x) for x in _as_list(s.get('mitre'))]
+                  for s in list(_PACK_RULES) + list(reglas) if isinstance(s, dict) and s.get('name')}
     for h in out:
         h.mitre = list(dict.fromkeys(POR_REGLA.get(h.rule, []) + yaml_mitre.get(h.rule, [])))
     out.sort(key=lambda h: -SEVERITIES.get(h.severity, 0))

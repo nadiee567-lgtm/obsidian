@@ -131,3 +131,10 @@ def test_api_rules(monkeypatch, tmp_path):
     j = cl.get('/api/v2/rules').get_json()
     assert j['yaml'] == bueno and 'exposed-secret' in j['paquete'] and j['reglas'][0]['name'] == 'ok'
     assert cl.post('/api/v2/rules', json={'yaml': 5}).status_code == 400
+
+
+def test_regex_larga_rechazada_y_regla_sin_nombre_no_truena():
+    _, err = C.parse_yaml_rules("- {name: x, when: {value_regex: '" + 'a' * 301 + "'}}")
+    assert err and 'too long' in err[0]
+    s = Store(); s.create('domain', 'x.com')
+    assert any(f.rule == 'ok' for f in C.correlate(s, yaml_rules=[{'when': {}}, {'name': 'ok', 'when': {'type': 'domain'}}]))
