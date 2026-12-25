@@ -77,8 +77,8 @@ different sources collapses into one node. Nothing is stored twice, and every va
 carries where it came from.
 
 **Transform engine — 134 of them.** DNS, RDAP, Certificate Transparency, subdomain
-enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**, **Anubis**), **passive DNS
-(AlienVault OTX)**, **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
+enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**), passive DNS
+(AlienVault OTX, free key), **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
 lookups, **CVE exploit intel (EPSS probability + CISA Known-Exploited)**, **exposed-file
 probing (.env / .git / backups / configs)**, **hardcoded-secret scanning of a page and its
