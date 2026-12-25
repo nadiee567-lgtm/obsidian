@@ -339,7 +339,9 @@ try:
         def get_retry_after(self, response):
             seg = super().get_retry_after(response)
             return min(seg, 10) if seg else seg
-    _RETRY = _RetryAcotado(total=3, connect=2, read=2, backoff_factor=0.6,
+    # read=0: un read timeout es un servidor lento; reintentarlo solo triplica la espera
+    # (Wayback CDX: 20s -> 62s por recon). connect y 429/5xx si se reintentan.
+    _RETRY = _RetryAcotado(total=3, connect=2, read=0, backoff_factor=0.6,
                            status_forcelist=(429, 500, 502, 503, 504),
                            respect_retry_after_header=True, raise_on_status=False)
     _RETRY_ADAPTER = HTTPAdapter(max_retries=_RETRY)

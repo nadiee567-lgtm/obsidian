@@ -200,7 +200,9 @@ def _t_theharvester(entity, ctx):
     if not bin_:
         raise RuntimeError('theHarvester no instalado -- NO se corrio, no es "sin resultados"')
     dom = entity.value.lower()
-    out = W.run_tool([bin_, '-d', dom, '-b', 'crtsh,duckduckgo,hackertarget,rapiddns,certspotter', '-l', '100'], timeout=120)
+    # solo fuentes que OBSIDIAN no consulta ya (crtsh/certspotter/hackertarget/rapiddns son
+    # transforms propios): repetirlas costaba 16-38 s por recon sin datos nuevos
+    out = W.run_tool([bin_, '-d', dom, '-b', 'subdomaincenter,thc,duckduckgo,arquivo', '-l', '500'], timeout=60)
     W._check_tool(out)
     if 'Invalid source' in out:
         raise RuntimeError('theHarvester rechazo las fuentes -- NO se corrio: ' + out.strip().splitlines()[-1])

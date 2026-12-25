@@ -46,6 +46,11 @@ capabilities. Every change ships with tests.
   (`PATH` rows), the HTML report ("Attack paths" + ATT&CK column) and `/api/v2/attack_paths`.
 
 ### Fixed
+- **Recon 3x faster, 2x more data** (measured: passive 2-hop recon of example.com 62 s / 552
+  entities -> 21 s / 1047). HTTP read timeouts are no longer retried (a slow server stays
+  slow: Wayback CDX went 20 s -> 62 s); theHarvester now queries only sources OBSIDIAN does
+  not already have (subdomaincenter, thc, duckduckgo, arquivo) instead of repeating crtsh /
+  certspotter / hackertarget / rapiddns.
 - OPSEC panel opened only after the exit-IP check returned (seconds on a slow network);
   it now opens instantly with "checking…" and ignores stale responses. Was also the
   intermittent e2e failure.
