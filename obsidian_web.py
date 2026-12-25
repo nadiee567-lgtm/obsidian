@@ -1,6 +1,7 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
 import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
-import importlib.util, shutil, tempfile, base64, sqlite3, ipaddress
+import importlib.util, shutil, tempfile, base64, zipfile
+import xml.etree.ElementTree as ET, sqlite3, ipaddress
 from urllib.parse import urlparse, urljoin
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
@@ -2157,6 +2158,38 @@ def api_v2_import():
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
     return jsonify({'added': added, 'total_entities': len(_store)})
+
+_IMPORT_MAX = 25 * 1024 * 1024
+
+@app.route('/api/v2/import/file', methods=['POST'])
+def api_v2_import_file():
+    """Import a Maltego (.mtgx/.graphml) or SpiderFoot (CSV/JSON) export into the
+    active case: entities, relations and provenance 'import:<tool>'."""
+    from core.importar import importar
+    f = request.files.get('file')
+    if f is None:
+        return _error('no file (field "file")', 400)
+    data = f.stream.read(_IMPORT_MAX + 1)
+    if len(data) > _IMPORT_MAX:
+        return _error('file too large (25 MB max)', 413)
+    try:
+        nuevo, st = importar(f.filename or '', data)
+    except (ValueError, KeyError, UnicodeError, json.JSONDecodeError, zipfile.BadZipFile) as e:
+        return _error(f'import failed: {e}', 400)
+    except ET.ParseError as e:
+        return _error(f'invalid XML: {e}', 400)
+    with _almacen_lock:
+        for e in nuevo.entities:
+            _store.add(e)
+        for r in nuevo.relations:
+            _store.relate(r.source, r.target, r.label)
+        if _ws_activo:
+            try:
+                _gestor.save(_ws_activo, _store)
+            except Exception as _e:
+                log.warning("autosave import failed: %s", _e)
+        st['total_entities'] = len(_store)
+    return jsonify(st)
 
 # ── Extreme OPSEC: kill-switch, paranoid mode, shield status, Tor identity ────
 _ANON_TTL = 120

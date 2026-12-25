@@ -109,6 +109,31 @@ def cmd_run(a):
     return 0
 
 
+def cmd_import(a):
+    """Imports a Maltego (.mtgx/.graphml) or SpiderFoot (CSV/JSON) export into a workspace."""
+    from core.importar import importar
+    if not _gestor._path(a.workspace):
+        return _err(f"invalid workspace name: {a.workspace}")
+    try:
+        with open(a.file, 'rb') as f:
+            nuevo, st = importar(a.file, f.read(25 * 1024 * 1024 + 1))
+    except (OSError, ValueError) as e:
+        return _err(f"import failed: {e}")
+    except Exception as e:   # XML/zip/json corruptos
+        return _err(f"import failed: {e.__class__.__name__}: {e}")
+    store = _store(a.workspace)
+    for e in nuevo.entities:
+        store.add(e)
+    for r in nuevo.relations:
+        store.relate(r.source, r.target, r.label)
+    _save(a.workspace, store)
+    print(f"✓ {st['origen']} ({st['formato']}): +{st['entidades']} entities, {st['relaciones']} links, "
+          f"{st['saltadas']} skipped · total {len(store)}")
+    for t, n in st['tipos_no_mapeados'].items():
+        print(f"    unmapped {t}: {n}")
+    return 0
+
+
 def cmd_recon(a):
     """Runs ALL applicable transforms IN PARALLEL (keyless, unless --with-keys)."""
     import time
@@ -245,6 +270,11 @@ def build_parser():
     s.add_argument('type'); s.add_argument('value'); s.add_argument('transform')
     s.add_argument('-w', '--workspace')
     s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser('import', help='import a Maltego (.mtgx/.graphml) or SpiderFoot (CSV/JSON) case')
+    s.add_argument('file')
+    s.add_argument('-w', '--workspace', required=True)
+    s.set_defaults(fn=cmd_import)
 
     s = sub.add_parser('recon', help='run all applicable transforms')
     s.add_argument('type'); s.add_argument('value')

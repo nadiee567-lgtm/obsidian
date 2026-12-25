@@ -1736,7 +1736,19 @@ async function panelPlaybooks(){
       setStatus('✓ imported '+d.added+' ('+d.total_entities+' total)'); pintarGrafo(); }
     catch(e){ setStatus('error: '+e.message,'err'); }
     ib.textContent='import to graph'; };
-  imp.appendChild(ib); ov.appendChild(imp);
+  imp.appendChild(ib);
+  const fi=el('div','modtit'); fi.style.marginTop='.6rem'; fi.textContent='IMPORT CASE — Maltego (.mtgx / .graphml) or SpiderFoot (CSV / JSON export)';
+  imp.appendChild(fi);
+  const fin=document.createElement('input'); fin.type='file'; fin.id='pbImportFile'; fin.accept='.mtgx,.graphml,.xml,.csv,.json';
+  fin.setAttribute('aria-label','import Maltego or SpiderFoot file');
+  fin.onchange=async()=>{ const f=fin.files[0]; if(!f) return; setStatus('importing '+f.name+' …','run');
+    const fd=new FormData(); fd.append('file',f);
+    try{ const d=await api('/api/v2/import/file',{method:'POST',body:fd});
+      setStatus('✓ '+d.origen+': +'+d.entidades+' entities, '+d.relaciones+' links'+(d.saltadas?' · '+d.saltadas+' skipped':'')+' ('+d.total_entities+' total)');
+      pintarGrafo(); }
+    catch(e){ setStatus('import failed: '+e.message,'err'); }
+    fin.value=''; };
+  imp.appendChild(fin); ov.appendChild(imp);
   ov.style.display='block'; $('#pbCerrar').onclick=()=>ov.style.display='none';
   setTimeout(()=>tgt.focus(),50);
 }
