@@ -689,7 +689,7 @@ def test_probe_de_subdominio_sin_dns_no_es_error(monkeypatch):
     def nx(*a, **k):
         raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known')
     monkeypatch.setattr(ob.socket, 'getaddrinfo', nx)
-    for nombre in ('http_probe_sub', 'screenshot_sub', 'security_headers_sub'):
+    for nombre in ('http_probe_sub', 'screenshot_sub', 'security_headers_sub', 'tech_sub', 'nuclei_sub'):
         s = Store()
         e = s.create('subdomain', 'viejo.example.com')
         _, status, err = run_with_status(REGISTRO.by_name(nombre), e, s)

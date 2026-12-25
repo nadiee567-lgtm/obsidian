@@ -1008,8 +1008,8 @@ def _screenshot(entity):
 def _nuclei(entity):
     """Vulnerability scan with nuclei templates (step 69). Public hosts only.
     Runs via run_tool (argv, no shell); medium+ severity so it does not drag on."""
-    if not _host_publico('https://' + entity.value):
-        return   # host interno: guard SSRF, no se escanea (vacio intencional)
+    if _muerto(entity) or not _host_publico('https://' + entity.value):
+        return   # sin DNS, o host interno (guard SSRF): no se escanea (vacio intencional)
     if not _which('nuclei'):
         raise RuntimeError('nuclei no instalado -- NO se escaneo, no es "sin vulnerabilidades"')
     out = run_tool(['nuclei', '-u', 'https://' + entity.value, '-jsonl', '-silent',
@@ -1061,7 +1061,9 @@ def _http_probe(entity):
 def _tech_detect(entity):
     """Lightweight technology fingerprint from the HTTP response (server,
     powered-by, meta generator, common hints). Not Wappalyzer, but it works.
-    Unreachable host -> raises (H4)."""
+    Unreachable host -> raises (H4); name not in DNS -> no-dns, empty."""
+    if _muerto(entity):
+        return []
     r = _fetch_seguro(entity.value, timeout=8, stream=False)
     techs = set()
     for cab in ('Server', 'X-Powered-By'):
