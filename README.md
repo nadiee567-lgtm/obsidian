@@ -10,9 +10,9 @@
 
 ![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-746%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-819%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
-![Transforms](https://img.shields.io/badge/transforms-144-orange)
+![Transforms](https://img.shields.io/badge/transforms-145-orange)
 
 OBSIDIAN takes two ideas that already work — Maltego's model (entities you expand
 with transforms into a graph) and SpiderFoot's (typed events feeding a correlation
@@ -76,7 +76,7 @@ username, wallet, and 18 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
-**Transform engine — 144 of them.** DNS, RDAP, Certificate Transparency, subdomain
+**Transform engine — 145 of them.** DNS, RDAP, Certificate Transparency, subdomain
 enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**), passive DNS
 (AlienVault OTX, free key), **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
@@ -97,15 +97,20 @@ methods / TRACE). Writing a new one is a decorator and a function.
 
 **Recon that chains itself.** One click runs every keyless transform on the seed, then on
 the new entities that stay **in scope** (same registrable domain; identities never jump to
-freemail domains), hop after hop, under a hard **budget** of transforms. **Passive by
-default**: port scans, nuclei and sensitive-path probes only run when you untick
-"passive only" (or pass `--activo`) — on targets you are authorized to test.
+freemail domains), hop after hop, under a hard **budget** of transforms. Three profiles:
+**passive** (default) only asks third-party sources — the target's servers never see
+you; **light contact** (`--contacto` / the "allow light contact" box) adds HTTP probe,
+TLS, headers, screenshot and similar visits, which the target *can* log; **active**
+(`--activo` / untick "passive only") adds port scans, nuclei and sensitive paths — only
+on targets you are authorized to test. Subdomains from CT logs and theHarvester are
+resolved (`dns_resolve_sub`): names that no longer exist get `no-dns`, wildcard DNS gets
+`wildcard`, so stale names don't pass as live attack surface.
 
 **Import from Maltego and SpiderFoot.** Drop a `.mtgx` / GraphML (Maltego) or a CSV / JSON
 scan export (SpiderFoot) and it becomes an OBSIDIAN case: typed entities, links,
 `MALICIOUS_*` / `VULNERABILITY_*` verdicts as tags, false positives dropped.
 
-**Interactive graph** (`/v2`). Right-click a node to run transforms on it. Edit it by hand like Maltego: **＋ link** two selected nodes (the search box text becomes the label), **✕ delete** nodes or links (press twice, or the Delete key) — deletions persist. Per-type
+**Interactive graph** (`/v2`). Right-click a node to run transforms on it. Edit it by hand like Maltego: **＋ link** two selected nodes (the search box text becomes the label), **✕ delete** nodes or links (button or Delete key, press twice to confirm) — deletions persist. Per-type
 colors, filters, multi-entity pivoting, an evidence chain that shows how each datum
 was reached, a timeline, and PNG export.
 
@@ -138,10 +143,15 @@ dialect. The Chinese engines see infrastructure Shodan doesn't.
 
 **Extreme OPSEC.** A `🛡 OPSEC` shield panel with a **fail-closed kill-switch**
 (transforms refuse to run unless traffic is provably anonymized — a dropped Tor/proxy
-circuit never leaks your real IP to the target), a one-toggle **paranoid mode** (Tor +
+circuit doesn't fall back to your real IP), a one-toggle **paranoid mode** (Tor +
 UA hygiene + jitter + kill-switch + hardened headers at once), live exit-IP / country /
 leak readout, and one-click **Tor identity rotation**. On top of the base layer: proxy
-rotation, per-case network identity, sock-puppet vault, and IP-leak checks.
+rotation, per-case network identity, sock-puppet vault, and IP-leak checks. With Tor or
+a proxy on, DNS is resolved on the far side (no local lookups), the headless browser
+goes through the same proxy, and tools that can't be proxied (nmap, dig, raw TLS
+sockets) are blocked instead of going out directly.
+Limits: this is application-level OPSEC, not a sandbox — other programs on your
+machine, and tools you run by hand in the web terminal, are not covered.
 
 **Live world map.** A 3D MapLibre globe (`🌍 map`) with real country borders that plots
 the case's geolocated entities — IPs (real lat/lon from geo_ip), image/URL EXIF GPS — as
@@ -163,9 +173,11 @@ new / investigating / confirmed / dismissed), continuous asset monitoring
 with ntfy push alerts, an optional
 **loopback-gated web terminal** (a real shell in the UI — git clone, pip, anything —
 disabled unless OBSIDIAN is bound to localhost), workspaces backed by SQLite with
-snapshots, a self-contained HTML report, and exports to JSON / CSV / PDF, an **Obsidian
+snapshots, a self-contained HTML report (print it to PDF from the browser), exports to JSON / CSV, an **Obsidian
 notes vault** (each entity a note, relations as `[[wikilinks]]` — open it in the Obsidian
-app and the graph rebuilds the case), and **interop formats — Maltego .mtgx (lossless round trip), STIX 2.1, MISP, and GraphML**
+app and the graph rebuilds the case), and **interop formats — Maltego .mtgx, STIX 2.1, MISP, and GraphML** (exporting and
+re-importing .mtgx, GraphML or JSON in OBSIDIAN keeps entities, links, properties,
+provenance and confidence; Maltego itself only reads the standard properties)
 (for TIPs, Gephi/yEd/Cytoscape/Maltego). A **token-authed webhook** triggers playbooks over
 HTTP for CI / SOAR automation, and a scriptable CLI covers transforms, recon (`--depth`, `--budget`, `--activo`), import, insights, findings + attack paths, identities, rules, monitor, report and JSON/CSV/vault/Maltego/STIX/MISP/GraphML export.
 
@@ -210,8 +222,9 @@ pip install -r requirements.txt
 ```
 
 **2. System tools** that back the DNS, port, and metadata transforms. Pick your
-distro (all of these are optional — the engine skips a transform quietly if its tool
-isn't there):
+distro (all optional — a transform whose tool is missing fails with a visible
+"not installed" error, never as "no results"; the headless-browser transforms
+`screenshot` and `render_js` also need `pip install playwright && playwright install chromium`):
 
 | Distro | Command |
 |---|---|
@@ -333,9 +346,9 @@ python obsidian_cli.py monitor -w case1 --interval 900   # foreground watch (--o
 
 OBSIDIAN is **keyless-first**. With no API key at all you already get most of the
 value — DNS, RDAP, Certificate Transparency, subdomains, HTTP probing, nuclei,
-breach checks, IP reputation, favicon and cert pivots, Wayback, Gravatar, RDAP, and
-more need nothing. Only a handful of transforms ask for a key, and those are marked
-with a key symbol in the interface so you always know which is which.
+breach checks, IP reputation, Wayback, Gravatar and more need nothing. 27 of the 145
+transforms ask for a key (including the favicon and cert pivots, which search
+Shodan/FOFA), and those are marked with a key symbol in the interface.
 
 Keys are **bring-your-own** and free to obtain. You paste your own key into the
 encrypted vault (Fernet, `0600` file) from the API keys panel, and it never leaves
@@ -434,7 +447,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 746 tests
+python -m pytest -q       # 819 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads

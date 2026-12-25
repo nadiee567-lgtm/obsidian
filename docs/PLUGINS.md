@@ -44,8 +44,11 @@ def _t_my_source(entity, ctx):
    `requests` — a hostile site can redirect you to `169.254.169.254` or your LAN.
 3. **Flags:**
    - `requires_key=True` — needs an API key; keyless recon skips it.
-   - `activo=True` — touches the target directly (scans, probes); the passive profile skips it.
-     Only for targets you are authorized to test.
+   - `toca_objetivo=True` — connects to the target's own servers (HTTP fetch, TLS handshake,
+     headless browser) without scanning; the target can log your visit. The passive
+     profile skips it; the light-contact profile (`--contacto`) runs it.
+   - `activo=True` — scans the target (ports, nuclei, sensitive paths); only the active
+     profile runs it. Only for targets you are authorized to test.
    - `third_party=True` — touches hosts other than the input (e.g. the whole /24); recon never runs it.
    - `local=True` — only talks to the target itself; the only kind that runs on private IPs.
 4. **Names are unique.** A plugin cannot replace a built-in transform: a duplicate name

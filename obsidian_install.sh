@@ -75,12 +75,17 @@ echo -e "${GREEN}[+] Python dependencies installed (from requirements.txt)${NC}"
 
 # Install system tools
 echo -e "${BLUE}[*] Installing recon tools...${NC}"
+# dig (bind-utils/dnsutils/bind) backs every DNS transform; exiftool the metadata ones.
+# Errors are shown: a silent failure left half the transforms "not installed".
 if [ "$PKG" = "dnf" ]; then
-    sudo dnf install -y nmap whois curl wget 2>/dev/null || true
+    sudo dnf install -y nmap whois curl wget bind-utils perl-Image-ExifTool \
+        || echo -e "${YELLOW}[!] some system tools failed to install -- see the error above${NC}"
 elif [ "$PKG" = "apt" ]; then
-    sudo apt-get install -y nmap whois curl wget 2>/dev/null || true
+    sudo apt-get install -y nmap whois curl wget dnsutils libimage-exiftool-perl \
+        || echo -e "${YELLOW}[!] some system tools failed to install -- see the error above${NC}"
 elif [ "$PKG" = "pacman" ]; then
-    sudo pacman -S --noconfirm nmap whois curl wget 2>/dev/null || true
+    sudo pacman -S --noconfirm nmap whois curl wget bind perl-image-exiftool \
+        || echo -e "${YELLOW}[!] some system tools failed to install -- see the error above${NC}"
 fi
 
 # Optional OSINT CLIs (holehe, maigret, theHarvester) -- isolated with pipx so
@@ -221,9 +226,12 @@ EOF
 chmod +x ~/.local/bin/obsidian-web
 
 # Add to PATH if missing
-if ! grep -q 'export PATH.*\.local/bin' ~/.bashrc 2>/dev/null; then
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
-fi
+for rc in ~/.bashrc ~/.zshrc; do   # zsh tambien: antes solo .bashrc
+    [ -f "$rc" ] || continue
+    if ! grep -q 'export PATH.*\.local/bin' "$rc" 2>/dev/null; then
+        echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
+    fi
+done
 
 echo ""
 echo -e "${GREEN}${BOLD}✅ OBSIDIAN installed successfully${NC}"

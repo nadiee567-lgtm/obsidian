@@ -6,6 +6,57 @@ to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-25
+
+Fixes from an external review (8 independent reviewers: two competitive analyses,
+old-vs-new comparison, core/web/transforms code review, AppSec audit, product/UX/docs).
+
+### Security / OPSEC
+- **Passive means passive**: 22 transforms that connect to the target (HTTP probe,
+  TLS, headers, screenshot, favicon, takeover, web links...) are flagged
+  `toca_objetivo` and skipped by the default profile. New **light contact** profile
+  (`--contacto`) allows them without scans.
+- **No DNS leak with Tor/proxy**: no local resolution when traffic is proxied; the
+  headless browser uses the same proxy and filters every request (SSRF); tools that
+  can't be proxied (nmap, dig, raw TLS) are blocked instead of going out directly.
+- The case's OPSEC profile is applied on every case switch (web, resumed monitor,
+  CLI); a profile that requires anonymity without Tor fails closed; invalid profiles
+  are rejected; switching case during a running recon returns 409.
+- Unauthenticated memory DoS closed (`MAX_CONTENT_LENGTH`, login checked before the
+  body is read); `/static/./ela` login bypass closed; DNS-rebinding Host guard
+  (`OBSIDIAN_ALLOWED_HOSTS`); terminal/PTY/Metasploit gated on the real connection
+  (loopback, no proxy headers); ReDoS-prone YAML rules rejected; XXE filter covers
+  UTF-16/32; webhook token >= 16 chars, proxy/jitter hygiene, active playbooks need
+  `"activo": true`; vault key created 0600 atomically; no `changeme` default in
+  docker-compose.
+
+### Data quality
+- `dns_resolve_sub` (new, 145 transforms): stale names -> `no-dns`, wildcard DNS ->
+  `wildcard`.
+- Evidence-based tags: `takeover` only with a dangling CNAME or fingerprint (else
+  `takeover-candidate`); same-NS typosquat variants -> `same-owner`; `dns_posture`
+  no longer calls a domain spoofable when DNS failed; IntelX waits for the search;
+  `ip_blocklist` errors when most feeds are down; BTC addresses checksum-validated;
+  phone numbers without a country code are not guessed; cert pivots on shared CDN
+  certs are dropped; generated search links are tagged `search-link` and never pivoted.
+- Private public suffixes (github.io, herokuapp.com, s3.amazonaws.com...) bound the
+  chained recon's scope.
+- `github_sec` no longer stores the secret in clear text.
+
+### Core
+- Autosave no longer replays every deletion (17.8 s -> 0.6 s with 3000 deletions).
+- JSON/GraphML/MTGX export -> import keeps every entity, link, property, provenance
+  and confidence; untrusted JSON imports are validated field by field.
+- STIX: IPv6 as `ipv6-addr`, every `note` has `object_refs`.
+- Deleting a case deletes its snapshots and an in-flight autosave can't recreate it;
+  recon merges never resurrect entities deleted meanwhile; a failing plugin is
+  rolled back.
+- Vault export escapes target text (Markdown injection); internal errors return 500
+  again instead of 422.
+
+### Docs
+- README claims corrected (key count, PDF, OPSEC scope, missing tools, round trip).
+
 ## [2.0.0] - 2026-12-25
 
 Foundations pass ("cimientos"): fixing what a 4-agent audit found before adding new
@@ -107,7 +158,7 @@ capabilities. Every change ships with tests.
 - **YAML correlation engine v2**: `type` lists, `tags_all` / `tags_any` / `not_tags`,
   `value_regex`, `properties` with `eq ne contains regex exists gte lte`, `related:`
   (neighbour conditions with `min`), `group_by` + `min_count` aggregation with
-  `{count}` / `{values}`. Built-in pack `reglas/default.yaml` (20 rules: KEV/EPSS CVEs,
+  `{count}` / `{values}`. Built-in pack `reglas/default.yaml` (22 rules: KEV/EPSS CVEs,
   exposed secrets/files, spoofable domain + leaked accounts, mass leak, dangling DNS,
   bad-reputation hosting, typosquats, leak channels...). Rules editor in Playbooks;
   `/api/v2/rules` reports per-rule errors and refuses to overwrite a good file with an

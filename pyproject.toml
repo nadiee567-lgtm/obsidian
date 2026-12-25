@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "obsidian-osint"
-version = "1.0.0"
+version = "2.1.0"
 description = "OBSIDIAN — local OSINT & recon framework: typed entity graph + correlation engine, 100% self-hosted"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,6 +24,7 @@ dependencies = [
     "telethon==1.44.0",
     "flask-sock==0.7.0",
     "msgpack==1.2.3",
+    "phonenumbers==9.0.46",
 ]
 
 [project.optional-dependencies]
