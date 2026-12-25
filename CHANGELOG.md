@@ -9,6 +9,27 @@ to follow [Semantic Versioning](https://semver.org/).
 Foundations pass ("cimientos"): fixing what a 4-agent audit found before adding new
 capabilities. Every change ships with tests.
 
+### Breaking
+- **Legacy v1 API removed**: `/api/case*`, `/api/find`, `/api/run`, `/api/report`,
+  `/api/darkweb`, `/api/shodan`, `/api/netlas`, `/api/kali|parrot|remnux|blackarch`,
+  `/api/apikeys`, `/api/timeline`, `/api/monitor`, `/api/grafo`, `/api/data`, `/report_pdf`.
+  Everything they did lives in `/api/v2/*` (the v2 UI never used them). `/api/status`
+  stays, now `{ok, workspace, entities}`.
+- **Recon is passive by default**: port scans, nuclei and sensitive-path probes only run
+  with `{"activo": true}` (web), the unticked "passive only" box (UI) or `--activo` (CLI).
+- `pastes_github`, `pastes_github_email`, `url_check` are marked `requires_key` and no
+  longer run in keyless recon.
+
+### Added
+- Recon that chains itself: `profundidad` / `presupuesto` (web), `--depth` / `--budget`
+  (CLI), "chain hops" selector (UI); scope = same registrable domain, identities never
+  jump to freemail domains.
+- Import of Maltego (`.mtgx`, GraphML) and SpiderFoot (CSV / JSON) cases:
+  `POST /api/v2/import/file`, `obsidian import`, file picker in Playbooks.
+- 22 SpiderFoot-parity transforms (defensive posture, passive web recon, reputation,
+  identity, 2 active checks) and correlation findings for their tags.
+- Manual graph editing: link two nodes, delete nodes/links (persisted).
+
 ### Security
 - Gate host/distro tool execution (`/api/v2/distro/run`, `/api/kali|parrot|remnux|blackarch`)
   behind the same loopback check as the web terminal, and block absolute-path /
