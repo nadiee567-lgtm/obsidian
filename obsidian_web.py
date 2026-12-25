@@ -64,7 +64,7 @@ def _manejar_error(e):
     # no del servidor -> 400. El traceback queda completo en el log por si fuera un bug real.
     if (request.path.startswith('/api/') and request.method in ('POST', 'PUT', 'DELETE')
             and isinstance(e, (TypeError, AttributeError, ValueError, KeyError)) and request.is_json):
-        return _error(f'invalid input: {e.__class__.__name__}', 400)
+        return _error(f'invalid input: {e.__class__.__name__}', 422)   # 422: distinto de las validaciones 400
     if request.path.startswith('/api/'):
         return _error('Internal server error', 500)
     return 'Internal server error', 500
@@ -1495,6 +1495,8 @@ def _correr_aislado(seed, fn):
     with _almacen_lock:
         # lo que el analista borro MIENTRAS corria la red no resucita al mezclar
         recien = store._borradas - borradas_antes
+        if seed.id in recien:   # borraron la semilla: sus resultados tampoco entran (quedarian huerfanos)
+            return store, ws, out
         for e in local.entities:
             if e.id not in recien:
                 store.add(e)

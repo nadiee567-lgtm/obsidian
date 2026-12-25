@@ -64,7 +64,7 @@ capabilities. Every change ships with tests.
 - **API never answers 500 to bad input** (found by fuzzing all 57 mutating routes: 42 crashed):
   a JSON body that is not an object -> 400 (one `before_request`); core primitives
   (`valid_type`, `Store.get`, `_case_slug`, text extraction, language detection) tolerate
-  wrong types; a wrong field type anywhere else -> 400 with the traceback logged; AI
+  wrong types; a wrong field type anywhere else -> 422 with the traceback logged; AI
   upstream failures -> 502. `test_fuzz_api.py` keeps it that way.
 - Import hardening (2nd review): hostile/corrupt files (non-dict rows, deep nesting, broken
   deflate, encrypted zip) return 400 instead of 500; imported tags must look like tags

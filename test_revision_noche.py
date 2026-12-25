@@ -103,7 +103,8 @@ def test_borrado_durante_recon_no_resucita(monkeypatch):
         local.create('ip', '1.2.3.4')
         local.relate(seed, local.find('ip', '1.2.3.4'), 'A')
     W._correr_aislado(Entity('domain', 'example.com'), red)
-    assert s.get(x.id) is None and not s.relations and s.find('ip', '1.2.3.4') is not None
+    # la semilla borrada no resucita y sus resultados tampoco entran (ver test siguiente)
+    assert s.get(x.id) is None and not s.relations and s.find('ip', '1.2.3.4') is None
 
 
 def test_export_surrogate_no_rompe():
@@ -127,3 +128,16 @@ def test_nota_y_tag_con_tipos_raros(monkeypatch):
     assert e.properties['nota'] == '12345'
     assert cl.post('/api/v2/entity/tag', json={'id': e.id, 'tag': 7}).get_json()['tags'] == ['7']
     assert cl.post('/api/v2/entity/tag', json={'id': ['x'], 'tag': 'a'}).status_code == 404
+
+
+def test_borrar_la_semilla_durante_recon_descarta_sus_hijos(monkeypatch):
+    from core.modelo import Entity
+    s = Store(); x = s.create('domain', 'example.com')
+    monkeypatch.setattr(W, '_store', s)
+    monkeypatch.setattr(W, '_ws_activo', None)
+
+    def red(local, seed):
+        s.remove(x.id)
+        local.relate(seed, local.create('ip', '1.2.3.4'), 'A')
+    W._correr_aislado(Entity('domain', 'example.com'), red)
+    assert len(s) == 0
