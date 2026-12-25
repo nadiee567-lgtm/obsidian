@@ -23,6 +23,10 @@ capabilities. Every change ships with tests.
   longer run in keyless recon.
 
 ### Added
+- **3 identity transforms (t12, keyless)**: `keybase_user` (cryptographically *verified* proofs
+  that the same person owns Twitter / GitHub / Reddit / HN accounts and domains — they feed
+  identity resolution), `wikipedia_user` (edits, registration, blocks; exact case-sensitive
+  name recorded), `lichess_user` (real name, bio links). Total: 144.
 - `ip_blocklist` checks 5 keyless feeds instead of 1: Feodo C2, Spamhaus DROP, Emerging
   Threats compromised (-> `threat-listed`) and CINS Army, blocklist.de (attacking honeypots,
   noisier -> `abusive`). ~44k entries, O(1) lookup for single IPs; feeds that failed are

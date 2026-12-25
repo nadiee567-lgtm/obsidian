@@ -12,7 +12,7 @@ attacker — and like the defender who has to fix it.
   chained into plausible paths: *spoofable domain → leaked accounts → exposed login*.
 - **Pentest-ready report.** Executive summary, attack paths, evidence per finding (which
   transform found it), a fix for every issue and a prioritized remediation plan.
-- **141 transforms**, including SpiderFoot-parity modules (defense posture, reputation,
+- **144 transforms**, including SpiderFoot-parity modules (defense posture, reputation,
   identity) plus cloud/CDN detection, SPF chain analysis, commit-email discovery, npm,
   Bluesky — and active checks (CORS, risky HTTP methods, WordPress user enumeration)
   that the passive profile never runs.
@@ -37,5 +37,5 @@ Full list: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Numbers
 
-141 transforms · 18 built-in + 22 YAML correlation rules · 8 playbooks · 727 tests ·
+144 transforms · 18 built-in + 22 YAML correlation rules · 8 playbooks · 732 tests ·
 browser end-to-end suite green.
