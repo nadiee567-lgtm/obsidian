@@ -2,7 +2,7 @@
 import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
 import importlib.util, shutil, tempfile, base64, posixpath, contextlib, contextvars, collections
 import xml.etree.ElementTree as ET, ipaddress
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse, urljoin, unquote
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
 
@@ -291,7 +291,7 @@ def _elegir_caso():
     """Fija el caso de ESTA peticion. Un caso borrado o inexistente es 410, nunca "el que
     este activo": si no, una pestana vieja escribiria evidencia en el caso de otra."""
     _caso_ctx.set(None)   # el hilo puede atender varias peticiones seguidas
-    pedido = request.headers.get('X-Obsidian-Case') or request.args.get('case')
+    pedido = unquote(request.headers.get('X-Obsidian-Case') or '') or request.args.get('case')
     if not pedido or request.endpoint in (None, 'static') or request.path.startswith('/api/v2/webhook/'):
         return
     if pedido == '~':     # caso efimero (sin workspace)
@@ -2197,14 +2197,17 @@ def api_v2_entity_delete():
     hacia una peticion por nodo, en serie."""
     d = request.json or {}
     ids = d.get('ids') if isinstance(d.get('ids'), list) else [d.get('id', '')]
-    ids = [i for i in ids if isinstance(i, str)][:5000]
+    ids = [i for i in ids if isinstance(i, str) and i]
+    rels = [i for i in d.get('relations') or () if isinstance(i, str)] if isinstance(d.get('relations'), list) else []
+    que = ' + '.join(f'{len(l)} {n}(s)' for l, n in ((ids, 'node'), (rels, 'link')) if l)
     with _almacen_lock:
-        with _deshacer.paso(_st(), f'delete {len(ids)} node(s)'):
+        with _deshacer.paso(_st(), f'delete {que}'):
+            enlaces = sum(bool(_st().unrelate(r)) for r in rels)
             borrados = _st().remove_many(ids)
-        if not borrados:
+        if not borrados and not enlaces:
             return _error('entity not found', 404)
         _autosave()
-    return jsonify({'ok': True, 'deleted': borrados, 'not_found': len(ids) - borrados,
+    return jsonify({'ok': True, 'deleted': borrados, 'deleted_relations': enlaces, 'not_found': len(ids) - borrados,
                     'total_entities': len(_st())})
 
 @app.route('/api/v2/relation', methods=['POST'])
@@ -2276,7 +2279,7 @@ def api_v2_tag():
         return _error('missing tag', 400)
     varios = isinstance(d.get('ids'), list)   # seleccion: pone el tag a todas (no alterna una por una)
     with _almacen_lock:
-        ents = [e for e in map(_st().get, (d['ids'][:5000] if varios else [str(d.get('id', ''))])) if e]
+        ents = [e for e in map(_st().get, (d['ids'] if varios else [str(d.get('id', ''))])) if e]
         if not ents:
             return _error('entity not found', 404)
         quitar = all(tag in e.tags for e in ents)
