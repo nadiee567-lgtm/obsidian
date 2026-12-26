@@ -13,6 +13,7 @@ import ipaddress
 import os
 import re
 import tempfile
+from core import mapa
 from core.transforms import transform
 
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
@@ -54,7 +55,7 @@ def _t_ptr(entity, ctx):
         ctx.emit('domain', host.rstrip('.'), label='PTR')
 
 
-@transform(input='url', outputs=('tech', 'person', 'url'), name='metadata', toca_objetivo=True,
+@transform(input='url', outputs=('tech', 'person', 'url', 'place'), name='metadata', toca_objetivo=True,
            description='EXIF metadata as pivotable entities: GPS, device, software, author (F9)')
 def _t_metadata(entity, ctx):
     if not W._which('exiftool'):
@@ -79,7 +80,8 @@ def _t_metadata(entity, ctx):
                 continue
             k, v = (x.strip() for x in linea.split(':', 1))
             if any(t in k.lower() for t in ('gps', 'author', 'creator', 'software',
-                                            'camera', 'make', 'model', 'artist')):
+                                            'camera', 'make', 'model', 'artist',
+                                            'date/time original', 'offset time original')):
                 interesantes[k] = v[:100]
         if interesantes:
             entity.properties['metadata'] = interesantes
@@ -93,11 +95,18 @@ def _t_metadata(entity, ctx):
             for kk in ('Author', 'Creator', 'Artist'):
                 if interesantes.get(kk):
                     ctx.emit('person', interesantes[kk], label=kk.lower())
+            for k, v in (('foto_fecha', interesantes.get('Date/Time Original')), ('foto_utc', interesantes.get('GPS Date/Time'))):
+                if m := re.match(r'(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)', v or ''):
+                    entity.properties[k] = f'{m[1]}-{m[2]}-{m[3]}T{m[4]}'
+            if interesantes.get('Offset Time Original'):
+                entity.properties['foto_offset'] = interesantes['Offset Time Original']
             gps = interesantes.get('GPS Position') or interesantes.get('GPS Latitude')
             if gps:
                 entity.tag('has-gps')
                 if ',' in gps:
                     entity.properties['gps'] = gps   # la foto misma aparece en el mapa
+                    if mapa.leer_par(gps):   # y el sitio es un nodo: dos fotos del mismo lugar se encuentran
+                        ctx.emit('place', gps, label='taken at')
                 ctx.emit('url', f'https://www.google.com/maps/search/?api=1&query={_q(gps)}',
                            label='gps', gps=gps)
     finally:
@@ -147,7 +156,7 @@ def _t_favicon_hash(entity, ctx):
         import codecs
     except ImportError:
         raise RuntimeError('mmh3 not installed -- NOT run, this is NOT "no favicon"') from None
-    r = W._fetch_seguro(f'https://{entity.value}/favicon.ico', timeout=8, stream=False)
+    r = W._fetch_seguro(f'{entity.value}/favicon.ico', timeout=8, stream=False)
     if r.status_code == 404:
         return
     if r.status_code != 200:
@@ -177,28 +186,38 @@ def _t_favicon_pivot(entity, ctx):
         ctx.emit('ip', ip, label='same-favicon')
 
 
-@transform(input='domain', outputs=('subdomain',), name='wayback',
+@transform(input='domain', outputs=('subdomain',), name='wayback', tope=100,
            description='Historical snapshot + old subdomains of the domain (Wayback Machine)')
 def _t_wayback(entity, ctx):
     try:
         snap = ((W.SESSION.get(f'http://archive.org/wayback/available?url={entity.value}', timeout=8).json()
                  .get('archived_snapshots', {}) or {}).get('closest', {}))
         if snap.get('available'):
-            entity.properties['wayback_since'] = (snap.get('timestamp', '') or '')[:8]
             entity.properties['wayback_url'] = snap.get('url')
             entity.tag('archived')
     except Exception as _e:
         W.log.debug("wayback available: %s", _e)
+    # `available` da la captura mas RECIENTE: "archivado desde" sale de la primera fila del CDX
+    primera = W._get_json('Wayback CDX', 'http://web.archive.org/cdx/search/cdx', timeout=15,
+                          params={'url': entity.value, 'output': 'json', 'limit': 1, 'fl': 'timestamp'})
+    if isinstance(primera, list) and len(primera) > 1:
+        entity.properties['wayback_since'] = str(primera[1][0])[:8]
     # los subdominios salen SOLO del CDX: si falla no es "sin historial", haya snapshot o no
     rows = W._get_json('Wayback CDX', 'http://web.archive.org/cdx/search/cdx',
                        params={'url': f'*.{entity.value}', 'output': 'json', 'limit': 300,
-                               'collapse': 'urlkey', 'fl': 'original'}, timeout=15)
+                               'collapse': 'urlkey', 'fl': 'original',
+                               # sin la portada: sus URLs van primero y llenaban solas las 300
+                               'filter': '!urlkey:' + re.escape(','.join(entity.value.split('.')[::-1])) + r'\).*'},
+                       timeout=50)
+    if isinstance(rows, list) and len(rows) > 300:
+        entity.properties['wayback_partial'] = 'only the first 300 archived URLs were read: there may be more subdomains'
     seen = set()
     for fila in (rows[1:] if isinstance(rows, list) else []):
         host = (W.urlparse(fila[0] if isinstance(fila, list) else fila).hostname or '').lstrip('*.')
         if host.endswith('.' + entity.value) and host not in seen:
             seen.add(host)
             ctx.emit('subdomain', host, label='historical (wayback)')
+    W._validar_subdominios(entity, ctx.emitidas)
 
 
 @transform(input='domain', outputs=('subdomain', 'ip'), name='subdomains_ht',
@@ -210,12 +229,12 @@ def _t_subdomains_ht(entity, ctx):
     r = W.SESSION.get(f'https://api.hackertarget.com/hostsearch/?q={entity.value}', timeout=12)
     if r.status_code != 200:
         raise RuntimeError(f'HackerTarget HTTP {r.status_code}')
-    text = r.text
+    text = W._texto_plano('HackerTarget', r)
     if 'API count exceeded' in text:
         raise RuntimeError('HackerTarget: keyless quota used up (API count exceeded)')
     if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
         return   # host invalido / sin registros -> genuinamente vacio
-    for linea in text.splitlines()[:150]:
+    for linea in ctx.primeros(text.splitlines(), 150):
         if ',' not in linea:
             continue
         sub, ip = (x.strip() for x in linea.split(',', 1))
@@ -226,6 +245,7 @@ def _t_subdomains_ht(entity, ctx):
             ip_ent = ctx.store.create('ip', ip, sources={'subdomains_ht'})
             ip_ent.note_provenance('subdomains_ht', input_id=sub_ent.id)
             ctx.store.relate(sub_ent, ip_ent, 'A')
+    W._validar_subdominios(entity, ctx.emitidas)
 
 
 @transform(input='domain', outputs=('subdomain',), name='crtsh',
@@ -237,7 +257,7 @@ def _t_crtsh(entity, ctx):
     # limpio"). Un 200 con JSON vacio SI es objetivo limpio (0 emits -> 'empty').
     r = W.SESSION.get(f'https://crt.sh/?q=%.{entity.value}&output=json', timeout=12)
     if r.status_code != 200:
-        raise RuntimeError(f'crt.sh HTTP {r.status_code} (posible rate-limit/baneo)')
+        raise RuntimeError(f'crt.sh HTTP {r.status_code} (rate-limited or down)')
     if 'json' not in r.headers.get('Content-Type', '').lower():
         raise RuntimeError('crt.sh did not return JSON (error/maintenance page)')
     seen = set()
@@ -274,6 +294,8 @@ def _t_rapiddns(entity, ctx):
     if r.status_code != 200:
         raise RuntimeError(f'RapidDNS HTTP {r.status_code}')
     html_txt = r.text
+    if '<table' not in html_txt:   # la pagina normal trae la tabla aunque no haya filas
+        raise RuntimeError('RapidDNS answered with another page (challenge or notice) -- could not check')
     seen = set()
     for row in html_txt.split('<tr')[1:]:
         cells = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
@@ -290,7 +312,9 @@ def _t_rapiddns(entity, ctx):
             ip_ent.note_provenance('rapiddns', input_id=sub_ent.id)
             ctx.store.relate(sub_ent, ip_ent, 'A')
         if len(seen) >= 200:
+            entity.properties['rapiddns_shown'] = 'the first 200, there may be more'
             break
+    W._validar_subdominios(entity, ctx.emitidas)
 
 
 @transform(input='domain', outputs=('url',), name='wayback_urls',
@@ -302,12 +326,12 @@ def _t_wayback_urls(entity, ctx):
     seen = set()
     for fila in (rows[1:] if isinstance(rows, list) else []):
         u = (fila[0] if isinstance(fila, list) else fila) or ''
-        if not u or u in seen:
+        # %22, %3C, %3E: trozos de HTML mal cerrado que el rastreador tomo por enlaces
+        if not u or u in seen or re.search(r'["<>]|%(?:22|3C|3E)', u, re.I):
             continue
         seen.add(u)
+    for u in ctx.primeros(seen, 300):   # la fuente da 400 como mucho
         ctx.emit('url', u, label='historical URL')
-        if len(seen) >= 300:
-            break
 
 
 @transform(input='asn', outputs=('netblock',), name='asn_netblocks',
@@ -339,7 +363,7 @@ def _t_reverse_ip(entity, ctx):
     r = W.SESSION.get(f'https://api.hackertarget.com/reverseiplookup/?q={entity.value}', timeout=12)
     if r.status_code != 200:
         raise RuntimeError(f'HackerTarget HTTP {r.status_code}')
-    text = r.text
+    text = W._texto_plano('HackerTarget', r)
     if 'API count exceeded' in text:
         raise RuntimeError('HackerTarget: keyless quota used up (API count exceeded)')
     if text.lower().startswith('error '):   # "error invalid host"; no un host errors.x.com
@@ -399,9 +423,12 @@ def _t_geo_ip(entity, ctx):
         entity.properties['city'] = d['city']
     if d.get('country'):
         entity.properties['country'] = d['country']
+        entity.properties['country_code'] = d.get('countryCode')
         ctx.emit('country', d['country'], label='location')
     org = d.get('org') or d.get('isp')
     if org:
         ctx.emit('org', org, label='org')
     if d.get('as'):
-        ctx.emit('asn', d['as'], label='asn')
+        # solo 'AS15169': con el nombre detras no se juntaba con el mismo ASN de otra fuente
+        num, _, nombre = d['as'].partition(' ')
+        ctx.emit('asn', num, label='asn', titular=nombre)

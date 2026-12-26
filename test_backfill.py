@@ -34,9 +34,10 @@ def test_typosquat_mismo_ns_es_registro_defensivo(monkeypatch):
 
 
 def test_buckets(monkeypatch):
+    monkeypatch.setattr(ob, '_dig_lote', lambda *a, **k: {})
     class R:
         status_code = 200
-        text = ''
+        text = '<?xml version="1.0"?><ListBucketResult>'
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
     prod, _, _ = _run_one('buckets', 'org', 'ACME Corp')
     assert prod and all(p.type == 'bucket' for p in prod)
@@ -46,12 +47,26 @@ def test_buckets(monkeypatch):
 def test_buckets_403_es_privado(monkeypatch):
     """trans #10: a 403 is 'exists but private', not an open bucket -- tagged
     distinctly so the graph isn't inflated with buckets that look public."""
+    monkeypatch.setattr(ob, '_dig_lote', lambda *a, **k: {})
     class R:
         status_code = 403
-        text = ''
+        text = '<?xml version="1.0"?><Error><Code>AccessDenied</Code>'
     monkeypatch.setattr(ob.SESSION, 'get', lambda *a, **k: R())
     prod, _, _ = _run_one('buckets', 'org', 'ACME Corp')
     assert prod and all('private' in p.tags and 'public' not in p.tags for p in prod)
+
+
+def test_buckets_no_pide_una_cuenta_de_azure_sin_dns(monkeypatch):
+    pedidos = []
+
+    class R:
+        status_code = 404
+        text = ''
+    monkeypatch.setattr(ob.SESSION, 'get', lambda url, **k: pedidos.append(url) or R())
+    monkeypatch.setattr(ob, '_dig_lote', lambda ns, t: {n: ([] if n != 'acme.blob.core.windows.net' else ['1.2.3.4']) for n in ns})
+    _, e, _ = _run_one('buckets', 'org', 'ACME')
+    assert [u for u in pedidos if 'windows.net' in u] == ['https://acme.blob.core.windows.net/acme?restype=container&comp=list']
+    assert e.properties['buckets_checked'] == '10 of 10 names'
 
 
 def test_takeover(monkeypatch):

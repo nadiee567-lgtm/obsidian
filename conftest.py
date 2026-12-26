@@ -49,10 +49,10 @@ def _sin_dns_nativo():
     if mod is None:
         yield
         return
-    original = mod._dns_nativo
-    mod._dns_nativo = lambda *a, **k: {}
+    original, doh = mod._dns_nativo, mod._doh
+    mod._dns_nativo, mod._doh = lambda *a, **k: {}, lambda *a, **k: None
     yield
-    mod._dns_nativo = original
+    mod._dns_nativo, mod._doh = original, doh
 
 
 @pytest.fixture(autouse=True)

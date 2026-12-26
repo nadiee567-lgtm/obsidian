@@ -1,19 +1,22 @@
 """OBSIDIAN Web — Local OSINT & Security Framework"""
-import subprocess, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
+import subprocess, html, requests, json, os, re, threading, time, datetime, socket, hashlib, secrets
 import importlib.util, shutil, tempfile, base64, posixpath, contextlib, contextvars, collections
 import xml.etree.ElementTree as ET, ipaddress
 from urllib.parse import urlparse, urljoin, unquote
 from flask import Flask, request, jsonify, Response, stream_with_context, send_from_directory, session, redirect
 from werkzeug.exceptions import HTTPException
 
-from core.config import VERSION, HOME, HOME_INIT, CASES_DIR, STATIC_DIR, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
-from core.validacion import (_validate,
+from core.config import VERSION, HOME, HOME_INIT, CASES_DIR, SAMPLES_DIR, STATIC_DIR, PORT, WORKSPACES_DIR, VIS_FILE as _VIS
+from core.validacion import (_NOMBRES_INTERNOS, _validate,
                              _safe_target, _tool_arg_ok, _case_slug, _public_url,
                              _public_ip, _public_url_sin_dns, pin_host)
 from core.registro import get_logger
 from core.modelo import Store, Entity, valid_type, TYPES, host_tipo, normalize
 from core.transforms import REGISTRO, run_by_name, run_with_status, run_recursivo
 from core import grafo as _grafo
+from core import espejo as _espejo
+from core import alcance as _alcance
+from core import mapa as _mapa
 from core.workspaces import Manager
 from core.boveda import Vault
 from core.correlacion import correlate, risk_score, load_yaml_rules, exposure_score
@@ -105,6 +108,7 @@ _MAPLIBRE = {
     'maplibre-gl.min.js': 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js',
     'maplibre-gl.css': 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css',
     'submarine-cables.geojson': 'https://raw.githubusercontent.com/lintaojlu/submarine_cable_information/master/web/public/api/v3/cable/cable-geo.json',
+    'land-110m.geojson': 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_land.geojson',   # costas, dominio publico
     'satellite.min.js': 'https://cdn.jsdelivr.net/npm/satellite.js@5.0.0/dist/satellite.min.js',
     'xterm.js': 'https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js',
     'xterm.css': 'https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css',
@@ -325,7 +329,7 @@ def _soltar_caso(_exc=None):
 # Allowlist CERRADA de lo que la UI carga de fuera (verificado en Chromium real: con
 # connect-src 'self' a secas el mapa salia negro -- tiles y worker bloqueados -- y
 # Live TV / webcams no podian embeberse). Nada de comodin https: en connect/frame.
-_CSP_TILES  = "https://server.arcgisonline.com https://tilecache.rainviewer.com"
+_CSP_TILES  = "https://tilecache.rainviewer.com"   # el mapa base pasa por /api/v2/map/tile
 _CSP_FRAMES = "https://www.youtube.com https://www.youtube-nocookie.com https://webcams.windy.com"
 _CSP = ("default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
@@ -511,11 +515,14 @@ def run_tool(argv, timeout=25, stdin=None, discard_stderr=False):
     try:
         stderr = subprocess.DEVNULL if discard_stderr else subprocess.STDOUT
         r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=stderr, text=True,
-                           timeout=timeout, cwd=HOME, env={**os.environ, 'HOME': HOME},
+                           timeout=timeout, cwd=HOME, env={**os.environ, 'HOME': HOME, 'PYTHONUNBUFFERED': '1'},
                            input=stdin)
         return (r.stdout or '').strip() or '(no output)'
-    except subprocess.TimeoutExpired:
-        return f'[Timeout {timeout}s]'
+    except subprocess.TimeoutExpired as e:   # con lo que ya habia impreso: un sherlock cortado traia hallazgos
+        parcial = e.stdout or ''
+        if isinstance(parcial, bytes):
+            parcial = parcial.decode('utf-8', 'replace')
+        return f'[Timeout {timeout}s]\n{parcial.strip()}'.strip()
     except FileNotFoundError:
         return f'[Error: {argv[0] if argv else "?"} not found]'
     except Exception as e:
@@ -527,10 +534,42 @@ def _check_tool(out):
     head = (out or '')[:400]
     if head.startswith(('[Timeout', '[Error:')) or "can't open file" in head \
             or 'Traceback (most recent call last)' in head:
-        raise RuntimeError(f'tool failed -- did NOT run properly: {head[:200]}')
+        head = head.splitlines()[0] if head.startswith('[Timeout') else head[:200]
+        raise RuntimeError(f'tool failed -- did NOT run properly: {head}')
     return out
 
 _FETCH_MAX = 25 * 2**20
+
+_CHARSETS = re.compile(rb"""<meta[^>]{0,200}?charset\s*=\s*["']?\s*(utf-?8|iso-8859-\d+|windows-125\d|shift_jis|euc-(?:jp|kr)|
+                           gbk|gb2312|gb18030|big5|koi8-[ru])\b""", re.I | re.X)
+
+def _letras(r):
+    """Without a charset header, requests reads any page as Latin-1 ('MÃ©xico'). Do what a
+    browser does: the page's <meta charset>, else UTF-8, else Windows-1252."""
+    if 'charset' in r.headers.get('content-type', '').lower():
+        return
+    m = _CHARSETS.search(r._content[:4096])
+    if m:
+        r.encoding = m.group(1).decode()
+        return
+    try:
+        r._content.decode('utf-8')
+        r.encoding = 'utf-8'
+    except UnicodeDecodeError:
+        r.encoding = 'cp1252'
+
+
+def _ips_de(host):
+    """Las IPs de un host, para las exclusiones por IP del alcance. Por Tor/proxy no se pregunta (fuga DNS)."""
+    if SESSION.proxies:
+        return []
+    try:
+        return sorted({x[4][0] for x in socket.getaddrinfo(host, None)})
+    except OSError:   # no resuelve: tampoco habra a quien contactar
+        return []
+
+_alcance.resolver = _ips_de
+
 
 def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, headers=None, method='GET'):
     """GET that closes SSRF: validates that EVERY hop points to a public IP. It
@@ -541,9 +580,17 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, head
     the connection is PINNED to that public IP, so DNS can't swap in a private IP
     between the check and the socket connect (TOCTOU). The URL is unchanged, so TLS
     SNI and certificate verification still use the real hostname."""
-    if '://' not in url:
-        url = 'https://' + url
+    if '://' not in url:   # un host a secas: los sitios viejos solo tienen http
+        resto = dict(timeout=timeout, stream=stream, max_redirs=max_redirs, verify=verify, headers=headers, method=method)
+        try:
+            return _fetch_seguro('https://' + url, **resto)
+        except requests.ConnectionError as _e:
+            try:
+                return _fetch_seguro('http://' + url, **resto)
+            except requests.RequestException:
+                raise _e from None
     for _ in range(max_redirs + 1):
+        _alcance.exigir_url(url)   # tambien cada redireccion
         p = urlparse(url)
         port = p.port or (443 if p.scheme == 'https' else 80)
         if SESSION.proxies:
@@ -552,6 +599,8 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, head
                 raise ValueError('URL blocked (SSRF): internal/private network or disallowed scheme')
             fijar = contextlib.nullcontext()
         else:
+            if _sin_dns(p.hostname):
+                raise requests.ConnectionError(f'{p.hostname} does not resolve (no such name in DNS)')
             ip = _public_ip(url)
             if ip is None:
                 raise ValueError('URL blocked (SSRF): internal/private network or disallowed scheme')
@@ -574,6 +623,7 @@ def _fetch_seguro(url, timeout=10, stream=False, max_redirs=3, verify=True, head
                         r.close()
                         raise ValueError(f'response too large (> {_FETCH_MAX // 2**20} MB)')
             r._content = datos
+            _letras(r)
         return r
     raise ValueError('Too many redirects')
 
@@ -918,6 +968,16 @@ def api_status():
 
 
 
+def _texto_plano(nombre, r):
+    """r.text of a source that answers in plain text. A 200 with an HTML page (notice, challenge,
+    moved feed) is not an empty list: taking it as one marked everything as clean."""
+    if r.text.lstrip('\ufeff \r\n\t').startswith('<'):
+        raise RuntimeError(f'{nombre} answered with a web page instead of data -- could not check')
+    return r.text
+
+
+_CLAVES_ERROR = {'error', 'errors', 'message', 'msg', 'detail', 'details', 'reason', 'status', 'code', 'success', 'ok'}
+
 def _get_json(fuente, url, **kw):
     """GET -> JSON donde todo lo que no sea 200 LANZA (H4). El error de red sube sin la
     URL: en varias APIs la key va en el query y acabaria en el log y en la UI."""
@@ -927,7 +987,12 @@ def _get_json(fuente, url, **kw):
         raise RuntimeError(f'{fuente}: {type(_e).__name__} -- could not check') from None
     if r.status_code != 200:
         raise RuntimeError(f'{fuente} HTTP {r.status_code} -- could not check')
-    return r.json()
+    d = r.json()
+    # 200 con solo un mensaje de error dentro. "No encontrado" si es respuesta. Sin citar el mensaje: puede traer la key
+    if (isinstance(d, dict) and (d.get('error') or d.get('errors')) and not set(d) - _CLAVES_ERROR
+            and not re.search(r'not.?found|unknown|unable to geocode|no.(?:results?|records?|data|matches)', str(d), re.I)):
+        raise RuntimeError(f'{fuente} answered 200 with an error message -- could not check')
+    return d
 
 
 def _fetch_ok(url, **kw):
@@ -954,10 +1019,14 @@ def _playwright_proxy():
 def _playwright_guard(pagina):
     """Cada peticion del navegador (redirects, subrecursos, JS) pasa el guard SSRF:
     antes solo se validaba la URL inicial y un redirect llevaba a 169.254.169.254."""
+    alcance = _alcance.vigente()
     def _filtro(route):
         url = route.request.url
         ok = url.startswith(('data:', 'blob:', 'about:')) or (
             _public_url_sin_dns(url) if SESSION.proxies else _public_url(url))
+        # lo que la pagina incrusta (CDN, fuentes) lo carga cualquier visita; NAVEGAR fuera del alcance, no
+        if ok and alcance and route.request.is_navigation_request():
+            ok = not _alcance.decidir(alcance, _alcance.objetivo('url', url))
         route.continue_() if ok else route.abort()
     pagina.route('**/*', _filtro)
 
@@ -1035,6 +1104,28 @@ def _pastes_github(entity):
         entity.tag('github-mentioned')
 
 
+def _doh(name, rtype):
+    """Lo mismo que _dig por HTTPS (Cloudflare) -> rdata, o None si tampoco contesta. Para cuando
+    el DNS de esta red se calla: hay routers y resolvedores con DNSSEC que nunca contestan
+    "no existe" y cada nombre costaba el timeout entero. Va por SESSION: respeta Tor/proxy."""
+    if _OPSEC.get('killswitch') and not SESSION.proxies:
+        return None
+    try:
+        d = SESSION.get('https://cloudflare-dns.com/dns-query', params={'name': name, 'type': rtype},
+                        headers={'Accept': 'application/dns-json'}, timeout=6).json()
+    except (requests.RequestException, ValueError):
+        return None
+    if d.get('Status') not in (0, 3):   # 3 = no existe
+        return None
+    quiero = _DNS_NUM.get(rtype)
+    return [a['data'] for a in d.get('Answer') or [] if quiero is None or a.get('type') == quiero]
+
+
+_DNS_NUM = {'A': 1, 'NS': 2, 'CNAME': 5, 'SOA': 6, 'PTR': 12, 'MX': 15, 'TXT': 16, 'AAAA': 28, 'SRV': 33, 'CAA': 257}
+
+
+_DNS_MUDO = {'hasta': 0.0}   # el DNS local se callo y HTTPS si contesto: no esperarlo tanto un rato
+
 def _dig(name, rtype, timeout=10):
     """rdata de los registros `rtype` de `name`; [] = el DNS contesto que no hay
     (NOERROR/NXDOMAIN). Todo lo demas LANZA. Sin `+short` a proposito: con SERVFAIL
@@ -1043,7 +1134,12 @@ def _dig(name, rtype, timeout=10):
     # la forma con '_'->'x' (sigue rechazando '-' inicial / metacaracteres / espacios)
     if not _validate(name.replace('_', 'x'), 'domain'):
         raise ValueError(f'invalid domain: {name!r}')
-    out = _check_tool(run_tool(['dig', name, rtype, '+noall', '+comments', '+answer'], timeout=timeout))
+    n = '1' if time.time() < _DNS_MUDO['hasta'] else '2'
+    out = run_tool(['dig', name, rtype, f'+time={n}', f'+tries={n}', '+noall', '+comments', '+answer'], timeout=timeout)
+    if out.startswith('[Timeout') and (rr := _doh(name, rtype)) is not None:
+        _DNS_MUDO['hasta'] = time.time() + 300
+        return rr
+    _check_tool(out)
     datos = []
     for l in out.splitlines():
         l = l.strip()
@@ -1055,7 +1151,11 @@ def _dig(name, rtype, timeout=10):
         datos.append(m.group(2) if m else l)
     st = re.search(r'->>HEADER<<-.*?status: (\w+)', out)
     if (st.group(1) not in ('NOERROR', 'NXDOMAIN')) if st else not datos:
-        raise RuntimeError(f'dig {rtype} {name}: {st.group(1) if st else "DNS did not answer"} -- could not check')
+        rr = _doh(name, rtype) if not st else None   # se callo (SERVFAIL si es respuesta: no se tapa)
+        if rr is None:
+            raise RuntimeError(f'dig {rtype} {name}: {st.group(1) if st else "DNS did not answer"} -- could not check')
+        _DNS_MUDO['hasta'] = time.time() + 300
+        return rr
     return datos
 
 
@@ -1075,6 +1175,16 @@ def _dig_lote(nombres, rtype, workers=20):
     nombres = list(nombres)
     ok = _dns_nativo(nombres, rtype)
     faltan = [n for n in nombres if n not in ok]
+    if faltan and not _bloqueo_directo('dig'):   # antes que un dig por nombre: ese tambien esperaria al que se calla
+        validos = [n for n in faltan if _validate(n.replace('_', 'x'), 'domain')]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for i in range(0, len(validos), workers):
+                tanda = validos[i:i + workers]
+                hay = {n: rr for n, rr in zip(tanda, pool.map(lambda n: _doh(n, rtype), tanda)) if rr is not None}
+                if not hay:
+                    break   # tampoco hay salida por HTTPS: no se espera el timeout de los demas
+                ok.update(hay)
+        faltan = [n for n in faltan if n not in ok]
     if ok and len(nombres) > _DNS_LOTE_MAX:
         # lote grande: ya se reintento 3 veces por UDP; un dig por cada uno costaba mas que todo
         # el lote. Quedan sin veredicto, no como "no existe"
@@ -1120,7 +1230,8 @@ def _validar_subdominios(semilla, subs, tope=1500):
     el comodin 'wildcard'. Antes 994 de 1047 entidades de un recon eran nombres
     historicos sin validar (muestra de 60: ninguno existia). Por el resolver, nunca
     contra el servidor del objetivo. Con Tor/proxy no se hace (dig saldria directo)."""
-    subs = [e for e in subs if e.type == 'subdomain' and 'resolves' not in e.properties][:tope]
+    subs = [e for e in subs if e.type == 'subdomain' and 'resolves' not in e.properties
+            and 'wildcard' not in e.tags][:tope]
     if not subs or _bloqueo_directo('dig'):
         return
     try:
@@ -1145,7 +1256,9 @@ def _validar_subdominios(semilla, subs, tope=1500):
         e.properties['resolves'] = True
         e.properties['a'] = ips[:4]
         vivos += 1
-    semilla.properties['subdomains_alive'] = f'{vivos} of {len(subs)} resolve'
+    # varias fuentes por recon: cada una suma los suyos (los ya revisados no vuelven a contar)
+    v0, n0 = map(int, re.findall(r'\d+', semilla.properties.get('subdomains_alive', '0 of 0'))[:2])
+    semilla.properties['subdomains_alive'] = f'{v0 + vivos} of {n0 + len(subs)} resolve'
 
 
 _comodin_cache: dict = {}
@@ -1209,11 +1322,36 @@ def _nxdomain(host):
     eso sigue siendo error (H4)."""
     if SESSION.proxies:   # anonimo: preguntar al DNS local filtraria el objetivo
         return False
+    if _which('dig'):   # el resolver del sistema tardaba 30 s por nombre muerto con un DNS que se calla
+        try:
+            if _dig(host, 'A') or _dig(host, 'AAAA'):
+                return False
+            with contextlib.suppress(OSError), open('/etc/hosts', encoding='utf-8', errors='replace') as f:
+                return host.lower() not in f.read().lower().split()   # nombres de laboratorio
+            return True
+        except Exception as _e:
+            log.debug('nxdomain %s: %s', host, _e)
+            return False   # no se pudo preguntar: no es "no existe"
     try:
         socket.getaddrinfo(host, None)
         return False
     except socket.gaierror as e:
         return e.errno in (socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', -5))
+
+
+_SIN_DNS = {}   # host -> hora: el resolver del sistema tarda 30 s o mas en cada nombre muerto
+
+def _sin_dns(host):
+    """_nxdomain with a 5 minute memory, for fetches. IP literals always 'exist'."""
+    # los nombres internos no se preguntan: con el DNS callado irian a parar a Cloudflare
+    if not host or ':' in host or re.fullmatch(r'[\d.]+', host) or host.endswith(_NOMBRES_INTERNOS):
+        return False
+    if time.time() - _SIN_DNS.get(host, 0) < 300:
+        return True
+    if _nxdomain(host):
+        _SIN_DNS[host] = time.time()
+        return True
+    return False
 
 
 def _muerto(entity):
@@ -1241,7 +1379,10 @@ def _screenshot(entity):
         navegador = p.chromium.launch(headless=True, proxy=_playwright_proxy())
         pagina = navegador.new_page(viewport={'width': 1280, 'height': 800})
         _playwright_guard(pagina)
-        pagina.goto('https://' + entity.value, timeout=15000, wait_until='domcontentloaded')
+        try:
+            pagina.goto('https://' + entity.value, timeout=15000, wait_until='domcontentloaded')
+        except Exception:   # sin https: los sitios viejos solo tienen http
+            pagina.goto('http://' + entity.value, timeout=15000, wait_until='domcontentloaded')
         pagina.screenshot(path=os.path.join(shots, archivo))
         navegador.close()
     entity.properties['screenshot'] = '/static/screenshots/' + archivo
@@ -1256,7 +1397,9 @@ def _nuclei(entity):
     if not _which('nuclei'):
         raise RuntimeError('nuclei not installed -- NOT scanned, this is NOT "no vulnerabilities"')
     out = run_tool(['nuclei', '-u', 'https://' + entity.value, '-jsonl', '-silent',
-                    '-severity', 'medium,high,critical', '-timeout', '5'], timeout=150)
+                    '-severity', 'medium,high,critical', '-timeout', '5',
+                    # con alcance, sin seguir redirecciones: nuclei iria solo a hosts no autorizados
+                    *(['-dr'] if _alcance.vigente() else [])], timeout=150)
     _check_tool(out)
     found = []
     for linea in out.splitlines():
@@ -1287,7 +1430,7 @@ def _http_probe(entity):
     try:
         m = re.search(r'<title[^>]*>(.*?)</title>', r.text[:8000], re.I | re.S)
         if m:
-            entity.properties['http_title'] = re.sub(r'\s+', ' ', m.group(1)).strip()[:120]
+            entity.properties['http_title'] = re.sub(r'\s+', ' ', html.unescape(m.group(1))).strip()[:120]
     except Exception:
         pass
     if str(r.url).rstrip('/') not in (f'https://{entity.value}', f'http://{entity.value}'):
@@ -1312,17 +1455,19 @@ def _tech_detect(entity):
     for cab in ('Server', 'X-Powered-By'):
         v = r.headers.get(cab)
         if v:
-            techs.add(v.split('/')[0].strip())
+            # con la version: sin ella no se sabe que CVE le tocan ni si sigue con soporte
+            techs.add(' '.join(_tec_version(v)).strip() if _tec_version(v)[1] else v.split('/')[0].strip())
     try:
         m = re.search(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)', r.text[:10000], re.I)
         if m:
-            techs.add(m.group(1).split()[0])
+            nombre, ver = _tec_version(m.group(1))
+            techs.add(f'{nombre} {ver}' if ver else nombre.split()[0])
     except Exception:
         pass
     cuerpo = r.text[:20000].lower()
     for pista, name in [('wp-content', 'WordPress'), ('/_next/', 'Next.js'), ('drupal', 'Drupal'),
                           ('joomla', 'Joomla'), ('cf-ray', 'Cloudflare'), ('x-shopify', 'Shopify')]:
-        if pista in cuerpo:
+        if pista in cuerpo and not any(t.lower().startswith(name.lower()) for t in techs):
             techs.add(name)
     return {t for t in techs if t and len(t) < 40}
 
@@ -1341,16 +1486,17 @@ def _cvss_severity(cve):
 
 _NVD_CACHE: dict = {}      # keyword -> (ts, vulnerabilities list)
 _NVD_TTL = 3600
-_NVD_PAGE = 200
+_NVD_PAGE = 2000   # el maximo de NVD; con 200, nginx (535) perdia los de 2021 sin avisar
+_NVD_TOTAL: dict = {}      # keyword -> cuantos tiene NVD, para saber si se vieron todos
 _nvd_lock = threading.Lock()
 
-def _nvd_cves(keyword):
+def _nvd_cves(keyword, filtro='keywordSearch'):
     """NVD keyword search with a 1h TTL cache (trans #8): several `tech` entities (or
     a re-run) reuse results instead of each hitting NVD's keyless 5-req/30s limit,
     which was silently emptying results. A source failure (rate-limited / non-200)
     raises -> the runner marks it 'error', not 'clean'. Only successes are cached.
-    Newest first. shortcut: solo los ultimos _NVD_PAGE CVEs, paginar todo si se
-    necesita el historico (cada pagina cuesta 1 de las 5 peticiones/30s)."""
+    Newest first. shortcut: solo los ultimos _NVD_PAGE CVEs (_NVD_TOTAL dice cuantos
+    hay), paginar todo si hace falta mas (cada pagina cuesta 1 de las 5 peticiones/30s)."""
     now = time.time()
     with _nvd_lock:
         hit = _NVD_CACHE.get(keyword)
@@ -1359,8 +1505,8 @@ def _nvd_cves(keyword):
     def _pagina(inicio):
         # 'http_server' (nombre CPE) no aparece asi en las descripciones que busca NVD
         return _get_json('NVD', 'https://services.nvd.nist.gov/rest/json/cves/2.0',
-                         params={'keywordSearch': keyword.replace('_', ' '),
-                                 'resultsPerPage': _NVD_PAGE, 'startIndex': inicio}, timeout=20)
+                         params={filtro: keyword.replace('_', ' ') if filtro == 'keywordSearch' else keyword,
+                                 'resultsPerPage': _NVD_PAGE, 'startIndex': inicio}, timeout=40)
     d = _pagina(0)
     total = d.get('totalResults') or 0
     if total > _NVD_PAGE:   # NVD ordena del mas viejo al mas nuevo: los recientes van al final
@@ -1368,22 +1514,72 @@ def _nvd_cves(keyword):
     vulns = d.get('vulnerabilities', [])[::-1]
     with _nvd_lock:
         _NVD_CACHE[keyword] = (now, vulns)
+        _NVD_TOTAL[keyword] = total
     return vulns
 
-def _cpe_matches(configurations, kw):
+
+def _nvd_de_version(kw, ver, vulns):
+    """Extra CVEs of kw+ver when the keyword search did not fit (php: 13,000). NVD can
+    filter by version, but it needs the vendor and skips some ranges (tested: it misses
+    CVE-2021-23017 for nginx 1.18.0), so it only ADDS to what was already downloaded."""
+    quien = collections.Counter(
+        (p[2], p[3], p[4]) for v in vulns for c in (v.get('cve') or {}).get('configurations') or []
+        for n in c.get('nodes') or [] for m in n.get('cpeMatch') or []
+        if len(p := (m.get('criteria') or '').lower().split(':')) > 4 and p[4] == kw.lower().replace(' ', '_'))
+    if not quien:
+        return []
+    return _nvd_cves(':'.join(('cpe:2.3',) + quien.most_common(1)[0][0] + (ver,)), 'virtualMatchString')
+
+# producto + version escritos juntos ('nginx 1.18.0', 'Apache/2.4.41 (Ubuntu)')
+_TEC_VERSION = re.compile(r'^(.*?[A-Za-z].*?)[\s/]+v?(\d+(?:\.\d+)*(?:p\d+|[a-z])?)(?=[\s(,;]|$)')
+
+def _tec_version(texto):
+    """('nginx', '1.18.0') from 'nginx/1.18.0'; ('nginx', '') when there is no version."""
+    texto = (texto or '').strip()
+    m = _TEC_VERSION.match(texto)
+    return (m.group(1).strip(), m.group(2)) if m else (texto, '')
+
+
+def _clave_version(v):
+    """Sortable key: 1.18 == 1.18.0, 8.2p1 == 8.2 (NVD keeps the patch elsewhere), 1.1.1 < 1.1.1k.
+    shortcut: a beta/rc sorts after its release, only matters on the exact boundary."""
+    k = [(1, int(x)) if x.isdigit() else (0, x)
+         for x in re.findall(r'\d+|[a-z]+', re.sub(r'p\d+$', '', str(v).lower()))]
+    while k and k[-1] == (1, 0):
+        k.pop()
+    return k
+
+
+def _version_afectada(m, ver):
+    """Does this cpeMatch cover version `ver`? '*' without limits = every version."""
+    if m.get('vulnerable') is False:
+        return False
+    partes = (m.get('criteria') or '').split(':')
+    exacta = partes[5] if len(partes) > 5 else '*'
+    v = _clave_version(ver)
+    if exacta != '*':
+        return exacta != '-' and _clave_version(exacta) == v
+    return not any((lim := m.get(campo)) and falla(v, _clave_version(lim)) for campo, falla in (
+        ('versionStartIncluding', lambda a, b: a < b), ('versionStartExcluding', lambda a, b: a <= b),
+        ('versionEndIncluding', lambda a, b: a > b), ('versionEndExcluding', lambda a, b: a >= b)))
+
+
+def _cpe_matches(configurations, kw, ver=''):
     """True if `kw` is the vendor or product of any CPE in the config (trans #8).
     Parses the CPE structure (cpe:2.3:part:vendor:product:version:...) and matches
     those two fields exactly, instead of substring-searching a json.dumps blob --
     which also matched version fields and JSON keys (false positives). A multi-word
-    kw ('f5 nginx', from a CPE) matches if every word is in vendor+product. Never raises."""
+    kw ('f5 nginx', from a CPE) matches if every word is in vendor+product. With `ver`
+    the PRODUCT must match (not just the vendor) and the range must cover it. Never raises."""
     kw = (kw or '').lower()
     palabras = set(re.split(r'[\s_]+', kw.strip()))
     for conf in configurations or []:
         for node in (conf.get('nodes') or []):
             for m in (node.get('cpeMatch') or []):
                 parts = (m.get('criteria') or '').lower().split(':')
-                if len(parts) > 4 and (kw in (parts[3], parts[4]) or (
-                        len(palabras) > 1 and palabras <= set(f'{parts[3]}_{parts[4]}'.split('_')))):
+                if len(parts) > 4 and (kw in ((parts[4],) if ver else (parts[3], parts[4])) or (
+                        len(palabras) > 1 and palabras <= set(f'{parts[3]}_{parts[4]}'.split('_')))) and (
+                        not ver or _version_afectada(m, ver)):
                     return True
     return False
 
@@ -1511,8 +1707,10 @@ def _tor_disponible():
 
 def _fetch_tor(url, timeout=25):
     """GET over Tor (socks5h resolves .onion through Tor itself)."""
-    return SESSION.get(url, proxies={'http': TOR_PROXY, 'https': TOR_PROXY},
-                       timeout=timeout, headers={'User-Agent': 'Mozilla/5.0'})
+    r = SESSION.get(url, proxies={'http': TOR_PROXY, 'https': TOR_PROXY},
+                    timeout=timeout, headers={'User-Agent': 'Mozilla/5.0'})
+    _letras(r)
+    return r
 
 
 _TG_SESSION = os.path.join(HOME, '.obsidian', 'telegram.session')
@@ -1680,7 +1878,7 @@ def _load_blocklist():
             r = SESSION.get(url, timeout=15)
             if r.status_code != 200:
                 raise RuntimeError(f'HTTP {r.status_code}')
-            for linea in r.text.splitlines():
+            for linea in _texto_plano(source, r).splitlines():
                 linea = linea.split(';', 1)[0].split('#', 1)[0].strip()   # Spamhaus usa ';'
                 if not linea:
                     continue
@@ -1767,13 +1965,19 @@ def _delta_semilla(e, snap):
     d = Entity.from_dict(e.to_dict())
     d.tags = set(e.tags) - set(snap.get('tags') or ())
     viejas = snap.get('properties') or {}
-    d.properties = {k: v for k, v in e.properties.items() if k == 'explorado' or viejas.get(k) != v}
+    d.properties = {k: v for k, v in e.properties.items() if k in ('explorado', 'fallaron') or viejas.get(k) != v}
     prov = snap.get('provenance') or []
     d.provenance = [x for x in e.provenance if x not in prov]
     return d
 
 
-def _correr_aislado(seed, fn, etiqueta=None):
+def _al_dia(ws, store):
+    """El alcance vigente es el del disco: la CLI pudo cambiarlo con el caso abierto aqui."""
+    if ws and _gestor.exists(ws):
+        _gestor.alcance(ws, store)
+
+
+def _correr_aislado(seed, fn, etiqueta=None, motivo=''):
     """Corre fn(store_local, seed_local) -- la parte de RED -- fuera de _almacen_lock, en
     un Store aislado, y luego mezcla en el caso que estaba activo al empezar. Antes se
     retenia el lock durante la red: una fuente colgada congelaba toda la app.
@@ -1786,8 +1990,12 @@ def _correr_aislado(seed, fn, etiqueta=None):
         if viva is not None:   # copia: el transform ve las properties ya conocidas
             snap = viva.to_dict()
             seed = Entity.from_dict(snap)
+        else:
+            seed = Store().sembrar(seed.type, seed.value)   # la tecleo el analista: queda dicho
         borradas_antes = set(store._borradas)
-    local = Store()
+        _al_dia(ws, store)
+        local = store.aislado()
+    local.saltar_alcance = motivo   # solo esta corrida
     out = fn(local, local.add(seed))
     with _almacen_lock:
         # lo que el analista borro MIENTRAS corria la red no resucita al mezclar
@@ -1809,12 +2017,13 @@ def _correr_aislado(seed, fn, etiqueta=None):
     return store, ws, out
 
 
-def _run_transform_internal(type, value, name, deshacible=True):
+def _run_transform_internal(type, value, name, deshacible=True, motivo=''):
     """Runs a transform and persists (autosave). Shared by /run and the monitor.
     Raises ValueError/KeyError on bad input/unknown transform; a FAILURE of the
     source itself (timeout, ban, 500) does NOT raise -- it comes back as
     status='error' so the UI can tell 'source failed' from 'clean target'.
-    Returns (produced, status, error), status = 'ok' | 'error' | 'empty'."""
+    `motivo`: the analyst's reason to run it out of the case scope (it is logged).
+    Returns (produced, status, error), status = 'ok' | 'error' | 'empty' | 'blocked'."""
     if not valid_type(type):
         raise ValueError('invalid entity type')
     seed = Entity(type, (value or '').strip())
@@ -1825,10 +2034,10 @@ def _run_transform_internal(type, value, name, deshacible=True):
         raise KeyError(f'transform not registered: {name}')
     with _red_de(_ws()):
         _opsec_guard()   # kill-switch: fail CLOSED if anonymity can't be verified
-        return _correr_transform(tr, seed, name, value, deshacible)
+        return _correr_transform(tr, seed, name, value, deshacible, motivo)
 
 
-def _correr_transform(tr, seed, name, value, deshacible):
+def _correr_transform(tr, seed, name, value, deshacible, motivo=''):
     if _PROXIES['pool']:
         _rotate_proxy()
     _request_hygiene()
@@ -1838,16 +2047,72 @@ def _correr_transform(tr, seed, name, value, deshacible):
     def _uno(loc, sd):
         res['r'] = run_with_status(tr, sd, loc)
         return res['r'][0]
-    store, ws, _ = _correr_aislado(seed, _uno, f'{name} · {value[:60]}' if deshacible else None)
+    store, ws, _ = _correr_aislado(seed, _uno, f'{name} · {value[:60]}' if deshacible else None, motivo)
     produced, status, error = res['r']
     with _almacen_lock:
         if ws:
             try:
                 _gestor.save(ws, store)
-                _gestor.record(ws, name, value, len(produced))
+                if status != 'blocked':
+                    _gestor.record(ws, name, value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
     return produced, status, error
+
+def _motivo(d):
+    """Por que el analista se salta el alcance ('' = no se lo salta). Va a la bitacora."""
+    return str(d.get('out_of_scope_reason') or '').strip()[:300]
+
+
+def _tocar(herramienta, blanco, que, d):
+    """Para lo que contacta a un objetivo SIN ser un transform (repetidor, herramientas del host).
+    Devuelve (fila, None) o (None, respuesta 403). Quien llama cierra la fila y guarda."""
+    with _almacen_lock:
+        store, ws = _st(), _ws()
+        _al_dia(ws, store)
+        tmp = store.aislado()
+    tmp.saltar_alcance = _motivo(d)
+    fila, motivo = _alcance.permiso(tmp, herramienta, blanco, que)
+    if motivo:
+        _guardar_bitacora(ws, store)
+        return None, (jsonify({'error': f'out of scope: {motivo}', 'status': 'blocked'}), 403)
+    return fila, None
+
+
+def _guardar_bitacora(ws, store):
+    if ws:
+        with _almacen_lock:
+            try:
+                _gestor.save(ws, store)
+            except Exception as _e:
+                log.warning("autosave failed: %s", _e)
+
+
+@app.route('/api/v2/scope', methods=['GET', 'POST'])
+def api_v2_scope():
+    """Alcance autorizado del caso. POST {in: [...], out: [...]} lo cambia (las dos vacias = quitarlo).
+    GET: alcance, activos frente a el (con lo que el Espejo dice de cada uno) y la bitacora."""
+    ws, store = _ws(), _st()
+    if not ws:
+        return _error('open or create a workspace first: the scope belongs to a case', 400)
+    with _almacen_lock:
+        if request.method == 'POST':
+            d = request.json or {}
+            listas = [d.get('in') or [], d.get('out') or []]
+            if not all(isinstance(x, list) and len(x) <= 5000 and all(isinstance(i, str) for i in x) for x in listas):
+                return _error('in/out: lists of text', 400)
+            try:
+                _gestor.alcance(ws, store, *listas)
+            except ValueError as e:
+                return _error(str(e), 400)
+        else:
+            _al_dia(ws, store)
+        _guardar_bitacora(ws, store)
+        contactos = _gestor.contactos(ws)
+        rev = _alcance.revision(store, _espejo.espejo(store, REGISTRO), contactos) if store.alcance else None
+    return jsonify({'scope': store.alcance, 'review': rev, 'total_contacts': len(contactos),
+                    'contacts': contactos[::-1][:200]})
+
 
 @app.route('/api/v2/run', methods=['POST'])
 def api_v2_run():
@@ -1855,7 +2120,7 @@ def api_v2_run():
     d = request.json or {}
     try:
         produced, status, error = _run_transform_internal(
-            d.get('type', ''), d.get('value', ''), d.get('transform', ''))
+            d.get('type', ''), d.get('value', ''), d.get('transform', ''), motivo=_motivo(d))
     except (KeyError, ValueError) as e:
         return _error(str(e), 400)
     return jsonify({'produced': [e.to_dict() for e in produced],
@@ -1884,7 +2149,11 @@ def api_v2_scratch():
         return _error(str(e), 400)
     if not seed.well_formed() or seed.value.startswith('-'):
         return _error(f'malformed value for {tp}', 400)
-    tmp = Store()
+    with _almacen_lock:
+        caso, ws = _st(), _ws()
+        _al_dia(ws, caso)
+        tmp = caso.aislado()   # no guarda resultados, pero lo que toca SI queda en la bitacora
+    tmp.saltar_alcance = _motivo(d)
     seed = tmp.add(seed)
     tr = REGISTRO.by_name(d.get('transform', ''))
     if tr is None:
@@ -1895,6 +2164,8 @@ def api_v2_scratch():
         return _error(str(e), 400)
     # status/error: la vista Tools mostraba una fuente caida como "nada nuevo"
     produced, status, error = run_with_status(tr, seed, tmp)
+    if _alcance.contacta(tr):
+        _guardar_bitacora(ws, caso)
     return jsonify({'seed': seed.to_dict(), 'status': status, 'error': error,
                     'produced': [e.to_dict() for e in produced]})
 
@@ -1959,7 +2230,39 @@ def api_v2_distro_run():
     cat = _TOOLSETS.get((d.get('distro', '') or '').lower())
     if cat is None:
         return _error('unknown toolset', 404)
-    return jsonify(_host_tool_run(cat, d.get('tool', ''), d.get('arg', '')))
+    tool, arg = str(d.get('tool', '')), str(d.get('arg', ''))
+    filas = []
+    for blanco, que in _blancos(arg):
+        fila, err = _tocar(f'{d.get("distro", "").lower()}:{tool}', blanco, que, d)
+        if err:
+            for f in filas:   # no se corre nada
+                _alcance.cerrar(f, 'not run')
+            _guardar_bitacora(_ws(), _st())
+            return err
+        filas.append(fila)
+    r = _host_tool_run(cat, tool, arg)
+    for f in filas:
+        _alcance.cerrar(f, 'error' if r.get('error') else 'ok')
+    if filas:
+        _guardar_bitacora(_ws(), _st())
+    return jsonify(r)
+
+
+def _blancos(arg):
+    """Los hosts, IPs y redes que hay en el argumento de una herramienta. Un archivo de muestras no
+    es un objetivo aunque 'mal.exe' tenga forma de dominio."""
+    r = []
+    for x in arg.replace(',', ' ').split():
+        if os.path.exists(os.path.join(SAMPLES_DIR, x)):
+            continue
+        host = x if '://' in x or re.fullmatch(r'[\d./:a-fA-F]+/\d+', x) else x.split('/')[0]
+        try:
+            limpia = _alcance.entrada(re.sub(r'^(\w+://[^/?#]+).*', r'\1', re.sub(r':\d+(?=/|$)', '', host)))
+        except ValueError:
+            continue
+        redes = _alcance._redes(limpia)
+        r += [(limpia, red) for red in redes] or [(limpia, limpia)]
+    return r
 
 def _status_data():
     """Collects system health (touches disk/processes)."""
@@ -1983,13 +2286,17 @@ def _status_data():
         keys = _boveda.servicios()
     except Exception:
         keys = []
+    try:
+        modelo = ia.installed_model(ia.MODELO)
+    except RuntimeError:   # Ollama sin ningun modelo: el estado no se cae por eso
+        modelo = ''
     return {
         'version': VERSION,
         'generado': datetime.datetime.now().strftime('%Y-%m-%d %H:%M'),
         'transforms': {'total': total, 'por_tipo': por_tipo, 'con_key': sorted(set(con_key))},
         'herramientas': herramientas,
         'keys': keys,
-        'ia': {'available': ia.available(), 'modelo': ia.MODELO},
+        'ia': {'available': ia.available(), 'modelo': modelo},
         'workspaces': len(_gestor.list_ws()),
         'monitor': bool(_monitor and _monitor.active),
         'ntfy': bool(_ntfy_topic()),
@@ -2097,6 +2404,7 @@ def api_v2_recon():
         return err
     with _almacen_lock:   # caso fijado al inicio: si abren otro a media corrida no se pierde
         store, ws = _st(), _ws()
+        _al_dia(ws, store)
     errores = {}
     def _prog(name, n, hechas, total, status, error):
         if status == 'error':
@@ -2111,7 +2419,8 @@ def api_v2_recon():
         return _error(str(e), 409)
     _guardar_recon(ws, store, 'recon', inicio, p['value'])
     return jsonify({'results': r['results'], 'errors': errores, 'saltos': r['saltos'],
-                    'agotado': r['agotado'], 'total_entities': len(store), 'workspace': ws})
+                    'agotado': r['agotado'], 'out_of_scope': r['fuera'],
+                    'total_entities': len(store), 'workspace': ws})
 
 _tareas = TaskManager()
 
@@ -2124,6 +2433,7 @@ def api_v2_recon_async():
         return err
     with _almacen_lock:   # caso fijado al lanzar (ver api_v2_recon)
         store, ws = _st(), _ws()
+        _al_dia(ws, store)
 
     def trabajo(emit):
         try:
@@ -2149,7 +2459,7 @@ def api_v2_recon_async():
         if not r['saltos']:
             emit({'type': 'inicio', 'total': 0})
         _guardar_recon(ws, store, 'recon_async', inicio, p['value'])
-        return {'results': r['results'], 'saltos': r['saltos'], 'agotado': r['agotado'],
+        return {'results': r['results'], 'saltos': r['saltos'], 'agotado': r['agotado'], 'out_of_scope': r['fuera'],
                 'total_entities': len(store)}
 
     try:
@@ -2191,7 +2501,7 @@ def api_v2_entidad():
         return _error(f'malformed value for {type}', 400)
     with _almacen_lock:   # sin lock competia con el merge de un recon y el autosave
         with _deshacer.paso(_st(), f'add {ent.value[:60]}', [ent.id]):
-            ent = _st().add(ent)
+            ent = _st().sembrar(ent.type, ent.value)
         _autosave()
     return jsonify({'ok': True, 'id': ent.id})
 
@@ -2323,6 +2633,23 @@ def _n_modulos(e):
 def api_v2_graph_insights():
     """Analisis estructural: convergencias, hubs, sin explorar, islas."""
     return jsonify(_grafo.insights(_st(), _n_modulos))
+
+@app.route('/api/v2/mirror')
+def api_v2_mirror():
+    """El Espejo: que tan cierto es cada dato del caso, que lo sostiene y quien se entero."""
+    with _almacen_lock:
+        return jsonify(_espejo.espejo(_st(), REGISTRO, correlate(_st())))
+
+@app.route('/api/v2/mirror/fracture')
+def api_v2_mirror_fracture():
+    """Que se cae del caso si ?id=<entidad> o ?source=<origen> fuera falso. No cambia nada."""
+    id_, fuente = request.args.get('id'), request.args.get('source')
+    if bool(id_) == bool(fuente):
+        return _error('give either id or source', 400)
+    if id_ and not _st().get(id_):
+        return _error('entity not found', 404)
+    with _almacen_lock:
+        return jsonify(_espejo.fractura(_st(), id_, fuente))
 
 @app.route('/api/v2/grafo/camino')
 def api_v2_graph_path():
@@ -2715,6 +3042,7 @@ def api_v2_playbook():
         return _error(str(e), 400)
     from core.transforms import Machine, Runner
     machine = Machine(name=pb['name'], steps=tuple(pb['steps']))
+    fuera = []   # pasos que el alcance del caso no dejo correr
     _request_hygiene()
     if _PROXIES['pool']:
         _rotate_proxy()
@@ -2722,7 +3050,7 @@ def api_v2_playbook():
     # red fuera del lock (Store aislado), igual que _run_transform_internal
     try:
         with _red_de(_ws()):
-            store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd),
+            store, ws, produced = _correr_aislado(seed, lambda loc, sd: (Runner(loc).run_machine(machine, sd), fuera.extend(loc.bloqueados))[0],
                                                   f"playbook {pb['name']} · {value[:60]}")
     except ValueError as e:   # otro caso usa la red con otro perfil OPSEC
         return _error(str(e), 409)
@@ -2733,7 +3061,7 @@ def api_v2_playbook():
                 _gestor.record(ws, f"playbook:{pb['name']}", value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
-    return jsonify({'playbook': pb['name'], 'produced': len(produced),
+    return jsonify({'playbook': pb['name'], 'produced': len(produced), 'blocked': fuera,
                     'total_entities': len(store), 'workspace': ws})
 
 def _guess_type(v):
@@ -2765,7 +3093,7 @@ def api_v2_import():
             try:
                 e = Entity(t, v)
                 if e.well_formed():
-                    _st().add(e)
+                    _st().sembrar(e.type, e.value)
                     added += 1
             except ValueError:
                 continue
@@ -3198,9 +3526,10 @@ def _webhook_execute(token):
     _record_footprint(f"webhook:{pb['name']}", pb['input'], value)
     from core.transforms import Machine, Runner
     machine = Machine(name=pb['name'], steps=tuple(pb['steps']))
+    fuera = []   # pasos que el alcance del caso no dejo correr
     try:
         with _red_de(_ws()):
-            store, ws, produced = _correr_aislado(seed, lambda loc, sd: Runner(loc).run_machine(machine, sd),
+            store, ws, produced = _correr_aislado(seed, lambda loc, sd: (Runner(loc).run_machine(machine, sd), fuera.extend(loc.bloqueados))[0],
                                                   f"playbook {pb['name']} · {value[:60]}")
     except ValueError as e:   # otro caso usa la red con otro perfil OPSEC
         return _error(str(e), 409)
@@ -3211,7 +3540,7 @@ def _webhook_execute(token):
                 _gestor.record(ws, f"webhook:{pb['name']}", value, len(produced))
             except Exception as _e:
                 log.warning("autosave failed: %s", _e)
-    return jsonify({'ok': True, 'playbook': pb['name'], 'produced': len(produced),
+    return jsonify({'ok': True, 'playbook': pb['name'], 'produced': len(produced), 'blocked': fuera,
                     'total_entities': len(store)})
 
 @app.route('/api/v2/webhook/run', methods=['POST'])
@@ -3233,44 +3562,80 @@ def api_v2_webhook_run(token):
 
 # ── Map: geolocated case data (points + arcs) ────────────────────────────────
 def _coords_of(e):
-    """(lat, lon) of an entity if it carries real coordinates. IPs get them from
-    geo_ip; images/urls from EXIF GPS (lat/lon or a 'gps' 'lat,lon' string)."""
-    p = e.properties or {}
-    for la, lo in (('lat', 'lon'), ('latitude', 'longitude')):
-        if isinstance(p.get(la), (int, float)) and isinstance(p.get(lo), (int, float)):
-            return float(p[la]), float(p[lo])
-    gps = p.get('gps') or p.get('GPSPosition')
-    if isinstance(gps, str) and ',' in gps:
-        try:
-            a, b = gps.split(',', 1)
-            return float(a.strip()), float(b.strip())
-        except ValueError:
-            pass
-    return None
+    return _mapa.coordenadas(e)
 
 @app.route('/api/v2/map')
 def api_v2_map():
-    """Geolocated points of the current case + arcs between related located entities.
-    Feeds the live map. Coordinates are REAL (geo_ip lat/lon, EXIF GPS) — IP geo is
-    city/datacenter-accurate, not household-accurate."""
-    pts, by_id = [], {}
-    for e in _st().entities:
-        c = _coords_of(e)
-        if not c:
-            continue
-        by_id[e.id] = c
-        pts.append({'id': e.id, 'type': e.type, 'value': e.value,
-                    'lat': c[0], 'lon': c[1],
-                    'city': (e.properties or {}).get('city'),
-                    'country': (e.properties or {}).get('country')})
-    arcs = []
-    for r in _st().relations:
-        if r.source in by_id and r.target in by_id and r.source != r.target:
-            s, t = by_id[r.source], by_id[r.target]
-            arcs.append({'from': {'lat': s[0], 'lon': s[1]},
-                         'to': {'lat': t[0], 'lon': t[1]}, 'label': r.label})
-    return jsonify({'points': pts, 'arcs': arcs,
-                    'located': len(pts), 'total': len(_st())})
+    """The graph seen by place: sites with everything that hangs from them (a domain or a port
+    inherits the place of its IP), how certain each place is, routes between sites and what has
+    no place yet. No network."""
+    with _almacen_lock:
+        store = _st()
+        _al_dia(_ws(), store)
+        d = _mapa.proyectar(store, _espejo.espejo(store, REGISTRO), correlate(store))
+        r = _mapa.resumen(store, d)
+    return jsonify({**d, 'summary': {**r, 'dudosas': [x['id'] for x in r['dudosas']]}})
+
+@app.route('/api/v2/map/near')
+def api_v2_map_near():
+    """Quakes, disasters and fires that reach an asset of the case. The feeds are downloaded whole and
+    compared here: nobody is told where the assets are."""
+    capas, caidas = {}, []
+    for n in ('quakes', 'disasters', 'fires'):
+        capas[n] = _layer_cached(n, _MAP_LAYERS[n])
+        if capas[n].get('error'):
+            caidas.append(n)
+    ev = [{'que': 'quake', 'lat': q['lat'], 'lon': q['lon'], 'radio': _mapa.radio_sismo(q['mag']),
+           'label': f"M{q['mag']} {q['label']}", 'when': q.get('when', '')}
+          for q in capas['quakes'].get('points', []) if _mapa.radio_sismo(q.get('mag'))]
+    ev += [{'que': z.get('kind') or 'disaster', 'lat': z['lat'], 'lon': z['lon'], 'radio': z['radius_km'],
+            'label': z['label'], 'when': '', 'level': z['level']} for z in capas['disasters'].get('zones', [])]
+    ev += [{'que': 'fire', 'lat': f['lat'], 'lon': f['lon'], 'radio': 50, 'label': f['label'], 'when': f.get('when', '')}
+           for f in capas['fires'].get('points', [])]
+    with _almacen_lock:
+        d = _mapa.proyectar(_st())
+    return jsonify({**_mapa.cerca(d, ev), 'down': caidas})
+
+@app.route('/api/v2/map/sun')
+def api_v2_map_sun():
+    """Sun and shadows at ?lat&lon&t=2024-06-21T14:30&offset=-6. &ratio= shadow/height measured in the photo."""
+    a = request.args
+    try:
+        donde = _mapa.par(float(a['lat']), float(a['lon']))
+        largo = float(a['ratio']) if a.get('ratio') else None
+        if not donde or (largo is not None and not 0.01 <= largo <= 100):
+            raise ValueError
+        return jsonify(_mapa.sombra(*donde, _mapa.momento(a['t'], a.get('offset', 0)), largo))
+    except (KeyError, ValueError, OverflowError):
+        return _error('sun: needs lat, lon, t (2024-06-21T14:30) and offset (hours from UTC)', 400)
+
+_TILES = {'dark': 'Canvas/World_Dark_Gray_Base', 'sat': 'World_Imagery'}
+_tiles_cache = collections.OrderedDict()   # las ultimas 400 (unos 6 MB)
+
+@app.route('/api/v2/map/tile/<base>/<int:z>/<int:y>/<int:x>')
+def api_v2_map_tile(base, z, y, x):
+    """Basemap tile through this server: zooming in tells the tile provider WHERE you are looking, so
+    it goes out through the case's Tor/proxy, not straight from the browser."""
+    if base not in _TILES or z > 19 or x >= 2 ** z or y >= 2 ** z:
+        return _error('no such tile', 404)
+    k = (base, z, y, x)
+    img = _tiles_cache.get(k)
+    if img is None:
+        try:
+            with _red_de(_ws()):
+                _opsec_guard()
+                r = SESSION.get(f'https://server.arcgisonline.com/ArcGIS/rest/services/{_TILES[base]}/MapServer/tile/{z}/{y}/{x}', timeout=12)
+        except ValueError as e:
+            return _error(str(e), 403)
+        except requests.RequestException as e:
+            return _error(f'basemap: {type(e).__name__}', 502)
+        if r.status_code != 200 or not r.headers.get('Content-Type', '').startswith('image/'):
+            return _error(f'basemap HTTP {r.status_code}', 502)
+        img = _tiles_cache[k] = (r.content, r.headers['Content-Type'])
+        while len(_tiles_cache) > 400:
+            with contextlib.suppress(KeyError):
+                _tiles_cache.popitem(last=False)
+    return Response(img[0], mimetype=img[1], headers={'Cache-Control': 'private, max-age=86400'})
 
 _LAYER_CACHE = {}
 _LAYER_TTL = 60
@@ -3712,6 +4077,9 @@ def api_v2_repeater():
         _opsec_guard()
     except ValueError as e:
         return jsonify({'error': str(e)}), 200
+    fila, err = _tocar(f'repeater {method}', url[:500], _alcance.objetivo('url', url), d)
+    if err:
+        return err
     t0 = time.time()
     _p = urlparse(url)
     _port = _p.port or (443 if _p.scheme == 'https' else 80)
@@ -3719,8 +4087,12 @@ def api_v2_repeater():
         with pin_host(_p.hostname, _port, _ssrf_ip):  # pin vs DNS rebinding (seg #4)
             r = SESSION.request(method, url, headers=headers or None,
                                 data=(d.get('body') or None), timeout=20, allow_redirects=False)
+        _alcance.cerrar(fila, f'HTTP {r.status_code}')
     except Exception as e:
+        _alcance.cerrar(fila, 'error')
         return jsonify({'error': str(e)}), 200
+    finally:
+        _guardar_bitacora(_ws(), _st())
     try:
         body = r.text[:200000]
     except Exception:
@@ -3874,9 +4246,17 @@ def _target_of_store():
     if obj:
         return sorted(obj, key=lambda e: e.value)[0].value
     orden = {'domain': 0, 'ip': 1, 'email': 2, 'user': 3, 'url': 4, 'wallet': 5}
-    semillas = [e for e in ents if not e.provenance]
+    semillas = [e for e in ents if not e.provenance or any(p.get('transform') == 'analyst' for p in e.provenance)]
     cand = [e for e in (semillas or ents) if e.type in orden] or (semillas or ents)
     return sorted(cand, key=lambda e: (orden.get(e.type, 9), e.value))[0].value
+
+def _tierra():
+    """Costas para el mapa del informe (None si no se han descargado: sale sin contornos)."""
+    try:
+        with open(os.path.join(STATIC_DIR, 'land-110m.geojson'), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 @app.route('/api/v2/report')
 @app.route('/v2/report')
@@ -3893,7 +4273,7 @@ def api_v2_report():
     html_doc = generate_report(
         _st(), findings=h, score=risk_score(h),
         meta={'workspace': _ws(), 'target': _target_of_store()},
-        vis_js=vis_js)
+        vis_js=vis_js, contactos=_gestor.contactos(_ws()) if _ws() else [], tierra=_tierra())
     return Response(html_doc, mimetype='text/html')
 
 # The case-export endpoints (/api/v2/export/{json,csv,obsidian}) now live in

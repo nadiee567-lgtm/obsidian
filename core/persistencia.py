@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS history (
     input TEXT,
     outputs INTEGER
 );
+CREATE TABLE IF NOT EXISTS scope (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contacts (
+    id TEXT PRIMARY KEY,
+    ts TEXT, tool TEXT, target TEXT, verdict TEXT, note TEXT, status TEXT, ended TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_ent_type  ON entities(type);
 CREATE INDEX IF NOT EXISTS idx_ent_value ON entities(value);
 CREATE INDEX IF NOT EXISTS idx_rel_source ON relations(source);
@@ -288,6 +296,7 @@ def save_store(store: Store, db_path: str) -> None:
         filas = [_fila(e) for e in store.entities]
         rels = [(r.id, r.source, r.target, r.label) for r in store.relations]
         pend, pend_rels = set(store._pend_db), set(store._pend_rels_db)
+    contactos = [dict(c) for c in list(store.contactos.values())]
     huellas = {f[0]: hash(f) for f in filas}
     ids_rel = {r[0] for r in rels}
     antes = _huella_archivo(db_path)
@@ -305,10 +314,16 @@ def save_store(store: Store, db_path: str) -> None:
             # sentencias separadas: con OR sqlite no usaba los indices (full scan por borrado)
             con.executemany("DELETE FROM relations WHERE source=?", [(i,) for i in borradas])
             con.executemany("DELETE FROM relations WHERE target=?", [(i,) for i in borradas])
+            _escribir_contactos(con, contactos)
+            if store.alcance:   # solo un archivo nuevo: el que manda es el del disco (fijar_alcance)
+                con.execute("INSERT OR IGNORE INTO scope VALUES (1,?)", (json.dumps(store.alcance),))
     # solo tras el commit: si fallo, el siguiente guardado lo reintenta todo
     store._disco = {'archivo': _huella_archivo(db_path), 'ents': huellas, 'rels': ids_rel}
     store._pend_db -= pend
     store._pend_rels_db -= pend_rels
+    for c in contactos:
+        if c['ended']:   # los que siguen corriendo se quedan: el proximo guardado anota como acabaron
+            store.contactos.pop(c['id'], None)
 
 
 def load_store(db_path: str) -> Store:
@@ -338,7 +353,40 @@ def load_store(db_path: str) -> Store:
             store.relate(src, tgt, label or '')
             rels_disco.add(rid)
         store._disco = {'archivo': _huella_archivo(db_path), 'ents': en_disco, 'rels': rels_disco}
+        store.alcance = _leer_alcance(con)
     return store
+
+
+_CONTACTO = ('id', 'ts', 'tool', 'target', 'verdict', 'note', 'status', 'ended')
+
+
+def _escribir_contactos(con, filas) -> None:
+    con.executemany(f"INSERT OR REPLACE INTO contacts ({','.join(_CONTACTO)}) VALUES (?,?,?,?,?,?,?,?)",
+                    [tuple(c[k] for k in _CONTACTO) for c in filas])
+
+
+def _leer_alcance(con) -> dict | None:
+    fila = con.execute("SELECT data FROM scope").fetchone()
+    return json.loads(fila[0]) if fila else None
+
+
+def leer_alcance(db_path: str) -> dict | None:
+    with contextlib.closing(_connect(db_path)) as con:
+        return _leer_alcance(con)
+
+
+def fijar_alcance(db_path: str, alcance: dict | None, contactos=()) -> None:
+    """Guarda el alcance del caso (None = quitarlo) y, en la misma transaccion, filas de bitacora."""
+    with contextlib.closing(_connect(db_path)) as con, con:
+        con.execute("INSERT OR REPLACE INTO scope VALUES (1,?)", (json.dumps(alcance),))
+        _escribir_contactos(con, contactos)
+
+
+def leer_contactos(db_path: str) -> list:
+    """La bitacora completa, de lo mas viejo a lo mas nuevo."""
+    with contextlib.closing(_connect(db_path)) as con:
+        return [dict(zip(_CONTACTO, f)) for f in
+                con.execute(f"SELECT {','.join(_CONTACTO)} FROM contacts ORDER BY ts, rowid")]
 
 
 def cambio_en_disco(store: Store, db_path: str) -> bool:

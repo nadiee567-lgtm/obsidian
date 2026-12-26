@@ -187,3 +187,15 @@ def test_recon_no_pivota_sobre_nombres_muertos():
     seed = Entity('domain', 'example.com')
     assert not en_alcance(seed, Entity('subdomain', 'viejo.example.com', tags={'no-dns'}))
     assert en_alcance(seed, Entity('subdomain', 'www2.example.com'))
+
+
+def test_validar_subdominios_suma_entre_fuentes(monkeypatch, validacion_dns):
+    from core.modelo import Store
+    monkeypatch.setattr(ob, '_dig_lote', lambda n, t, **k: {x: ['1.2.3.4'] if x.startswith('a') else [] for x in n})
+    monkeypatch.setattr(ob, '_ips_comodin', lambda n: set())
+    s = Store()
+    raiz = s.create('domain', 'acme.example')
+    a, b, c = (s.create('subdomain', f'{x}.acme.example') for x in ('a', 'b', 'a2'))
+    validacion_dns(raiz, [a, b])
+    validacion_dns(raiz, [a, c])   # 'a' ya estaba revisado
+    assert raiz.properties['subdomains_alive'] == '2 of 3 resolve'

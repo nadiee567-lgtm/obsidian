@@ -32,7 +32,7 @@ def test_diccionario_y_ui_coinciden():
     assert not faltan, f'en la UI sin traduccion: {sorted(faltan)}'
     plano = html.unescape(ui)
     sobran = [k for k in dic if k not in usados and html.unescape(k) not in plano]
-    fuente = open(f'{AQUI}/obsidian_web.py').read() + open(f'{AQUI}/blueprints/busqueda.py').read()
+    fuente = open(f'{AQUI}/obsidian_web.py').read() + ''.join(open(f'{AQUI}/{f}').read() for f in ('blueprints/busqueda.py', 'core/clave.py', 'core/espejo.py', 'core/alcance.py', 'core/mapa.py'))
     sobran = [k for k in sobran if k not in fuente and not k.endswith('needs an API key (keys panel)')]
     assert not sobran, f'traducciones que ya nadie usa: {sobran}'
     assert all(v and '<' not in v for v in dic.values())   # van a innerHTML

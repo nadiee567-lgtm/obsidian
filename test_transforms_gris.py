@@ -231,7 +231,7 @@ def test_deep_scan(monkeypatch):
     e = store.create('ip', '1.2.3.4')
     prod = run_by_name('deep_scan', e, store)
     assert {p.value for p in prod if p.type == 'port'} == {'1.2.3.4:22', '1.2.3.4:443'}
-    assert {p.value for p in prod if p.type == 'tech'} == {'OpenSSH', 'nginx'}
+    assert {p.value for p in prod if p.type == 'tech'} == {'OpenSSH 8.9', 'nginx 1.24.0'}   # con version
 
 
 def test_deep_scan_no_nmap(monkeypatch):
@@ -372,6 +372,7 @@ def test_buckets_nube_caida_es_error(monkeypatch):
     from core.transforms import REGISTRO, run_with_status
     def _boom(*a, **k):
         raise OSError('dns failure')
+    monkeypatch.setattr(ob, '_dig_lote', lambda *a, **k: {})
     monkeypatch.setattr(ob.SESSION, 'get', _boom)
     store = Store()
     e = store.create('org', 'acme')
@@ -689,6 +690,8 @@ def test_probe_de_subdominio_sin_dns_no_es_error(monkeypatch):
     def nx(*a, **k):
         raise socket.gaierror(socket.EAI_NONAME, 'Name or service not known')
     monkeypatch.setattr(ob.socket, 'getaddrinfo', nx)
+    monkeypatch.setattr(ob, '_which', lambda c: '/usr/bin/' + c)
+    monkeypatch.setattr(ob, '_dig', lambda *a: [])   # NXDOMAIN
     for nombre in ('http_probe_sub', 'screenshot_sub', 'security_headers_sub', 'tech_sub', 'nuclei_sub'):
         s = Store()
         e = s.create('subdomain', 'viejo.example.com')
@@ -698,6 +701,7 @@ def test_probe_de_subdominio_sin_dns_no_es_error(monkeypatch):
     def temporal(*a, **k):
         raise socket.gaierror(socket.EAI_AGAIN, 'Temporary failure')
     monkeypatch.setattr(ob.socket, 'getaddrinfo', temporal)
+    monkeypatch.setattr(ob, '_dig', temporal)
     s = Store()
     e = s.create('subdomain', 'viejo.example.com')
     assert run_with_status(REGISTRO.by_name('http_probe_sub'), e, s)[1] == 'error'

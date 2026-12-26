@@ -175,13 +175,13 @@ def test_w4_cves_recientes_multipalabra_y_cvss4(monkeypatch):
     def fake(url, params=None, **k):
         inicios.append(params['startIndex'])
         if params['startIndex'] == 0:
-            return R({'totalResults': 533, 'vulnerabilities': [_cve('CVE-2009-2629', 'f5', 'nginx')]})
-        return R({'totalResults': 533, 'vulnerabilities': [
+            return R({'totalResults': 5330, 'vulnerabilities': [_cve('CVE-2009-2629', 'f5', 'nginx')]})
+        return R({'totalResults': 5330, 'vulnerabilities': [
             _cve('CVE-2025-1111', 'f5', 'nginx'), _cve('CVE-2025-3333', 'f5', 'big-ip'),
             _cve('CVE-2026-2222', 'f5', 'nginx', 'cvssMetricV40')]})
     monkeypatch.setattr(ob.SESSION, 'get', fake)
     r = run('cve_lookup', 'tech', 'f5 nginx')
-    assert inicios == [0, 533 - ob._NVD_PAGE]
+    assert inicios == [0, 5330 - ob._NVD_PAGE]
     assert [p.value for p in r.prod] == ['CVE-2026-2222', 'CVE-2025-1111']   # nuevos primero
 
 

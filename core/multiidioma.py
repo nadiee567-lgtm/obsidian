@@ -5,6 +5,7 @@ it where it lives: regional platforms, name transliteration, language detection 
 alphabet, local engines and per-language dorks."""
 from __future__ import annotations
 import re
+import unicodedata
 from urllib.parse import quote
 
 _COUNTRY_PREFIX = {'MX': '52', 'US': '1', 'RU': '7', 'CN': '86', 'ES': '34',
@@ -67,7 +68,8 @@ _LAT_CIR = {'zh': 'ж', 'kh': 'х', 'ts': 'ц', 'ch': 'ч', 'shch': 'щ', 'sh': 
             'yu': 'ю', 'ya': 'я'}
 _LAT_CIR1 = {'a': 'а', 'b': 'б', 'v': 'в', 'g': 'г', 'd': 'д', 'e': 'е', 'z': 'з',
              'i': 'и', 'y': 'й', 'k': 'к', 'l': 'л', 'm': 'м', 'n': 'н', 'o': 'о',
-             'p': 'п', 'r': 'р', 's': 'с', 't': 'т', 'u': 'у', 'f': 'ф'}
+             'p': 'п', 'r': 'р', 's': 'с', 't': 'т', 'u': 'у', 'f': 'ф',
+             'c': 'к', 'h': 'х', 'j': 'дж', 'q': 'к', 'w': 'в', 'x': 'кс'}
 
 
 def cyrillic_to_latin(text: str) -> str:
@@ -75,7 +77,11 @@ def cyrillic_to_latin(text: str) -> str:
 
 
 def latin_to_cyrillic(text: str) -> str:
-    t = text.lower()
+    # sin acentos y con todas las letras: una sola latina entre cirilicas ('ловелаcе') y no hay
+    # buscador que encuentre el nombre
+    # (solo a las latinas: quitarselo a 'й' la volveria 'и')
+    t = ''.join(d[0] if (d := unicodedata.normalize('NFD', c))[0].isascii() else c for c in text.lower())
+    t = re.sub(r'c(?=[eiy])', 's', t.replace('ph', 'f'))
     out, i = [], 0
     while i < len(t):
         for k in ('shch', 'zh', 'kh', 'ts', 'ch', 'sh', 'yu', 'ya'):

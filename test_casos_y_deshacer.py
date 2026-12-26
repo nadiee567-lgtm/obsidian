@@ -243,3 +243,9 @@ def test_guardado_fallido_se_reintenta(tmp_path, monkeypatch):
     con.execute('DROP TRIGGER no'); con.commit(); con.close()
     save_store(s, p)
     assert foto(load_store(p)) == foto(s)
+
+
+def test_un_cve_se_agrega_a_mano_y_uno_mal_escrito_no():
+    from core.modelo import Entity
+    assert Entity('cve', 'CVE-2026-145459').well_formed() and Entity('cve', 'cve-2021-44228').well_formed()
+    assert not Entity('cve', 'log4shell').well_formed()

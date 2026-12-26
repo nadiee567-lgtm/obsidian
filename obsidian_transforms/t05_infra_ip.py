@@ -93,7 +93,7 @@ def _t_reverse_whois(entity, ctx):
         raise RuntimeError('API key missing -- NOT run, this is NOT "no results"')
     d = W._get_json('ViewDNS', 'https://api.viewdns.info/reversewhois/',
                     params={'q': entity.value, 'apikey': key, 'output': 'json'}, timeout=12)
-    for reg in (d.get('response', {}) or {}).get('matches', [])[:50]:
+    for reg in ctx.primeros((d.get('response', {}) or {}).get('matches', []), 50):
         dom = reg.get('domain')
         if dom and dom != entity.value:
             ctx.emit('domain', dom, label='same registrant')
@@ -189,7 +189,7 @@ def _t_shodan(entity, ctx):
         if port:
             ctx.emit('port', f'{entity.value}:{port}', label='shodan',
                        service=serv.get('_shodan', {}).get('module') or serv.get('product', ''))
-        prod = serv.get('product')
+        prod = ' '.join(x for x in (serv.get('product'), serv.get('version')) if x) if serv.get('product') else ''
         if prod and prod not in vistos_prod:
             vistos_prod.add(prod)
             ctx.emit('tech', prod, label='shodan')

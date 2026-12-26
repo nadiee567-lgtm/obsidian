@@ -82,3 +82,47 @@ def test_batch_timeout_no_bloquea_el_recon():
     assert elapsed < 8                         # no esperamos los 10s del hang
     assert d.get('_test_lote_hung') == 0       # colgado -> abandonado
     assert d.get('_test_lote_a') == 2          # el rapido si corrio
+
+
+@transform(input='domain', outputs=('ip',), name='_test_lote_tope', tope=30)
+def _fake_tope(entity, ctx):
+    import time
+    time.sleep(1.5)   # mas que el limite del lote, menos que el suyo
+    ctx.emit('ip', '7.7.7.7')
+
+
+def test_un_colgado_no_se_come_el_lugar_de_los_demas():
+    """El limite cuenta desde que arranca CADA transform y su lugar pasa a otro: con un solo
+    worker, un colgado al principio dejaba al resto sin correr."""
+    import time
+    _ev_hung.clear()
+    store, t0 = Store(), time.monotonic()
+    store.sembrar('domain', 'a.com')
+    try:
+        res = dict(run_batch([('domain', 'a.com', '_test_lote_hung'), ('domain', 'a.com', '_test_lote_a'),
+                              ('domain', 'a.com', '_test_lote_tope')], store, max_workers=1, task_timeout=1))
+    finally:
+        _ev_hung.set()
+    assert time.monotonic() - t0 < 6
+    assert res == {'_test_lote_hung': 0, '_test_lote_a': 2, '_test_lote_tope': 1}
+    assert store.find('domain', 'a.com').properties['fallaron'] == ['_test_lote_hung']
+
+
+def test_ningun_worker_se_va_antes_de_tiempo(monkeypatch):
+    """Un worker que acaba de entregar no se confunde con uno dado por colgado: si se iban
+    todos, el lote esperaba para siempre."""
+    import sys
+    import threading
+    antes = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    listo = []
+    def _corre():
+        for _ in range(15):
+            listo.append(len(run_batch([('domain', f'd{i}.com', '_test_lote_a') for i in range(60)], Store(), max_workers=2)))
+    try:
+        h = threading.Thread(target=_corre, daemon=True)
+        h.start()
+        h.join(20)
+    finally:
+        sys.setswitchinterval(antes)
+    assert listo == [60] * 15

@@ -46,6 +46,7 @@ TYPES = {
     'asn':        {'label': 'ASN',          'color': '#7a85b0'},
     'netblock':   {'label': 'Netblock',     'color': '#8791b8'},
     'country':       {'label': 'Country',      'color': '#7a85b0'},
+    'place':      {'label': 'Place',        'color': '#c2c6cc'},   # 'lat,lon'
     'tech':       {'label': 'Technology',   'color': '#5fa8a0'},
     'image':     {'label': 'Image',        'color': '#73daca'},
     'wallet':     {'label': 'Wallet',       'color': '#e0af68'},
@@ -131,6 +132,10 @@ def _normalize_once(type: str, value: str) -> str:
         v = v.casefold()
     elif type == 'url':
         v = _norm_url(v)
+    elif type == 'place':   # 5 decimales = 1 metro: el mismo sitio dicho dos veces es un nodo
+        m = re.fullmatch(r'([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)', v)
+        if m:
+            v = ','.join(f'{round(float(x), 5) + 0.0:.5f}' for x in m.groups())
     return v
 
 
@@ -331,6 +336,11 @@ class Entity:
         validators (step 25). Types without a strict shape (person, org, hash...)
         return True. Not enforced at construction: it's an optional check so
         transforms can filter junk before adding."""
+        if self.type == 'place':
+            m = re.fullmatch(r'(-?\d+\.\d{5}),(-?\d+\.\d{5})', self.value)
+            return bool(m) and abs(float(m[1])) <= 90 and abs(float(m[2])) <= 180
+        if self.type == 'cve':
+            return bool(re.fullmatch(r'CVE-\d{4}-\d{4,}', self.value, re.I))
         tv = _TYPE_VALIDATION.get(self.type)
         return True if tv is None else _validate(self.value, tv)
 
@@ -351,17 +361,23 @@ class Entity:
         for p in other.provenance:
             self._add_provenance(p)
         other_wins = other.confidence >= self.confidence
+        a_set = lambda x: {x} if isinstance(x, str) else set(x or ())   # set('whois') daba letras
+        # fuentes que no contestaron: salen de la lista cuando `other` las corrio con exito
+        fallaron = (a_set(self.properties.get('fallaron')) - a_set(other.properties.get('explorado'))) \
+            | a_set(other.properties.get('fallaron'))
         for k, v in other.properties.items():
-            if v in (None, '', [], {}):
+            if v in (None, '', [], {}) or k == 'fallaron':
                 continue
             if k == 'explorado':   # transforms ya corridos: union, no "gana uno"
-                viejo = self.properties.get(k) or ()
-                a_lista = lambda x: [x] if isinstance(x, str) else list(x)   # set('whois') daba letras
-                self.properties[k] = sorted(set(a_lista(viejo)) | set(a_lista(v)))
+                self.properties[k] = sorted(a_set(self.properties.get(k)) | a_set(v))
                 continue
             cur = self.properties.get(k)
             if cur in (None, '', [], {}) or (other_wins and k != 'nota'):
                 self.properties[k] = v
+        if fallaron:
+            self.properties['fallaron'] = sorted(fallaron)
+        else:
+            self.properties.pop('fallaron', None)
         self.confidence = max(self.confidence, other.confidence)
         self.created = _min_created(self.created, other.created)
 
@@ -433,6 +449,17 @@ class Store:
         self._disco: dict | None = None
         self.pasos: list = []      # core.deshacer: en memoria, no se guardan en el caso
         self.rehechos: list = []
+        # core.alcance: que se autorizo tocar, y que se toco (por guardar en la bitacora)
+        self.alcance: dict | None = None
+        self.contactos: dict = {}
+        self.bloqueados: list = []
+        self.saltar_alcance = ''   # motivo del analista para saltarse el alcance en esta corrida
+
+    def aislado(self) -> 'Store':
+        """Store vacio para la parte de red: mismas reglas de alcance y MISMA bitacora que este."""
+        s = Store()
+        s.alcance, s.contactos, s.saltar_alcance = self.alcance, self.contactos, self.saltar_alcance
+        return s
 
     def _publish(self, event, *args):
         if self._bus is not None:
@@ -454,6 +481,14 @@ class Store:
     def create(self, type, value, **kw) -> Entity:
         """Shortcut: builds an Entity and adds it (deduplicating)."""
         return self.add(Entity(type=type, value=value, **kw))
+
+    def sembrar(self, type, value) -> Entity:
+        """Entidad que puso el analista. Queda dicho en su procedencia: si luego un transform
+        tambien la encuentra, sigue siendo un punto de partida (core.espejo)."""
+        with self._lock:
+            e = self.create(type, value)
+            e._add_provenance({'transform': 'analyst', 'input': None})
+            return e
 
     def get(self, id_: str) -> Entity | None:
         return self._entities.get(id_) if isinstance(id_, str) else None

@@ -10,10 +10,12 @@ estos transforms vivian dentro del monolito (y los monkeypatch de los tests sobr
 obsidian_web siguen aplicando)."""
 import sys
 import hashlib
+import html
 import json
 import os
 import re
 import tempfile
+from core import mapa
 from core.transforms import transform
 from core.imagen import (parse_gps, chronolocation_links, satellite_links,
                          landmark_links, phash as _phash, ela as _ela)
@@ -56,12 +58,21 @@ def _coords(entity):
 
 
 @transform(input='url', outputs=('url',), name='chronolocation',
-           description='Chronolocation by shadows: SunCalc/ShadowMap (Bellingcat technique) (F9 step 121)')
+           description='Chronolocation: where the sun and the shadows were at the time and place of the photo, and links to SunCalc/ShadowMap')
 def _t_chronolocation(entity, ctx):
     coords = _coords(entity)
     enlaces = chronolocation_links(*(coords if coords else (None, None)))
     for herr, url in enlaces.items():
         ctx.emit('url', url, label=f'sun:{herr}', tool=herr)
+    hora = coords and mapa.hora_foto(entity.properties, coords[1])
+    if hora:   # la foto trae hora: se comprueba aqui, sin salir a ningun lado
+        s = mapa.sombra(*coords, mapa.momento(hora['local'], hora['offset']))
+        entity.properties['sol'] = (
+            f"{hora['local']} (UTC{hora['offset']:+g}, {hora['como']}): " +
+            (f"sun {s['altura']} deg high, shadows point to {s['sombra']:.0f} deg" + (f", {s['largo']} m per metre of height" if s['largo'] else '')
+             if s['luz'] == 'day' else f"it was {s['luz']} there: if the photo shows daylight, its time or its place is false"))
+        if hora['aviso']:
+            entity.properties['sol_checked'] = hora['aviso']
 
 
 @transform(input='url', outputs=('url',), name='satellite',
@@ -138,10 +149,10 @@ def _t_onion_fetch(entity, ctx):
         raise RuntimeError(f'could not open the onion through Tor: {_e}')
     m = re.search(r'<title[^>]*>(.*?)</title>', r.text[:8000], re.I | re.S)
     if m:
-        entity.properties['onion_title'] = re.sub(r'\s+', ' ', m.group(1)).strip()[:120]
-    for em in list(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', r.text)))[:15]:
+        entity.properties['onion_title'] = re.sub(r'\s+', ' ', html.unescape(m.group(1))).strip()[:120]
+    for em in sorted(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', r.text)))[:15]:
         ctx.emit('email', em, label='in-onion')
-    for on in list(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
+    for on in sorted(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
         ctx.emit('url', 'http://' + on, label='onion-link')
     entity.tag('onion-live')
 
@@ -156,9 +167,9 @@ def _t_telegram(entity, ctx):
     tid, textos = res
     entity.properties['telegram_id'] = tid
     text = '\n'.join(textos)
-    for em in list(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', text)))[:15]:
+    for em in sorted(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', text)))[:15]:
         ctx.emit('email', em, label='in-telegram')
-    for u in list(set(re.findall(r'https?://[^\s"\'<>]+', text)))[:15]:
+    for u in sorted(set(re.findall(r'https?://[^\s"\'<>]+', text)))[:15]:
         ctx.emit('url', u[:200], label='in-telegram')
 
 
@@ -177,9 +188,9 @@ def _t_channel_leaks(entity, ctx):
     entity.properties['leaks_mentions'] = len(hits)
     entity.properties['leaks_sample'] = [h['text'] for h in hits[:5]]
     joined = '\n'.join(h['text'] for h in hits)
-    for dom in list(set(re.findall(r'\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b', joined.lower())))[:15]:
+    for dom in sorted(set(re.findall(r'\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b', joined.lower())))[:15]:
         ctx.emit('domain', dom, label='mentioned-in-leaks')
-    for em in list(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', joined)))[:15]:
+    for em in sorted(set(re.findall(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+', joined)))[:15]:
         ctx.emit('email', em, label='mentioned-in-leaks')
 
 
@@ -193,7 +204,7 @@ def _t_haystak(entity, ctx):
         r = W._fetch_tor(f'{W._HAYSTAK_ONION}/?q={_q(entity.value)}', timeout=30)
     except Exception as _e:
         raise RuntimeError(f'could not search Haystak through Tor: {_e}')
-    for on in list(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
+    for on in sorted(set(re.findall(r'[a-z2-7]{16,56}\.onion', r.text)))[:15]:
         ctx.emit('url', 'http://' + on, label='haystak')
 
 

@@ -12,9 +12,9 @@
 
 ![License: PolyForm Internal Use](https://img.shields.io/badge/license-PolyForm%20Internal%20Use%201.0.0-blue)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776ab)
-![Tests](https://img.shields.io/badge/tests-873%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-1128%20passing-brightgreen)
 ![CI](https://github.com/nadiee567-lgtm/OBSIDIAN/actions/workflows/ci.yml/badge.svg)
-![Transforms](https://img.shields.io/badge/transforms-145-orange)
+![Transforms](https://img.shields.io/badge/transforms-170-orange)
 
 OBSIDIAN takes two ideas that already work — Maltego's model (entities you expand
 with transforms into a graph) and SpiderFoot's (typed events feeding a correlation
@@ -27,21 +27,45 @@ a single API key.
 
 ---
 
-## Live global map & command dashboard
+## The map of the case & command dashboard
 
-Beyond the OSINT graph, OBSIDIAN ships a real-time situational-awareness map (2D flat or a
-3D globe, toggleable) that plots your own investigation **and** live global feeds — flights,
-earthquakes, wildfires, disasters, weather radar, submarine cables, satellites, news and
-public webcams — all from keyless (or free-key) public sources, refreshed on their own.
-Every panel is reachable from a left icon dock and can be dragged around.
+The map is the graph seen by place. They open **side by side and share the selection**: click
+a point and its nodes light up in the graph; click a node and the map takes you there. Graph
+filters, colours and the timeline act on both.
 
-![Live global map](docs/img/livemap.jpg)
+- **Everything has a place, not only IPs.** A domain, a port, a technology or a CVE takes the
+  place of the IP it hangs from. What has no place yet is listed, with a button to locate it.
+- **It says how certain each point is.** Up to three location databases are compared: if they
+  disagree, the circle covers them all; if one only knows the country, its point (the middle of
+  the country) is not drawn; if the IP is shared worldwide, the point is hollow.
+- **It can measure instead of believing.** `triangulate` pings the IP from about 30 public probes
+  ([Globalping](https://globalping.io), keyless). Light in fibre sets the limit: a server that
+  answers Frankfurt in 3 ms cannot be in Mexico. It exposes false locations and shared (anycast)
+  IPs. The target sees the probes, not you, and it respects the scope.
+- **Check a photo with the sun.** For a photo with GPS, or any point you mark: where the sun was,
+  where shadows pointed and how long they were, at what hours a measured shadow fits, and whether
+  the camera clock contradicts its own GPS. Computed on your machine.
+- **Alerts near your assets.** Quakes, disasters and fires that reach a place of the case. The
+  comparison runs locally: nobody is told where your assets are.
+- **Search from the map.** Draw a box to select in the graph what is inside; mark a point to add
+  it to the case and ask what is there (OpenStreetMap) or for public photos nearby (Wikimedia).
+- **Timeline** by when you found each datum or by its own date, **satellite** view, and a map with
+  countries, providers and concentration in the report. In the terminal: `obsidian map -w <case>`.
+
+Basemap tiles go through the server, so Tor or the proxy covers what area you look at. The
+alert radii are a rule of thumb, not seismology.
+
+It also draws live global feeds (2D or 3D globe): flights, earthquakes, wildfires, disasters,
+weather radar, submarine cables, satellites, news and public webcams, all from keyless (or
+free-key) public sources. Every panel is reachable from a left icon dock.
+
+![The case on the map, next to the graph](docs/img/livemap.jpg)
 
 **Map layers (real data, most keyless):**
 
 | Layer | Source |
 |---|---|
-| 🎯 Your case | IPs geolocated (real lat/lon) + EXIF GPS, with great-circle arcs between related entities |
+| 🎯 Your case | Everything that has a place (IPs, what hangs from them, photos with GPS, marked points), with routes between places that are linked in the graph |
 | ✈️ Aviation | OpenSky ADS-B — thousands of live flights as airplane icons rotated by heading (altitude/speed/callsign in the popup) |
 | 🌋 Earthquakes | USGS (24h) — magnitude, depth, time, tsunami flag |
 | 🔥 Fires | NASA EONET — **only fires active in the last 14 days** (honest count, not stale "open" events) |
@@ -71,6 +95,74 @@ Every panel is reachable from a left icon dock and can be dragged around.
 
 ---
 
+## The mirror: how true is your case?
+
+Other tools tell you what they found. OBSIDIAN also tells you **how much of it you can believe**,
+and what happens to the rest if one piece is wrong. Press `m` (or **◈ mirror**) and the case
+weighs itself:
+
+- **Origins, not mentions.** Three modules that all read Certificate Transparency are one voice,
+  not three. A datum counts as *corroborated* only when two or more independent origins say it.
+  Repeats of the same origin are listed as **echoes**.
+- **Break it.** Pick any node, or a whole source, and see what falls if it were false: the graph
+  cracks from that point and everything that depended only on it goes dark. Nothing is deleted.
+- **What holds up the case.** The data that most conclusions hang from, ranked, so you verify
+  those first.
+- **Contradictions.** Two sources that place an IP in different countries, a domain archived years
+  before its registration date, an account that Sherlock sees and the official API denies.
+- **Next test.** For each weak point, the transform that asks an origin that has not spoken yet.
+  **Strengthen the case** runs them for you, one by one, without contacting the target.
+- **Who did not answer**, because a source that is down is not "no results", and **who knows**
+  what you are investigating, because you asked them.
+
+It is deterministic: no AI, no scores out of thin air. Same case, same answer. It is in the web UI,
+in the HTML report (every finding carries its evidence level) and in the terminal:
+
+```bash
+python obsidian_cli.py mirror -w case1                       # firmness, contradictions, next tests
+python obsidian_cli.py mirror -w case1 --breaks 203.0.113.7  # what falls if this is false
+python obsidian_cli.py mirror -w case1 --without "Shodan"    # what is left without that source
+python obsidian_cli.py mirror -w case1 --strengthen 20       # run the next tests, see the firmness change
+```
+
+What it cannot do: it measures how well *supported* a datum is, not whether it is true. Two
+independent sources can be wrong at the same time.
+
+![The mirror: a broken node and what falls with it](docs/img/espejo.jpg)
+
+---
+
+## The scope: touch only what you were authorized to
+
+Optional, per case. Without a scope nothing is blocked and OBSIDIAN works as always. If you have a
+contract or a bug bounty program, load it (**⛨ scope**, or the terminal) and every transform that
+**contacts** a target checks it first: nmap, nuclei, HTTP probes, screenshots, chained recon,
+playbooks, the monitor, the HTTP repeater and the host tools.
+
+```bash
+python obsidian_cli.py scope -w acme --file scope.txt           # one per line, "!" = excluded
+python obsidian_cli.py scope -w acme --allow acme.com '*.acme.com' 203.0.113.0/24 --exclude vpn.acme.com
+python obsidian_cli.py scope -w acme --check 203.0.113.9        # may I? exit code 1 = no
+python obsidian_cli.py scope -w acme                            # assets against the scope
+python obsidian_cli.py scope -w acme --log                      # what you contacted, and when
+```
+
+- `acme.com` is only that host; `*.acme.com` is what hangs from it. An exclusion always wins and
+  drags its subdomains. A redirect to a host outside the scope is not followed. A line that cannot
+  be understood is an error, never ignored.
+- **Passive sources are never blocked**: they do not contact the target.
+- **You decide.** A block can be overridden for one run by giving a reason, which stays in the log.
+- **With the mirror**: assets in scope are listed weakest evidence first (confirm before touching),
+  and those related to the target but not listed, best supported first (ask the client).
+- **Log**: every contact, start and end in UTC, tool, target and result, in the case and the report.
+  It is kept with or without a scope.
+
+What it does not cover: the built-in terminal, Metasploit and plugins that do not declare
+`activo` or `toca_objetivo`. Through Tor or a proxy, a name that resolves to an excluded IP is not
+detected (asking the DNS would leak the target). It is a safety net, not legal advice.
+
+---
+
 ## What it does
 
 **Typed data model.** Every datum is a typed entity (domain, ip, email, subdomain,
@@ -78,7 +170,7 @@ username, wallet, and 18 more) with a deterministic id. The same IP found by two
 different sources collapses into one node. Nothing is stored twice, and every value
 carries where it came from.
 
-**Transform engine — 145 of them.** DNS, RDAP, Certificate Transparency, subdomain
+**Transform engine — 170 of them.** DNS, RDAP, Certificate Transparency, subdomain
 enumeration (crt.sh, certspotter, HackerTarget, **RapidDNS**), passive DNS
 (AlienVault OTX, free key), **reverse-IP co-hosting lookup**, HTTP probing, screenshots, nuclei,
 **a deep nmap scan (top-1000 + service/version + default NSE scripts)**, tech and CVE
@@ -95,7 +187,10 @@ SPF/DMARC/MTA-STS/CAA/DNSSEC, security.txt, CIRCL known-file hashes), **passive 
 SRV records, TLD variants), **reputation** (OpenPhish, Tor exits, DNS blocklists),
 **identity** (GitLab, Hacker News, Docker Hub, PGP keyservers, disposable email, offline
 phone analysis) and two non-intrusive **active checks** (CORS reflection, risky HTTP
-methods / TRACE). Writing a new one is a decorator and a function.
+methods / TRACE), and **second opinions** from independent keyless sources (mnemonic passive DNS,
+Subdomain Center, ipwho.is and MaxMind location, three public resolvers over HTTPS, RPKI / RIPEstat,
+PeeringDB, GLEIF, Wikidata, ORCID, CVE records, mempool.space and seven more developer and gaming
+platforms). Writing a new one is a decorator and a function.
 
 **Recon that chains itself.** One click runs every keyless transform on the seed, then on
 the new entities that stay **in scope** (same registrable domain; identities never jump to
@@ -164,15 +259,8 @@ sockets) are blocked instead of going out directly.
 Limits: this is application-level OPSEC, not a sandbox — other programs on your
 machine, and tools you run by hand in the web terminal, are not covered.
 
-**Live world map.** A 3D MapLibre globe (`🌍 map`) with real country borders that plots
-the case's geolocated entities — IPs (real lat/lon from geo_ip), image/URL EXIF GPS — as
-points, with great-circle **arcs** between related located entities, and toggleable live
-global layers pulled server-side from keyless feeds: **earthquakes** (USGS), **flights**
-(OpenSky), **wildfires** (NASA EONET), **disasters** (GDACS), and **news** — live headlines
-for the countries you pick (GDELT), shown both as a readable feed (`📰 news`) and as points
-on the globe. Clicking a case point
-jumps to that node in the graph. (IP geolocation is city/datacenter-accurate, labeled as
-such — no fake precision.)
+**The map** (`🌍 map`). The same graph by place, next to it: see
+[The map of the case](#the-map-of-the-case--command-dashboard).
 
 **Everything else.** One-click **recon playbooks** (curated transform chains that cascade
 from a seed — external recon, attack surface, bug bounty, defense posture, IP recon, person,
@@ -296,6 +384,9 @@ curl -fsSL https://ollama.com/install.sh | sh
 ollama pull qwen2.5:7b
 ```
 
+Short on RAM? `ollama pull qwen2.5:3b` also works: OBSIDIAN uses a model you have installed.
+Set `OBSIDIAN_MODELO_IA` to choose it yourself.
+
 On macOS, download Ollama from [ollama.com/download](https://ollama.com/download),
 then run the `ollama pull` line.
 
@@ -363,7 +454,7 @@ python obsidian_cli.py monitor -w case1 --interval 900   # foreground watch (--o
 
 OBSIDIAN is **keyless-first**. With no API key at all you already get most of the
 value — DNS, RDAP, Certificate Transparency, subdomains, HTTP probing, nuclei,
-breach checks, IP reputation, Wayback, Gravatar and more need nothing. 27 of the 145
+breach checks, IP reputation, Wayback, Gravatar and more need nothing. 27 of the 170
 transforms ask for a key (including the favicon and cert pivots, which search
 Shodan/FOFA), and those are marked with a key symbol in the interface.
 
@@ -467,7 +558,7 @@ The design assumes the target's data is hostile.
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q       # 873 tests
+python -m pytest -q       # 1129 tests
 ```
 
 They cover the data model, the transforms (with real breach and scanner payloads

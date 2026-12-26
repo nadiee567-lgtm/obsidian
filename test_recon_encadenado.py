@@ -90,7 +90,7 @@ def test_api_recon_pasivo_por_defecto(monkeypatch):
 
     def falso(store, type, value, prof, pres, con_keys, pasivo, **k):
         visto.update(prof=prof, pres=pres, pasivo=pasivo)
-        return {'results': [], 'saltos': [], 'transforms': 0, 'agotado': False}
+        return {'results': [], 'saltos': [], 'transforms': 0, 'agotado': False, 'fuera': {}}
     monkeypatch.setattr(W, 'run_recursivo', falso)
     monkeypatch.setattr(W, '_store', Store())
     monkeypatch.setattr(W, '_ws_activo', None)

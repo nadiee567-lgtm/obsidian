@@ -399,8 +399,9 @@ def r_ip_malicious(store):
     """IP classified malicious by real threat intel (GreyNoise). Step 57."""
     for ip in store.of_type('ip'):
         if 'malicious' in ip.tags:
-            yield Finding('ip-malicious', 'critical',
-                           f'IP {ip.value} classified as malicious (GreyNoise)', [ip.id])
+            quien = [n for n, p in (('GreyNoise', 'greynoise'), ('ThreatFox', 'threats')) if ip.properties.get(p)]
+            yield Finding('ip-malicious', 'critical', f'IP {ip.value} classified as malicious'
+                          + (f" ({' + '.join(quien)})" if quien else ''), [ip.id])
 
 @rule
 def r_ip_listed(store):
@@ -589,6 +590,10 @@ def r_postura(store):
             if tag in e.tags:
                 yield Finding(fid, sev, txt.format(v=e.value, src=e.properties.get('threat_source', 'a blocklist')),
                               [e.id])
+    for h in store.of_type('hash'):
+        if 'malicious' in h.tags:
+            yield Finding('malware-hash', 'critical',
+                          f"{h.value} is known malware ({h.properties.get('malware_segun', 'analyst')})", [h.id])
     for e in store.of_type('email'):
         if 'disposable' in e.tags:
             yield Finding('disposable-email', 'low', f'{e.value} uses a disposable mail domain', [e.id])

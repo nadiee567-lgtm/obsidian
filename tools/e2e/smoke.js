@@ -16,7 +16,8 @@ async function login(ctx) {
   const p = await ctx.newPage();
   const errs = [], bad = [];
   p.on('pageerror', e => errs.push('pageerror: ' + e.message));
-  p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
+  // 'Permissions policy violation' lo provoca a ratos el reproductor de YouTube embebido, no esta UI
+  p.on('console', m => { if (m.type() === 'error' && !/^Permissions policy violation/.test(m.text())) errs.push(m.text().slice(0, 200)); });
   p.on('response', r => { if (r.status() >= 400) bad.push(r.request().method() + ' ' + r.status() + ' ' + new URL(r.url()).pathname); });
   let origin;
   p.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/login')) origin = r.headers()['origin']; });
@@ -83,6 +84,48 @@ async function login(ctx) {
   const pb = await p.innerText('#playbooks');
   check(/bug_bounty[\s\S]*ACTIVE/.test(pb) && /YOUR PLAYBOOKS/.test(pb), 'playbooks: integrados nuevos, ACTIVE marcado, editor YAML');
   await p.click('#pbCerrar');
+
+  // el espejo: respuesta simulada (el calculo lo prueba pytest); aqui, dibujar, romper un dato, una fuente y reparar
+  await p.route('**/api/v2/mirror', async r => { const d = await (await r.fetch()).json(), x = { id: ids[1], type: 'subdomain', value: 'login.example.com', caen: 1 };
+    Object.assign(d, { firmeza: 50, total: 2, niveles: { corroborated: 1, guess: 1 }, claves: [{ ...x, nivel: 'corroborated' }], fuentes: [{ fuente: 'Certificate Transparency', datos: 2, caen: 1 }] });
+    d.entidades[ids[1]] = { nivel: 'corroborated', propio: 'corroborated', voces: 2, caen: 1 }; d.entidades[ids[0]] = { nivel: 'guess', propio: 'guess', voces: 1, caen: 0 }; await r.fulfill({ json: d }); });
+  await p.route('**/api/v2/mirror/fracture*', r => r.fulfill({ json: { caen: [ids[0]], quedan: 2, por_tipo: { email: 1 } } }));
+  await p.evaluate(() => document.activeElement.blur()); await p.keyboard.press('m'); await p.waitForTimeout(700);
+  check(/50%[\s\S]*corroborated 1[\s\S]*HOLDS UP THE CASE/.test(await p.innerText('#espejo')), 'espejo: firmeza, niveles y lo que sostiene el caso');
+  const op = () => p.evaluate(id => nodes.get(id).opacity, ids[0]), firme = await op();
+  for (const t of ['⚡ break', '⚡ without it']) {
+    await p.click(`#espejo button:has-text("${t}")`); await p.waitForTimeout(900);
+    check((await op()) < firme && /1 fall, 2 stand/.test(await p.innerText('#status')), `espejo: ${t} apaga lo que cae`);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300); check((await op()) === firme, 'espejo: Esc repara');
+  }
+  await p.keyboard.press('m'); await p.waitForTimeout(700);
+  check(await p.isHidden('#cardEspejo') && (await op()) === 1, 'espejo: al cerrarlo el grafo vuelve a la normalidad');
+
+  // el alcance: sin caso guardado se dice; con el, API simulada (no crea casos en el HOME real; las reglas las prueba pytest)
+  await p.click('#btnAlcance'); await p.waitForTimeout(500);
+  check(/create a workspace first/.test(await p.innerText('#status')) && await p.isHidden('#cardAlcance'), 'alcance: en el caso efimero pide crear uno');
+  bad.splice(0, bad.length, ...bad.filter(x => x !== 'GET 400 /api/v2/scope'));   // ese 400 es a proposito
+  let alc = null; const filas = [];
+  await p.route('**/api/v2/scope', async r => { if (r.request().method() === 'POST') { const d = r.request().postDataJSON(), i = d.in.filter(Boolean);
+      if (i.includes('no es un host')) return r.fulfill({ status: 200, contentType: 'text/plain', body: 'x' });
+      alc = i.length ? { in: i, out: d.out.filter(Boolean) } : null; }
+    await r.fulfill({ json: { scope: alc, review: alc && { in: [], excluded: [], unlisted: [{ id: ids[1], type: 'subdomain', value: 'login.example.com', nivel: 'guess', touched: false }] }, contacts: filas, total_contacts: filas.length } }); });
+  await p.route('**/api/v2/run', async r => { const d = r.request().postDataJSON(), m = d.out_of_scope_reason;
+    filas.unshift({ ts: '2026-01-01T00:00:00+00:00', tool: d.transform, target: d.value, verdict: m ? 'override' : 'blocked', note: m || '', status: m ? 'ok' : 'not run', ended: 'x' });
+    await r.fulfill({ json: m ? { produced: [], status: 'empty', total_entities: 2 } : { produced: [], status: 'blocked', error: 'out of scope: 198.51.100.9 is not in the scope' } }); });
+  await p.click('#btnAlcance'); await p.waitForSelector('#alcIn');
+  check(/No scope: nothing is blocked/.test(await p.innerText('#alcance')), 'alcance: sin alcance no se bloquea nada');
+  await p.fill('#alcIn', 'no es un host'); await p.click('#alcGuardar'); await p.waitForTimeout(400);
+  check(/scope not saved/.test(await p.innerText('#status')) && await p.inputValue('#alcIn') === 'no es un host', 'alcance: si no se guarda se dice y no se pierde lo escrito');
+  await p.fill('#alcIn', '203.0.113.0/24'); await p.click('#alcGuardar'); await p.waitForTimeout(400);
+  check(/NOT IN THE SCOPE[\s\S]*login\.example\.com/.test(await p.innerText('#alcance')), 'alcance: activos fuera, con su respaldo');
+  await p.fill('#alcOut', 'a medio escribir'); await p.evaluate(() => correr('ip', '198.51.100.9', 'ports')); await p.waitForTimeout(500);
+  check(/198\.51\.100\.9 is not in the scope/.test(await p.innerText('#alcance .bloq')) && await p.inputValue('#alcOut') === 'a medio escribir', 'alcance: lo bloqueado dice por que y no borra lo que escribes');
+  await p.click('#alcance .bloq button'); check(/write a reason/.test(await p.innerText('#status')) && filas.length === 1, 'alcance: saltarselo pide un motivo');
+  await p.fill('#alcance .bloq input', 'permiso por correo'); await p.click('#alcance .bloq button'); await p.waitForTimeout(900);
+  check(/override[\s\S]*permiso por correo/.test(await p.innerText('#alcance')), 'alcance: con motivo corre y queda en el registro');
+  await p.click('#btnAlcance'); check(await p.isHidden('#cardAlcance'), 'alcance: se cierra');
+  await p.unroute('**/api/v2/scope'); await p.unroute('**/api/v2/run');
 
   // edicion manual del grafo: enlazar 2 nodos y borrar uno (doble confirmacion, sin dialogos)
   const par = await p.evaluate(() => { const ids = nodes.getIds().slice(0, 2); seleccionar(ids); return ids; });
@@ -200,16 +243,35 @@ async function login(ctx) {
   }
 
   if (toca('mapa')) {
-  await p.click('#btnMap'); await p.waitForTimeout(4000);
+  await p.click('#btnMap'); await p.waitForTimeout(4000); await p.click('#wmLayHd');
   for (const r of await p.$$('.wmlay')) { if (!(await r.getAttribute('class')).includes(' on')) { await r.click(); await p.waitForTimeout(250); } }
   await p.waitForTimeout(4000);
   const m1 = await (async () => { await p.route('**/api/v2/map/layer/fires', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ points: [], error: 'fires: ReadTimeout' }) }));
     await p.evaluate(() => mapLoadLayer('fires')); await p.unroute('**/api/v2/map/layer/fires'); return p.innerText('#mapinfo'); })();
   check(/fires: not loaded.*ReadTimeout/.test(m1), 'mapa: capa caida se ve como error, no como 0');
-  const tv = await p.$('.wmtv'); if (tv) { await tv.click(); await p.waitForTimeout(1500); }
+  await p.click('#wmTabFeeds'); const tv = await p.$('.wmtv'); if (tv) { await tv.click(); await p.waitForTimeout(1500); }
   const csp = errs.filter(e => /Content Security Policy/.test(e));
   check(csp.length === 0, `mapa (todas las capas) + Live TV sin violaciones CSP (${csp.length})` + (csp[0] ? ' -> ' + csp[0] : ''));
+  // el mapa y el grafo comparten la seleccion, en los dos sentidos
+  await p.click('#wmTabCase');
+  await p.evaluate(async () => { for (const value of ['48.8584,2.2945', '19.4326,-99.1332']) { await api('/api/v2/entity', jsonOpts({ type: 'place', value })); await new Promise(r => setTimeout(r, 1100)); } await pintarGrafo(); });   // en segundos distintos: la linea de tiempo los separa
+  await p.waitForFunction(() => MAP_D && MAP_D.sites.length >= 2).catch(() => {});
+  await p.waitForTimeout(1200);
+  const en = (lon, lat) => p.evaluate(([x, y]) => { const k = MAP.project([x, y]), r = MAP.getCanvas().getBoundingClientRect(); return [k.x + r.left, k.y + r.top]; }, [lon, lat]);
+  const sel = () => p.evaluate(() => [...SEL].map(i => entMap[i].value).sort().join(' '));
+  await p.evaluate(() => { limpiarSel(); mapaEncuadrar(); }); await p.waitForTimeout(1000);
+  await p.mouse.click(...await en(2.2945, 48.8584)); await p.waitForTimeout(600);
+  check(await sel() === '48.85840,2.29450', `clic en el mapa selecciona en el grafo (${await sel()})`);
+  await p.evaluate(() => irA(Object.values(entMap).find(e => e.value.startsWith('19.43')).id)); await p.waitForTimeout(500);
+  check(await p.evaluate(() => sitioActual() && sitioActual().lat.toFixed(2)) === '19.43', 'clic en el grafo mueve el mapa');
+  await p.click('#wm_area'); const [x1, y1] = await en(-110, 30), [x2, y2] = await en(-90, 10);
+  await p.mouse.move(x1, y1); await p.mouse.down(); await p.mouse.move((x1 + x2) / 2, (y1 + y2) / 2); await p.mouse.move(x2, y2); await p.mouse.up(); await p.waitForTimeout(400);
+  check(await sel() === '19.43260,-99.13320', `un recuadro en el mapa selecciona lo de dentro (${await sel()})`);
+  await p.fill('#wmSol input[type=datetime-local]', '2024-06-21T23:00'); await p.click('#wmSol button'); await p.waitForTimeout(500);
+  check(/night/.test(await p.innerText('#wmSolR')), 'sol: a las 23:00 dice que era de noche');
+  await p.evaluate(() => mapaIrT(0)); const ocultos = await p.evaluate(() => nodes.get().filter(n => n.hidden).length);
   await p.focus('#wmClose'); await p.keyboard.press('Escape'); await p.waitForTimeout(400);
+  check(ocultos > 0 && await p.evaluate(() => nodes.get().every(n => !n.hidden)), `la linea de tiempo esconde en el grafo (${ocultos}) y cerrar el mapa lo devuelve`);
   check(await p.evaluate(() => !document.getElementById('mapwrap').classList.contains('open') && document.activeElement.id === 'btnMap'), 'Esc cierra el mapa');
   }
   const js = errs.filter(e => !/Content Security Policy/.test(e) && !/Failed to load resource/.test(e));
@@ -238,9 +300,10 @@ async function login(ctx) {
   check(/Agregar al grafo/.test(await e.p.innerText('#btnAgregar')) && await e.p.getAttribute('html', 'lang') === 'es', 'navegador en español: UI en español');
   await e.p.fill('#value', 'report.com'); await e.p.click('#btnAgregar'); await e.p.waitForTimeout(700);
   await e.p.evaluate(async () => { await fetch('/api/v2/entity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'org', value: 'Tools' }) }); await pintarGrafo(); });
+  await e.p.selectOption('#type', 'cve'); await e.p.fill('#value', 'cve-2021-44228'); await e.p.click('#btnAgregar'); await e.p.waitForTimeout(500);
   await e.p.click('#btnTabla');
   const filas = await e.p.$$eval('#tabla tbody tr', rs => rs.map(r => r.cells[1].textContent + ':' + r.cells[2].textContent));
-  check(filas.includes('org:Tools') && filas.includes('domain:report.com'), `los datos del caso no se traducen (${filas})`);
+  check(filas.includes('org:Tools') && filas.includes('cve:CVE-2021-44228') && filas.includes('domain:report.com'), `los datos del caso no se traducen (${filas})`);
   for (const id of ['btnSearch', 'btnStats', 'btnOpsec', 'btnKeys', 'btnPlaybooks', 'btnExports', 'btnTriage', 'btnDiff', 'btnBrief', 'btnMsf']) { await e.p.evaluate(x => document.getElementById(x).click(), id); await e.p.waitForTimeout(250); }
   if (process.env.OBS_SHOTS) { await e.p.keyboard.press('Escape'); await e.p.screenshot({ path: process.env.OBS_SHOTS + '/es.png' }); }
   check(e.errs.filter(x => !/Failed to load/.test(x)).length === 0, 'paneles en español sin errores JS' + (e.errs[0] || ''));

@@ -134,8 +134,12 @@ def test_pgp_y_hashlookup(monkeypatch):
     monkeypatch.setattr(ob.SESSION, 'get', lambda url, **k: _R(status=404))
     assert _run('pgp_keys', 'email', 'a@b.com')[2] == 'empty'
     assert _run('hashlookup', 'hash', 'a' * 32)[2] == 'empty'
-    monkeypatch.setattr(ob.SESSION, 'get', lambda url, **k: _R(js={'FileName': 'kernel32.dll'}))
+    monkeypatch.setattr(ob.SESSION, 'get', lambda url, **k: _R(js={'FileName': 'kernel32.dll', 'SHA-1': 'B' * 40}))
     assert 'known-file' in _run('hashlookup', 'hash', 'b' * 40)[0].tags
+    # el catalogo tambien tiene malware (WannaCry, EICAR): nunca "archivo conocido" a secas
+    monkeypatch.setattr(ob.SESSION, 'get', lambda url, **k: _R(js={'FileName': 'x', 'SHA-256': 'C' * 64, 'KnownMalicious': 'malshare.com'}))
+    e = _run('hashlookup', 'hash', 'c' * 64)[0]
+    assert 'malicious' in e.tags and 'known-file' not in e.tags and e.properties['malware_segun'] == 'malshare.com'
 
 
 def test_identidades(monkeypatch):

@@ -50,6 +50,7 @@ POR_REGLA = {
     'cert-expired': 'Renew the TLS certificate and automate renewal (ACME / certbot) with expiry monitoring.',
     'invalid-cert': 'Install a valid certificate for the exact hostname from a trusted CA.',
     # reputacion / amenaza
+    'malware-hash': 'Do not open it. Isolate the machine it came from, look for the same hash on the others and keep a copy for analysis.',
     'ip-malicious': 'Investigate the IP: if it is yours, look for compromise; if it talks to you, block it at the edge.',
     'ip-listed': 'Find out why the IP is listed (spam, malware, scanning), fix the cause and request delisting.',
     'ip-abusive': 'Block or rate-limit the IP and check your logs for activity from it.',

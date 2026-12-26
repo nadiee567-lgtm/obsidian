@@ -86,7 +86,7 @@ def test_maigret_parses_profiles(monkeypatch):
            "[+] YouTube: https://www.youtube.com/@nadiee/about\n"
            "[+] Using sites database: /home/user/.maigret/data.json\n")
     monkeypatch.setattr(ob, '_which', lambda t: True)
-    monkeypatch.setattr(ob, 'run_tool', lambda *a, **k: out)
+    monkeypatch.setattr(ob, 'run_tool', lambda a, **k: '' if '--site' in a else out)   # el control no encuentra nada
     prod, _, _ = _run('maigret', 'user', 'nadiee')
     urls = {p.value for p in prod if p.type == 'url'}
     assert 'https://github.com/nadiee' in urls

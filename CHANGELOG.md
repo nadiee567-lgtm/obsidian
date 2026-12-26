@@ -6,6 +6,118 @@ to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-26
+
+### Added
+- **The mirror** (`◈ mirror`, key `m`, `mirror` in the CLI, a section in the report): the case
+  weighs itself. Every transform declares its real origin, so three modules that read the same
+  database count as one voice. It shows what is corroborated, what hangs from a single source,
+  what falls if a datum or a source is false, which sources contradict each other, which test
+  to run next, who did not answer and who knows what you are investigating. **Strengthen**
+  runs those tests one by one, without contacting the target, and says how much the case
+  firmed up. No AI.
+- **22 keyless passive transforms** that work as second opinions:
+  `subdomain_center`, `mnemonic_pdns`, `mnemonic_ip`, `dns_consensus`, `geo_ipwhois`,
+  `geo_maxmind`, `asn_info`, `peeringdb_asn`, `netblock_info`, `gleif_org`, `wikidata_org`,
+  `orcid_person`, `crates_user`, `codeberg_user`, `devto_user`, `chesscom_user`,
+  `codeforces_user`, `huggingface_user`, `minecraft_user`, `repo_info`, `cve_record`,
+  `mempool_balance`.
+- **The scope** (`⛨ scope`, `scope` in the CLI, a section in the report): optional, per case. Load the
+  hosts, networks and exclusions you were authorized to touch, and whatever contacts a target outside
+  them does not run (transforms, chained recon, playbooks, monitor, repeater, host tools, redirects).
+  Passive sources are never blocked, and you can override a block by giving a reason. With the mirror,
+  it says how proven each asset is before you touch it.
+- **The map is now the graph seen by place.** Side by side, with a shared selection. Domains, ports,
+  technologies and CVEs take the place of the IP they hang from; each point says how certain it is
+  (three databases compared, an uncertainty circle, shared IPs hollow); alerts for quakes, disasters
+  and fires that reach the case; a timeline that moves map and graph; box selection; points you mark
+  (new `place` type); satellite view; sun and shadows to check a photo; colours by risk, certainty,
+  scope, mirror or type. Also a section in the report and `map` in the CLI.
+- **`triangulate`**: where a server can really be, from its ping to about 30 public probes. It
+  exposes false locations and anycast, and the mirror counts it as a contradiction. Never runs in an
+  automatic recon.
+- `place_name` and `place_photos` (OpenStreetMap, Wikimedia Commons). 170 transforms in total.
+- CVEs can be added by hand from the type menu, not only from the CLI.
+- **Log of contacts**: what contacted a target, when and with what result, with or without a scope.
+- The case remembers which sources did not answer, and which data you typed yourself.
+
+### Changed
+- Basemap tiles go through the server, so Tor or the proxy covers what area you look at. Before, the
+  browser asked the tile provider directly.
+- `metadata` keeps the time of the photo; `chronolocation` computes the sun instead of only linking.
+- **A slow source no longer holds the recon.** Each transform has its own time limit, counted from
+  its own start, and a hung one gives its place to the next. Before, one could hold the whole
+  batch for minutes.
+- **When the local DNS stays silent** (some routers and DNSSEC resolvers never answer "does not
+  exist"), names are asked over HTTPS to Cloudflare. It goes through Tor or the proxy when they
+  are on, and never goes out with the kill-switch on and no Tor.
+- `Ctrl+C` during a CLI recon saves what had already arrived.
+- The graph stays in view while you read the side panel.
+- **Technologies keep their version** (`nginx 1.18.0`, not `nginx`) when the server, nmap, Shodan or
+  InternetDB give it.
+- The node panel no longer hides data after the eighth property: the rest folds under a counter,
+  and what could not be checked goes first.
+- The Tools view and `run` in the CLI show what a transform learned about the target itself
+  (end of life, EPSS, reputation...). It used to read "0 results".
+- The same alias on another platform counts as a guess in the mirror until two platforms agree.
+- `buckets` takes seconds instead of a minute.
+
+### Fixed
+- **False "nothing found"**, the worst kind of bug here. Each was found by asking for something
+  with a known answer:
+  - `hashlookup` tagged known malware (WannaCry) as a known, legitimate file. It is now
+    `malicious` and a critical finding.
+  - `cve_lookup` returned nothing for `nginx 1.18.0` or `OpenSSH 8.2`, and read only the newest 200
+    CVEs of a product. It now reads up to 2,000, keeps those whose range covers the version, puts
+    exploited ones first, and says how many it checked.
+  - `eol` ignored the version written in the name.
+  - `urlscan` was always empty: the service answers "0 results" to a browser User-Agent.
+  - `wayback` spent its 300 rows on the home page and hardly ever reached a subdomain.
+  - `tech`, `http_probe`, `favicon_hash`, `exposed_files` and the screenshot reported sites that only
+    speak plain HTTP as down.
+  - `transliterate` left Latin letters inside Cyrillic names.
+  - `wikidata_org` did not know that "Google LLC" is Google.
+  - `sherlock` did not mention the sites it could not reach; without a network it read "no accounts".
+    It now says what share of the sites was not checked. `maigret` did the opposite: with 1 site in
+    10 blocked it threw away the other nine.
+  - `theharvester` prints the same thing with no network as with no data.
+  - A source that answers with a **web page instead of data** (notice, challenge, moved feed) counted as an
+    empty list: `ip_blocklist`, `tor_exit`, `openphish`, `disposable_email`, `breaches`, `pgp_keys`,
+    `reverse_ip`, `subdomains_ht` and `rapiddns` read "clean". `buckets` even listed ten that did not
+    exist, and took a 429 or a 500 for "there is none".
+  - An answer `200` that only carries an error message counted as "no data". And `hashlookup` tagged a file
+    as known and legitimate with any `200`, even if the answer was not about that file.
+- **Accounts that do not exist.** Some sites answer "yes" to any username: a made-up one had 11 profiles
+  in `sherlock`. `sherlock` and `maigret` now ask those sites again for a random name and discard the
+  ones that also say yes, and tell you which.
+- A tool that ran out of time threw away everything it had found. What arrived is kept, and the rest is
+  reported as not checked.
+- A domain that does not exist was reported as "spoofable".
+- `breaches` counted the same breach twice when two sources wrote it differently (`500px`, `500px.com`).
+- Names that do not exist took 30 seconds or more each on a slow local DNS. They take a few.
+- Page titles and text with accents came out broken (`MÃ©xico`) when the server does not declare its
+  encoding. Pages are now read like a browser does. Titles no longer show `&iacute;`.
+- A URL whose domain does not exist said "blocked (SSRF)" after up to two minutes. It says the name does not
+  resolve, in seconds.
+- `wayback_urls` brought scraps of broken HTML as if they were addresses.
+- **Silent cuts.** Transforms that show only the first results now say so (`30 of 323`), and always pick the
+  same ones: some chose 15 at random on each run. `github_sec` states its scope (last commits of up to 10
+  repos), because its "nothing found" read as "no secrets on their GitHub".
+- `mnemonic_ip` returned pieces of SPF macros as if they were domains.
+- **Names made up by wildcard DNS** counted as evidence: in a real recon, 358 of 375 "subdomains"
+  answered only because the domain answers to anything. Every source is now checked, the mirror
+  treats those names as a guess unless a certificate was issued for them, and they no longer
+  show up as shared points.
+- The local AI answered 404 when the default model was not installed. It now uses one that is,
+  or says which command to run.
+- **Terminal injection**: control codes and bidi marks inside target data (page titles, TXT,
+  WHOIS) reached the terminal from the CLI. They are now replaced.
+- `wayback_since` held the most recent capture instead of the first one.
+- The same GitHub repository and the same ASN appeared as two nodes under different names.
+- A datum no longer links to itself.
+- New nodes with no link to what was on screen piled up in the center of the graph.
+- The password checker speaks Spanish in the Spanish interface.
+
 ## [2.2.0] - 2026-12-25
 
 ### Added

@@ -13,7 +13,9 @@ import sqlite3
 import datetime
 
 from core.modelo import Store
-from core.persistencia import save_store, load_store, record_event, read_history
+from core import alcance as _alcance
+from core.persistencia import (save_store, load_store, record_event, read_history, leer_alcance,
+                               fijar_alcance, leer_contactos)
 from core.validacion import _case_slug
 
 
@@ -130,6 +132,28 @@ class Manager:
         r = self._path(name)
         return read_history(r) if (r and os.path.exists(r)) else []
 
+    def alcance(self, name, store, dentro=None, fuera=None):
+        """Pone en `store` el alcance que hay en disco (otro proceso pudo cambiarlo). Con `dentro` y
+        `fuera` lo cambia antes; el cambio queda en la bitacora. ValueError si una linea no se entiende."""
+        r = self._path(name)
+        if not r or not os.path.exists(r):
+            raise KeyError('workspace not found')
+        store.alcance = leer_alcance(r)
+        if dentro is not None:
+            nuevo = _alcance.crear(dentro, fuera or ())
+            if nuevo != store.alcance:
+                nota = 'removed' if not nuevo else 'allowed: ' + (', '.join(nuevo['in']) or 'everything else') + (
+                    ' · excluded: ' + ', '.join(nuevo['out']) if nuevo['out'] else '')
+                temporal = Store()
+                _alcance.cerrar(_alcance.anotar(temporal, 'scope', name, 'scope', nota), 'ok')
+                fijar_alcance(r, nuevo, temporal.contactos.values())
+                store.alcance = nuevo
+        return store.alcance
+
+    def contactos(self, name):
+        r = self._path(name)
+        return leer_contactos(r) if (r and os.path.exists(r)) else []
+
     def _dir_snaps(self, name):
         slug = _case_slug(name)
         d = os.path.join(self.dir, '_snapshots', slug) if slug else None
@@ -179,6 +203,10 @@ class Manager:
         source = os.path.join(d, _case_slug(snap_id) + '.db') if _case_slug(snap_id) else None
         if not source or not os.path.exists(source):
             raise KeyError('snapshot not found')
-        if os.path.exists(r):
+        # volver atras el caso no borra lo que ya tocaste ni lo que te autorizaron
+        previo = (leer_alcance(r), leer_contactos(r)) if os.path.exists(r) else None
+        if previo:
             self.snapshot(name)
         _copiar_db(source, r)
+        if previo:
+            fijar_alcance(r, *previo)

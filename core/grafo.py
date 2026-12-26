@@ -45,7 +45,8 @@ def convergencias(store, minimo=2):
     out = []
     for eid, ps in padres.items():
         e = store.get(eid)
-        vivos = [store.get(p) for p in ps if store.get(p)]
+        # un nombre que solo contesta el DNS comodin apunta ahi como cualquiera inventado: no es coincidencia
+        vivos = [x for p in ps if (x := store.get(p)) and 'wildcard' not in x.tags]
         if e and len(vivos) >= minimo:
             out.append({**_mini(e), 'desde': [_mini(p) for p in vivos]})
     return sorted(out, key=lambda x: -len(x['desde']))

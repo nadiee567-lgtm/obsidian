@@ -29,13 +29,13 @@ def _t_screenshot_sub(entity, ctx):
     W._screenshot(entity)
 
 
-@transform(input='domain', outputs=(), name='nuclei', activo=True,
+@transform(input='domain', outputs=(), name='nuclei', tope=160, activo=True,
            description='Template-based vulnerability scan (nuclei)')
 def _t_nuclei_dom(entity, ctx):
     W._nuclei(entity)
 
 
-@transform(input='subdomain', outputs=(), name='nuclei_sub', activo=True,
+@transform(input='subdomain', outputs=(), name='nuclei_sub', tope=160, activo=True,
            description='Subdomain vulnerability scan (nuclei)')
 def _t_nuclei_sub(entity, ctx):
     W._nuclei(entity)
@@ -55,27 +55,66 @@ def _t_tech_sub(entity, ctx):
         ctx.emit('tech', t, label='uses')
 
 
-@transform(input='tech', outputs=('cve',), name='cve_lookup',
-           description='High/Critical CVEs associated with the technology (NVD). NO version -> verify applicability')
+# como se anuncia el programa -> como lo llama NVD
+_NOMBRE_NVD = {'apache': 'apache http_server', 'httpd': 'apache http_server', 'apache httpd': 'apache http_server',
+               'microsoft-iis': 'internet_information_services', 'iis': 'internet_information_services'}
+
+
+@transform(input='tech', outputs=('cve',), name='cve_lookup', tope=120,
+           description='High/Critical CVEs of the technology (NVD). With a version, only the ones whose range covers it; without one, verify applicability')
 def _t_cve_lookup(entity, ctx):
-    kw = entity.value
+    kw, ver = W._tec_version(entity.value)
+    ver = ver or str(entity.properties.get('version') or '').strip()
+    if ver:   # con version hay que acertar el PRODUCTO, y estos se anuncian con otro nombre
+        kw = _NOMBRE_NVD.get(kw.lower(), kw)
     # Una sola request SIN filtro de severidad y filtramos HIGH+CRITICAL del lado
     # cliente (antes solo CRITICAL -> se perdian los HIGH), con cache TTL para no
     # agotar el limite keyless (5/30s) entre varias techs o al re-correr.
-    for v in W._nvd_cves(kw):
-        if len(ctx.emitidas) >= 30:
-            break
+    def _conocido(n, vs):
+        return any(W._cpe_matches((v.get('cve') or {}).get('configurations', []), n) for v in vs)
+    vulns = W._nvd_cves(kw)
+    corto = kw.split(' ')[0]
+    if ver and corto != kw and not _conocido(kw, vulns):   # nmap dice 'Samba smbd', NVD solo 'samba'
+        otros = W._nvd_cves(corto)
+        if _conocido(corto, otros):
+            kw, vulns = corto, otros
+    total = W._NVD_TOTAL.get(kw, 0)
+    parcial = total > len(vulns)
+    if ver and parcial:
+        vistos = {(v.get('cve') or {}).get('id') for v in vulns}
+        vulns = vulns + [v for v in W._nvd_de_version(kw, ver, vulns)
+                         if (v.get('cve') or {}).get('id') not in vistos]
+    tocan = {}
+    for v in vulns:
         cve = v.get('cve', {}) or {}
-        cid = cve.get('id')
-        if not cid:
-            continue
         sev = W._cvss_severity(cve)
-        if sev not in ('HIGH', 'CRITICAL'):
-            continue
-        if W._cpe_matches(cve.get('configurations', []), kw):
-            e = ctx.emit('cve', cid, label=f'{sev.lower()} CVE', severity=sev)
-            if e:
-                e.tag('version-unverified')
+        if cve.get('id') and sev in ('HIGH', 'CRITICAL') and W._cpe_matches(cve.get('configurations', []), kw, ver):
+            tocan[cve['id']] = sev
+    elegidos = list(tocan)
+    if len(elegidos) > 30:   # no caben: primero los que ya se explotan (KEV), luego los criticos
+        try:
+            kev = W._cisa_kev_set()
+        except Exception:
+            kev = ()
+        elegidos.sort(key=lambda c: (c not in kev, tocan[c] != 'CRITICAL'))
+    for cid in elegidos[:30]:
+        e = ctx.emit('cve', cid, label=f'{tocan[cid].lower()} CVE', severity=tocan[cid])
+        if e and not ver:
+            e.tag('version-unverified')
+    # "vacio" sin decir que se miro se lee como "limpio": decirlo, o fallar si no se pudo
+    n, quien = len(tocan), f'{kw} {ver}'.strip()
+    if n:
+        entity.properties['cve_status'] = (
+            f'{n} high/critical CVEs for {quien}' + (' (30 shown: exploited and critical first)' if n > 30 else '')
+            + (f' -- {len(vulns)} of the {total} that mention it were checked' if parcial else '')
+            + ('. Distros backport fixes without changing the version: confirm' if ver else ''))
+    elif parcial:
+        raise RuntimeError(f'NVD: {len(vulns)} of the {total} CVEs mentioning {kw} were checked and none '
+                           f'covers {quien} -- the rest were NOT checked')
+    elif not _conocido(kw, vulns):
+        entity.properties['cve_status'] = f'NVD lists no product called "{kw}": not checked, NOT the same as clean'
+    else:
+        entity.properties['cve_status'] = f'no high/critical CVE covers {quien} in NVD'
 
 
 @transform(input='cve', outputs=(), name='cve_intel',
@@ -110,13 +149,20 @@ def _t_eol(entity, ctx):
     """Is this software past its support window? EOL = no security patches = risk.
     Flags 'eol' only when a known version falls in an EOL cycle, or when even the
     newest release is already EOL -- honest, no false positives."""
-    slug = re.sub(r'[^a-z0-9.+-]', '', (entity.value or '').lower().split(' ')[0])
-    if not slug:
+    nombre, ver = W._tec_version(entity.value)
+    ver = ver or str(entity.properties.get('version') or '').strip()
+    palabras = [p for p in (re.sub(r'[^a-z0-9.+-]', '', x.replace('_', '-')) for x in nombre.lower().split()) if p]
+    if not palabras:
         return
     # H4: 404 = software no rastreado por endoflife.date (empty legitimo); otro
     # no-200 = fallo de fuente -> error, no "no esta EOL" en falso.
-    r = W.SESSION.get(f'https://endoflife.date/api/{slug}.json', timeout=10)
-    if r.status_code == 404:
+    # 'f5 nginx' (de un CPE) esta como 'nginx', y 'Apache Tomcat' como 'tomcat'
+    for slug in dict.fromkeys(('-'.join(palabras), palabras[-1], palabras[0])):
+        r = W.SESSION.get(f'https://endoflife.date/api/{slug}.json', timeout=10)
+        if r.status_code != 404:
+            break
+    else:
+        entity.properties['eol_status'] = 'not tracked by endoflife.date: support unknown'
         return
     if r.status_code != 200:
         raise RuntimeError(f'endoflife.date HTTP {r.status_code} -- could not check EOL')
@@ -128,17 +174,22 @@ def _t_eol(entity, ctx):
     def _es_eol(c):
         e = c.get('eol')
         return e is True or (isinstance(e, str) and e < today)
-    ver = str(entity.properties.get('version', '')).strip()
+    def _marca(c, que):
+        fin = c.get('eol')
+        if _es_eol(c):
+            entity.tag('eol')
+            entity.properties['eol_since'] = fin
+            entity.properties['eol_status'] = f'{que}: end of life' + (f' since {fin}' if isinstance(fin, str) else '')
+        else:
+            entity.properties['eol_status'] = f'{que}: supported' + (f' until {fin}' if isinstance(fin, str) else '')
     if ver:
-        for c in cycles:
-            if ver.startswith(str(c.get('cycle', '\0'))):
-                if _es_eol(c):
-                    entity.tag('eol')
-                    entity.properties['eol_since'] = c.get('eol')
-                return
+        for c in cycles:   # por partes enteras: 1.31 no es del ciclo 1.3
+            if f'{ver}.'.startswith(f"{c.get('cycle')}."):
+                return _marca(c, f"{slug} {c.get('cycle')}")
     if _es_eol(cycles[0]):
-        entity.tag('eol')
-        entity.properties['eol_since'] = cycles[0].get('eol')
+        return _marca(cycles[0], f'{slug}, every version')
+    entity.properties['eol_status'] = (f'{slug} {ver}: version not in the list' if ver
+                                       else f'{slug}: no version known, support unknown')
 
 
 @transform(input='email', outputs=(), name='comb',

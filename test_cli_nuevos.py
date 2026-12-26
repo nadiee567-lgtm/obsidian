@@ -83,3 +83,57 @@ def test_monitor_once(monkeypatch, capsys):
     assert llamadas and 'new entity' in out
     assert cli._gestor.load(ws).find('ip', '93.184.216.34') is not None   # el ciclo guardo el caso
     assert cli.main(['monitor', '-w', 'no-existe-xyz', '--once']) == 1
+
+
+def test_un_dato_hostil_no_manda_ordenes_a_la_terminal(capsys):
+    import obsidian_cli
+    obsidian_cli.print('titulo\x1b]0;pwn\x07', 'a\u202emoc.x', 'normal\tñ\n', 7)
+    out = capsys.readouterr().out
+    assert not set(out) & {'\x1b', '\x07', '\u202e'} and 'normal\tñ\n 7' in out
+
+
+def test_el_comando_que_sugiere_el_espejo_se_puede_pegar(monkeypatch, capsys):
+    """Orden de argumentos correcto y valores hostiles entre comillas."""
+    import shlex
+
+    import obsidian_cli as cli
+    from core.modelo import Store
+    s = Store()
+    r = s.sembrar('domain', 'example.com')
+    e = s.create('user', 'ana')
+    e.note_provenance('crtsh', r.id)
+    monkeypatch.setattr(cli, '_store', lambda *a, **k: s)
+    monkeypatch.setattr(cli, 'espejo', lambda *a, **k: {**_espejo(s, cli.REGISTRO), 'pruebas': [
+        {'value': 'x', 'nivel': 'guess', 'transform': 'crtsh', 'toca': False,
+         'sobre': {'type': 'domain', 'value': 'a.com; rm -rf ~'}}]})
+    assert cli.main(['mirror', '-w', 'caso']) == 0
+    linea = next(x for x in capsys.readouterr().out.splitlines() if 'obsidian run' in x)
+    args = shlex.split(linea.split('obsidian ', 1)[1])
+    a = cli.build_parser().parse_args(args)
+    assert (a.type, a.value, a.transform, a.workspace) == ('domain', 'a.com; rm -rf ~', 'crtsh', 'caso')
+
+
+from core.espejo import espejo as _espejo  # noqa: E402
+
+
+def test_reforzar_corre_solo_pruebas_que_no_tocan_al_objetivo(monkeypatch, capsys):
+    from core.modelo import Store
+    s = Store()
+    r = s.sembrar('domain', 'example.com')
+    e = s.create('subdomain', 'mail.example.com')
+    e.note_provenance('crtsh', r.id)
+    corridos = []
+
+    def _corre(t, ent, store):
+        corridos.append(t)
+        assert not t.toca_objetivo and not t.activo and not t.requires_key
+        ent.properties['explorado'] = sorted({*ent.properties.get('explorado', ()), t.name})
+        if t.name == 'dns_resolve_sub':
+            ent.properties['resolves'] = True
+        return [], 'ok', None
+    monkeypatch.setattr(cli, '_store', lambda *a, **k: s)
+    monkeypatch.setattr(cli, '_save', lambda *a, **k: None)
+    monkeypatch.setattr(cli, '_preparar_red', lambda a: '')
+    monkeypatch.setattr(cli, 'run_with_status', _corre)
+    assert cli.main(['mirror', '-w', 'caso', '--strengthen', '3']) == 0
+    assert 1 <= len(corridos) <= 3 and 'FIRMNESS 0% → 100%' in capsys.readouterr().out

@@ -11,24 +11,70 @@ obsidian_web siguen aplicando)."""
 import sys
 import os
 import re
+import secrets
 from core.transforms import transform
 
 W = sys.modules.get('obsidian_web') or sys.modules['__main__']
 
 
-@transform(input='user', outputs=('platform',), name='sherlock',
-           description='User accounts across 400+ platforms (Sherlock)')
+def _dicen_que_si_a_todo(argv, sitios):
+    """Control: the same tool, only on the sites that said yes, with a made-up username. The ones
+    that say yes again prove nothing (like wildcard DNS). None = the control could not run."""
+    if not sitios:
+        return set()
+    out = W.run_tool([argv[0], 'q' + secrets.token_hex(6), *argv[1:],
+                      *(x for s in sitios for x in ('--site', s))], timeout=40)
+    if out.startswith(('[Timeout', '[Error:')) or 'Traceback (most recent call last)' in out:
+        return None
+    return {s.strip() for s in re.findall(r'\[\+\]\s*([^:\n]+):\s*https?://', out)} & set(sitios)
+
+
+def _anota_control(entity, nombre, falsos):
+    if falsos is None:
+        entity.properties[f'{nombre}_control'] = 'the made-up username test could not run: check each profile'
+    elif falsos:
+        entity.properties[f'{nombre}_discarded'] = 'say yes to any username: ' + ', '.join(sorted(falsos))
+
+
+def _responde(url):
+    try:
+        return W.SESSION.get(url, timeout=6).status_code < 500
+    except Exception:
+        return False
+
+
+def _anota_sin_revisar(entity, nombre, pct, hallados):
+    if not hallados and pct >= 50:
+        raise RuntimeError(f'{nombre}: too many connection errors -- NOT checked')
+    entity.properties.pop(f'{nombre}_unchecked', None)
+    if pct >= 1:
+        entity.properties[f'{nombre}_unchecked'] = f'{min(pct, 100):.0f}% of the sites blocked us or failed'
+
+
+@transform(input='user', outputs=('platform',), name='sherlock', tope=210,
+           description='User accounts across 400+ platforms (Sherlock). Sites that also say yes to a made-up '
+                       'username are discarded')
 def _t_sherlock(entity, ctx):
     if not W._which('sherlock'):
         raise RuntimeError('sherlock not installed -- NOT run, this is NOT "no results"')
-    out = W.run_tool(['sherlock', entity.value, '--timeout', '5', '--print-found', '--no-color'], timeout=150)
-    W._check_tool(out)
+    out = W.run_tool(['sherlock', entity.value, '--timeout', '5', '--print-all', '--no-color'], timeout=150)
+    hay = {m.group(1).strip(): m.group(2) for linea in out.splitlines()
+           if (m := re.match(r'\[\+\]\s*(.+?):\s*(https?://\S+)', linea.strip()))}
+    if not hay:
+        W._check_tool(out)
     if 'Problem while attempting to access' in out:   # no bajo su lista de sitios
         raise RuntimeError('sherlock could not load its site list -- NOT checked')
-    for linea in out.splitlines():
-        m = re.match(r'\[\+\]\s*(.+?):\s*(https?://\S+)', linea.strip())
-        if m:
-            ctx.emit('platform', m.group(1).strip(), label='profile', url=m.group(2).strip())
+    falsos = _dicen_que_si_a_todo(['sherlock', '--timeout', '5', '--print-found', '--no-color'], list(hay))
+    _anota_control(entity, 'sherlock', falsos)
+    for sitio, url in hay.items():
+        if sitio not in (falsos or ()):
+            ctx.emit('platform', sitio, label='profile', url=url)
+    # --print-found callaba los sitios caidos o que nos bloquean: sin red salia "vacio"
+    noes = re.findall(r'^\s*\[-\]\s*[^:\n]+:\s*(.+)', out, re.M)
+    fallos = sum(not re.match(r'Not Found|Illegal Username', n) for n in noes)
+    _anota_sin_revisar(entity, 'sherlock', 100 * fallos / max(1, len(noes) + len(hay)), hay)
+    if out.startswith('[Timeout'):
+        raise RuntimeError('sherlock ran out of time: these are only the sites it reached, the rest were NOT checked')
 
 
 @transform(input='user', outputs=('email', 'repo'), name='github_user',
@@ -48,8 +94,8 @@ def _t_github(entity, ctx):
     W._gh_raise_si_falla(repos, f' (repos of {entity.value})')
     if repos.status_code == 200:
         for repo in repos.json():
-            if repo.get('name'):
-                ctx.emit('repo', repo['name'], label='repo',
+            if repo.get('full_name'):   # dueno/nombre, igual que github_sec: si no, el mismo repo salia dos veces
+                ctx.emit('repo', repo['full_name'], label='repo',
                            lenguaje=repo.get('language'), stars=repo.get('stargazers_count'))
 
 
@@ -81,7 +127,7 @@ def _t_ports(entity, ctx):
         ctx.emit('port', f'{entity.value}:{num}', label='open', service=service)
 
 
-@transform(input='ip', outputs=('port', 'tech'), name='deep_scan', activo=True, local=True,
+@transform(input='ip', outputs=('port', 'tech'), name='deep_scan', tope=310, activo=True, local=True,
            description='Deep nmap: top-1000 ports + service/version + default NSE scripts (-sV -sC). '
                        'Emits detected services as tech (pivots to CVEs). Aim ONLY at hosts you are authorized to scan')
 def _t_deep_scan(entity, ctx):
@@ -97,7 +143,8 @@ def _t_deep_scan(entity, ctx):
         version = ' '.join(parts[3:]).strip() if len(parts) > 3 else ''
         ctx.emit('port', f'{entity.value}:{num}', label='open', service=service, version=version)
         if len(parts) > 3 and re.match(r'^[A-Za-z]', parts[3]):
-            ctx.emit('tech', parts[3], label='service')
+            _, ver = W._tec_version(version)   # 'OpenSSH 8.2p1 Ubuntu 4ubuntu0.5'
+            ctx.emit('tech', f'{version.split(ver)[0].strip()} {ver}' if ver else parts[3], label='service')
 
 
 @transform(input='ip', outputs=('port', 'cve', 'domain', 'subdomain', 'tech'), name='internetdb',
@@ -124,13 +171,15 @@ def _t_internetdb(entity, ctx):
         if seg and seg[0] in ('a', 'o', 'h'):
             seg = seg[1:]
         name = ' '.join(dict.fromkeys(seg[:2])) if seg else ''
+        if name and len(seg) > 2 and re.match(r'\d', seg[2]):
+            name += f' {seg[2]}'
         if name:
             ctx.emit('tech', name, label='cpe')
     for t in d.get('tags') or []:
         entity.tags.add(str(t))
 
 
-@transform(input='ip', outputs=('ip', 'port'), name='range_scan', activo=True, local=True, third_party=True,
+@transform(input='ip', outputs=('ip', 'port'), name='range_scan', tope=310, activo=True, local=True, third_party=True,
            description='Active scan of the /24 the IP belongs to: live hosts + open ports (nmap top-20). Aim ONLY at ranges you are authorized to scan')
 def _t_range_scan(entity, ctx):
     oct_ = entity.value.split('.')
@@ -156,7 +205,7 @@ def _t_range_scan(entity, ctx):
                 ctx.store.relate(host, p, 'open-port')
 
 
-@transform(input='email', outputs=('platform',), name='holehe',
+@transform(input='email', outputs=('platform',), name='holehe', tope=160,
            description='Sites where the email is registered -- ~120 services (holehe, keyless)')
 def _t_holehe(entity, ctx):
     if not W._which('holehe'):
@@ -168,29 +217,38 @@ def _t_holehe(entity, ctx):
     sites = {s.lower() for k, s in marcas if k == '+'}
     bloqueados = sum(k == 'x' for k, _ in marcas)
     if not sites and bloqueados * 2 >= len(marcas):   # incluye 0 sitios revisados
-        raise RuntimeError(f'holehe: {bloqueados} de {len(marcas)} rate-limited sites -- could not check')
+        raise RuntimeError(f'holehe: {bloqueados} of {len(marcas)} sites rate-limited us -- could not check')
     for site in sorted(sites):
         ctx.emit('platform', site, label='registered')
     if sites:
         entity.tags.add('has-accounts')
 
 
-@transform(input='user', outputs=('url',), name='maigret',
+@transform(input='user', outputs=('url',), name='maigret', tope=260,
            description='Profiles across 500+ sites for a username -- deeper than sherlock (maigret, keyless)')
 def _t_maigret(entity, ctx):
     if not W._which('maigret'):
         raise RuntimeError('maigret not installed -- NOT run, this is NOT "no results"')
     out = W.run_tool(['maigret', entity.value, '--no-color', '--timeout', '10',
                     '--top-sites', '150', '-n', '30'], timeout=200)
-    W._check_tool(out)
-    seen = set()
+    seen = {}
     for line in out.splitlines():
-        m = re.search(r'\[\+\]\s+[^:]+:\s+(https?://\S+)', line)
-        if m and m.group(1) not in seen:
-            seen.add(m.group(1))
-            ctx.emit('url', m.group(1), label='maigret')
-    if not seen and 'Too many errors of type' in out:   # sale con rc=0
-        raise RuntimeError('maigret: too many connection errors -- NOT checked')
+        m = re.search(r'\[\+\]\s+([^:]+):\s+(https?://\S+)', line)
+        if m and m.group(2) not in seen.values():
+            seen[m.group(1).strip()] = m.group(2)
+    if not seen:
+        W._check_tool(out)
+    falsos = _dicen_que_si_a_todo(['maigret', '--no-color', '--timeout', '10'], list(seen))
+    _anota_control(entity, 'maigret', falsos)
+    for sitio, url in seen.items():
+        if sitio not in (falsos or ()):
+            ctx.emit('url', url, label='maigret')
+    if out.startswith('[Timeout'):
+        raise RuntimeError('maigret ran out of time: these are only the sites it reached, the rest were NOT checked')
+    # avisa desde el 3% de sitios con error y sale con rc=0; sin porcentaje legible se toma como todo
+    errores = re.findall(r'Too many errors of type "[^"]*"(?: \(([\d.]+)%\))?', out)
+    pct = sum(float(p or 100) for p in errores)
+    _anota_sin_revisar(entity, 'maigret', pct, seen)
 
 
 @transform(input='domain', outputs=('email', 'subdomain'), name='theharvester',
@@ -200,9 +258,9 @@ def _t_theharvester(entity, ctx):
     if not bin_:
         raise RuntimeError('theHarvester not installed -- NOT run, this is NOT "no results"')
     dom = entity.value.lower()
-    # solo fuentes que OBSIDIAN no consulta ya (crtsh/certspotter/hackertarget/rapiddns son
+    # solo fuentes que OBSIDIAN no consulta ya (crtsh/certspotter/hackertarget/rapiddns/subdomaincenter son
     # transforms propios): repetirlas costaba 16-38 s por recon sin datos nuevos
-    out = W.run_tool([bin_, '-d', dom, '-b', 'subdomaincenter,thc,duckduckgo,arquivo', '-l', '500'], timeout=60)
+    out = W.run_tool([bin_, '-d', dom, '-b', 'thc,duckduckgo,arquivo', '-l', '500'], timeout=60)
     W._check_tool(out)
     if 'Invalid source' in out:
         raise RuntimeError('theHarvester rejected the sources -- NOT run: ' + out.strip().splitlines()[-1])
@@ -219,6 +277,8 @@ def _t_theharvester(entity, ctx):
     W._validar_subdominios(entity, ctx.emitidas)
     if not ctx.emitidas and 'stopped early' in out:
         raise RuntimeError('theHarvester: a source dropped and there were no results -- could not check')
+    if not ctx.emitidas and not any(map(_responde, ('https://ip.thc.org', 'https://arquivo.pt', 'https://duckduckgo.com'))):
+        raise RuntimeError('theHarvester: none of its sources answers -- could not check')   # sin red imprime lo mismo que sin datos
 
 
 @transform(input='hash', outputs=(), name='malwarebazaar', requires_key=True,
@@ -308,7 +368,9 @@ def _t_emailrep(entity, ctx):
 def _t_urlscan(entity, ctx):
     # H4: no-200 (429 rate-limit) -> error, no "sin escaneos" silencioso. Un 200 con
     # results vacio SI es vacio legitimo (dominio sin escaneos publicos).
+    # a un User-Agent de navegador le contesta 200 con cero resultados: hay que decir quien pregunta
     r = W.SESSION.get('https://urlscan.io/api/v1/search/',
+                    headers={'User-Agent': 'OBSIDIAN-OSINT/2.0 (open-source OSINT framework)'},
                     params={'q': f'page.domain:{entity.value}', 'size': 20}, timeout=12)
     if r.status_code != 200:
         raise RuntimeError(f'urlscan HTTP {r.status_code} -- could not check')

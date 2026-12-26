@@ -225,7 +225,7 @@ def test_batch_entrega_cada_resultado_al_terminar(registro):
     assert visto == [('rapido', 'ok', 1), ('cuelga', 'empty', 1)]
 
 
-def test_batch_workers_daemon_y_pendientes_no_arrancan(registro):
+def test_batch_workers_daemon_y_un_colgado_no_frena_a_los_demas(registro):
     soltar, corridos = threading.Event(), []
 
     @transforms.transform(input='domain', name='cuelga')
@@ -234,11 +234,11 @@ def test_batch_workers_daemon_y_pendientes_no_arrancan(registro):
         soltar.wait(10)
     try:
         res = transforms.run_batch([('domain', f'{i}.com', 'cuelga') for i in range(3)], Store(),
-                                   max_workers=1, task_timeout=-0.6)   # presupuesto total: 0.2 s
+                                   max_workers=1, task_timeout=0.1)
     finally:
         soltar.set()
     time.sleep(0.1)
-    assert res == [('cuelga', 0)] * 3 and corridos == [True]
+    assert res == [('cuelga', 0)] * 3 and corridos == [True] * 3
 
 
 # ── tareas / monitor ─────────────────────────────────────────────────────────

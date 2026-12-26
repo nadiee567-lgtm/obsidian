@@ -8,6 +8,7 @@ que el orden del REGISTRO es el de siempre.
 run_tool, _rotating_key, caches...) se leen en tiempo de llamada, igual que cuando
 estos transforms vivian dentro del monolito (y los monkeypatch de los tests sobre
 obsidian_web siguen aplicando)."""
+import re
 import sys
 import os
 import requests
@@ -65,7 +66,7 @@ def _t_breaches_xon(entity, ctx):
         raise RuntimeError(f'XposedOrNot HTTP {r.status_code} -- could not check')
     breaches = r.json().get('breaches') or []
     lista = breaches[0] if breaches and isinstance(breaches[0], list) else breaches
-    for name in (lista or [])[:30]:
+    for name in ctx.primeros(lista or [], 30):
         if name:
             ctx.emit('org', str(name), label='leaked in')
     if lista:
@@ -106,11 +107,11 @@ def _t_breaches(entity, ctx):
         if r.status_code not in (200, 404):
             caidas.append('XposedOrNot')
         if r.status_code in (200, 404):
-            ok += 1
             if r.status_code == 200:
                 br = (r.json() or {}).get('breaches')
                 if isinstance(br, list) and br and isinstance(br[0], list):
                     fuentes.update(b for b in br[0] if b)
+            ok += 1   # despues de leerlo: un 200 que no es JSON no es "sin filtraciones"
     except Exception as _e:
         caidas.append('XposedOrNot')
         W.log.debug("breaches xon: %s", _e)
@@ -140,9 +141,9 @@ def _t_breaches(entity, ctx):
             r = W.SESSION.get(f'https://haveibeenpwned.com/api/v3/breachedaccount/{quote(email, safe="@")}',
                             headers={'hibp-api-key': hibp, 'User-Agent': 'OBSIDIAN'}, timeout=10)
             if r.status_code in (200, 404):
-                ok += 1
                 if r.status_code == 200:
                     fuentes.update(b['Name'] for b in (r.json() or []) if b.get('Name'))
+                ok += 1
             else:
                 caidas.append('HIBP')
         except Exception as _e:
@@ -153,10 +154,15 @@ def _t_breaches(entity, ctx):
                            'could not check, NOT "no breaches"')
     if caidas:
         entity.properties['breach_sources_failed'] = sorted(set(caidas))
+    # '500px' (XposedOrNot) y '500px.com' (LeakCheck) son la misma filtracion
+    unicas = {}
+    for f in sorted(fuentes, key=lambda f: (len(f), f)):
+        unicas.setdefault(re.sub(r'\.[a-z]{2,4}$', '', f.lower()), f)
+    fuentes = set(unicas.values())
     if fuentes:
         entity.tag('leaked')
         entity.properties['breaches'] = sorted(fuentes)
-        for f in sorted(fuentes)[:30]:
+        for f in ctx.primeros(fuentes, 30):
             ctx.emit('org', f, label='breach')
 
 
@@ -196,7 +202,7 @@ def _t_intelx(entity, ctx):
             continue
         if st == 3:
             raise RuntimeError('Intelligence X is still searching (status 3) -- incomplete result, NOT "clean"')
-    for rec in records[:20]:
+    for rec in ctx.primeros(records, 20):
         sysid = rec.get('systemid')
         if sysid:
             ctx.emit('url', f'https://intelx.io/?did={sysid}', label='intelx',
@@ -225,6 +231,11 @@ def _t_email_spoofable(entity, ctx):
     if not domain:
         return
     r = W._spoof_eval(domain)
+    # sin SPF ni DMARC puede ser que el dominio ni exista: no hay politica que evaluar
+    if (r['spf'], r['dmarc']) == ('NOT CONFIGURED',) * 2 and W._nxdomain(domain) and not W._dig(domain, 'MX'):
+        entity.properties['email_domain'] = 'does not exist in DNS: the address cannot receive mail'
+        entity.tag('no-dns')
+        return
     entity.properties['spf'] = r['spf']
     entity.properties['dmarc'] = r['dmarc']
     entity.properties['dmarc_policy'] = r['dmarc_policy']

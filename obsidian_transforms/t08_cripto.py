@@ -38,7 +38,7 @@ def _t_tx_graph(entity, ctx):
             a = out.get('addr')
             if a and a != addr:
                 contrapartes.add(a)
-    for c in list(contrapartes)[:30]:
+    for c in ctx.primeros(contrapartes, 30):
         ctx.emit('wallet', c, label='tx', cadena='btc')
 
 
@@ -98,7 +98,7 @@ def _t_cluster_wallets(entity, ctx):
         inputs = [a for a in inputs if a]
         if addr in inputs:
             mismo.update(a for a in inputs if a != addr)
-    for a in list(mismo)[:30]:
+    for a in ctx.primeros(mismo, 30):
         w = ctx.emit('wallet', a, label='same-owner', cadena='btc')
         if w:
             w.tag('same-owner')
@@ -113,5 +113,5 @@ def _t_extract_wallets(entity, ctx):
         raise RuntimeError(f'could not download ({_e}) -- this is NOT "no wallets"')
     text = r.text[:200000]
     for cadena, rx in W._WALLET_RE.items():
-        for addr in list(set(rx.findall(text)))[:30]:
+        for addr in sorted(set(rx.findall(text)))[:30]:
             ctx.emit('wallet', addr, label=cadena, cadena=cadena)

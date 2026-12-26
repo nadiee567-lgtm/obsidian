@@ -50,7 +50,7 @@ def _graph_data(store) -> tuple:
     return nodos, aristas
 
 
-def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> str:
+def generate_report(store, findings=None, score=0, meta=None, vis_js=None, contactos=(), tierra=None) -> str:
     """Returns the full report HTML.
 
     store   -- typed Store (source of entities/relations)
@@ -58,6 +58,8 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
     score     -- risk score 0-100 (correlacion.risk_score)
     meta      -- {'workspace','target','generado'} optional
     vis_js    -- vis-network.min.js content to embed (or None: no graph)
+    contactos -- log of what contacted the target (core.alcance), oldest first
+    tierra    -- GeoJSON coastlines for the map (or None: map without outlines)
     """
     findings = list(findings or [])
     findings.sort(key=lambda h: -_SEV_ORDER.get(getattr(h, 'severity', ''), 0))
@@ -73,6 +75,14 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
     else:             score_col = _SEV_COLOR['low']
 
     from core.remediacion import para as remediacion_de
+    from core.espejo import espejo, NIVELES
+    from core.transforms import REGISTRO
+    esp = espejo(store, REGISTRO, findings)
+
+    def _firmeza(h):
+        ns = [esp['entidades'][i]['nivel'] for i in getattr(h, 'entities', []) or [] if i in esp['entidades']]
+        nivel = min(ns, key=NIVELES.index) if ns else None
+        return f'<div class="rule">evidence: <b>{_e(nivel)}</b></div>' if nivel else ''
 
     def _evidencia(h):
         partes = []
@@ -96,7 +106,7 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
                 f'<td>{_e(getattr(h, "message", ""))}'
                 f'<div class="fix"><b>Fix:</b> {_e(remediacion_de(getattr(h, "rule", "")))}</div></td>'
                 f'<td class="rule">{_e(" ".join(getattr(h, "mitre", []) or []))}</td>'
-                f'<td class="evid">{_evidencia(h)}</td></tr>')
+                f'<td class="evid">{_evidencia(h)}{_firmeza(h)}</td></tr>')
         hallazgos_html = (
             '<table class="findings"><thead><tr><th>Severity</th><th>Rule</th>'
             '<th>Detail &amp; fix</th><th>ATT&amp;CK</th><th>Evidence</th></tr></thead><tbody>'
@@ -139,6 +149,92 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
         resumen_html = '<p class="resumen">' + ' '.join(frases) + '</p>'
     else:
         resumen_html = '<p class="resumen">No risks were detected by the correlation engine on the collected data.</p>'
+
+    # el espejo: cuanto se puede confiar en lo de arriba
+    if esp['firmeza'] is None:
+        espejo_html = '<p class="vacio">Nothing collected yet: there is nothing to weigh.</p>'
+    else:
+        f0 = max(esp['fuentes'], key=lambda x: x['caen'], default=None)
+        partes = [f'<p class="resumen"><b>{esp["firmeza"]}%</b> of the {esp["total"]} collected data were seen directly '
+                  'or come from two or more independent sources. '
+                  + ', '.join(f'{n} {_e(k)}' for k, n in reversed(esp['niveles'].items()) if n) + '.'
+                  + (f' Without <b>{_e(f0["fuente"])}</b>, {f0["caen"]} of them would have no support.' if f0 and f0['caen'] else '')
+                  + '</p>']
+        if esp['contradicciones']:
+            partes.append('<p><b>Sources that contradict each other</b></p><ul>' + ''.join(
+                f'<li>{_e(x["value"])} ({_e(x["que"])}): '
+                + '; '.join(f'{_e(k)}: <b>{_e(v)}</b>' for k, v in x['dicen'].items()) + '</li>'
+                for x in esp['contradicciones'][:20]) + '</ul>')
+        if esp['claves']:
+            partes.append('<p><b>Verify first</b> (if one of these is wrong, what hangs from it is unsupported)</p><ul>' + ''.join(
+                f'<li><span class="val">{_e(x["value"])}</span> <span class="rule">{_e(x["nivel"])}</span> '
+                f'— {x["caen"]} depend on it</li>' for x in esp['claves'][:5]) + '</ul>')
+        if esp['fallaron']:
+            partes.append('<p><b>Did not answer</b> (missing data here is not proof of absence): ' + '; '.join(
+                f'{_e(x["value"])}: {_e(", ".join(x["transforms"]))}' for x in esp['fallaron'][:10]) + '</p>')
+        espejo_html = ''.join(partes)
+
+    # alcance y actividad: que se autorizo, que se toco y cuando
+    actividad_html = ''
+    if store.alcance or contactos:
+        from core.alcance import revision
+        a = store.alcance
+        partes = ['<h2>Scope and activity</h2>']
+        if a:
+            rev = revision(store, esp, contactos)
+            partes.append(f'<p><b>Authorized:</b> {_e(", ".join(a["in"]) or "everything not excluded")}'
+                          + (f'<br><b>Excluded:</b> {_e(", ".join(a["out"]))}' if a['out'] else '') + '</p>')
+            sin = [x for x in rev['in'] if not x['touched']]
+            partes.append(f'<p class="resumen">{len(rev["in"])} asset(s) in scope, {len(sin)} of them never contacted. '
+                          f'{len(rev["unlisted"])} asset(s) related to the target are not in the scope'
+                          f'{", " + str(len(rev["excluded"])) + " excluded" if rev["excluded"] else ""}.</p>')
+        else:
+            partes.append('<p class="vacio">No scope was set for this case.</p>')
+        toques = [c for c in contactos if c['verdict'] not in ('blocked', 'scope')]
+        saltos = sum(c['verdict'] == 'override' for c in toques)
+        bloq = sum(c['verdict'] == 'blocked' for c in contactos)
+        partes.append(f'<p>{len(toques)} contact(s) with the target'
+                      f'{f", {saltos} out of scope by decision of the analyst" if saltos else ""}, {bloq} blocked by the scope.</p>')
+        if contactos:
+            muestra = contactos[-300:]
+            if len(muestra) < len(contactos):
+                partes.append(f'<p class="vacio">Last {len(muestra)} of {len(contactos)} rows; '
+                              'the whole log: <code>obsidian scope -w CASE --log</code>.</p>')
+            partes.append('<table class="findings"><thead><tr><th>Start</th><th>End</th><th>Tool</th><th>Target</th>'
+                          '<th>Scope</th><th>Result</th></tr></thead><tbody>' + ''.join(
+                f'<tr><td class="rule">{_e(c["ts"])}</td><td class="rule">{_e(c["ended"])}</td><td class="rule">{_e(c["tool"])}</td>'
+                f'<td>{_e(c["target"])}</td><td>{_e(c["verdict"])}<div class="rule">{_e(c["note"])}</div></td>'
+                f'<td class="rule">{_e(c["status"] or "did not finish")}</td></tr>' for c in muestra) + '</tbody></table>')
+        actividad_html = ''.join(partes)
+
+    # el mapa: donde vive el caso, de quien depende y que lugares no son de fiar
+    from core import mapa
+    m = mapa.proyectar(store, esp, findings)
+    mapa_html = ''
+    if m['sites']:
+        r = mapa.resumen(store, m)
+        lista = lambda xs: ', '.join(f'{_e(k)} ({n})' for k, n in xs[:8]) + (f' and {len(xs) - 8} more' if len(xs) > 8 else '')
+        c = r['concentracion']
+        partes = ['<h2>Where it is</h2>', mapa.svg(m, tierra), '<p class="resumen">']
+        if r['paises']:
+            partes.append(f'<b>Countries:</b> {lista(r["paises"])}.<br>')
+        if r['proveedores']:
+            partes.append(f'<b>Hosting and networks:</b> {lista(r["proveedores"])}.')
+            if c['de'] >= 3 and c['pct'] >= 60:
+                partes.append(f' <b>{c["pct"]}%</b> of the {c["de"]} public IPs with a known network depend on {_e(c["quien"])}: if it fails, they all fail.')
+        partes.append('</p>')
+        if r['dudosas']:
+            partes.append('<p><b>Places not to trust</b></p><ul>' + ''.join(
+                f'<li><span class="val">{_e(x["value"])}</span>: ' + '; '.join(
+                    f'{_e(o["fuente"])} says {_e(o["ciudad"] or o["pais"] or "?")}' + (f' <b>(impossible: {_e(o["imposible"])})</b>' if o.get('imposible') else '')
+                    for o in x['opiniones']) + '</li>' for x in r['dudosas'][:15]) + '</ul>')
+        notas = ['An IP is placed by databases, at city level at best']
+        if r['compartidas']:
+            notas.append(f'{r["compartidas"]} (hollow) are shared by servers all over the world, so the point is not where the target is')
+        if n := len(m['missing']) + len(m['unknown']):
+            notas.append(f'{n} public IP(s) have no known place and are not drawn')
+        partes.append(f'<p class="vacio">{"; ".join(notas)}.</p>')
+        mapa_html = ''.join(partes)
 
     # plan: una fila por regla (no por entidad), por prioridad
     plan, vistas = [], set()
@@ -267,6 +363,9 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
   <h2>Executive summary</h2>
   {resumen_html}
 
+  <h2>How solid this is</h2>
+  {espejo_html}
+
   <h2>Attack paths</h2>
   {rutas_html}
 
@@ -275,6 +374,10 @@ def generate_report(store, findings=None, score=0, meta=None, vis_js=None) -> st
 
   <h2>Remediation plan</h2>
   {plan_html}
+
+  {mapa_html}
+
+  {actividad_html}
 
   <h2>Entity inventory</h2>
   {inventario_html}

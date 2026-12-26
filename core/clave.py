@@ -71,7 +71,7 @@ def analizar(p: str) -> dict:
     if re.search(r'(19|20)\d\d', p):
         problemas.append('contains a year')
     if len(p) < 12:
-        problemas.append(f'short ({len(p)} characters; use 12 or more)')
+        problemas.append('short: use 12 characters or more')
     bits = min(tope, efectivos * math.log2(alfabeto))
     return {'length': len(p), 'bits': round(bits, 1), 'score': min(100, round(bits / 80 * 100)),
             'crack_time': _tiempo(2 ** min(bits - 1, 900) / _TEMPLE), 'problems': problemas, 'pwned': None}

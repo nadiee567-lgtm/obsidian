@@ -39,7 +39,7 @@ def _lista(nombre, url, ttl=3600):
         raise RuntimeError(f'{nombre}: {type(e).__name__} -- lista no disponible') from None
     if r.status_code != 200:
         raise RuntimeError(f'{nombre} HTTP {r.status_code} -- lista no disponible')
-    datos = frozenset(l.strip().lower() for l in r.text.splitlines() if l.strip() and not l.startswith('#'))
+    datos = frozenset(l.strip().lower() for l in W._texto_plano(nombre, r).splitlines() if l.strip() and not l.startswith('#'))
     with _cache_lock:
         _CACHE[nombre] = (time.time(), datos)
     return datos
@@ -108,6 +108,10 @@ def _t_dns_posture(entity, ctx):
     dnskey = W._dig(d, 'DNSKEY')
     spf = next((t for t in res.get(d, []) if 'v=spf1' in t.lower()), '')
     dmarc = next((t for t in res.get(f'_dmarc.{d}', []) if 'v=dmarc1' in t.lower()), '')
+    if not spf and not dmarc and W._nxdomain(d) and not W._dig(d, 'NS'):   # no existe: salia 'spoofable' un dominio inventado
+        entity.properties['resolves'] = False
+        entity.tag('no-dns')
+        return
     pol = (re.search(r'\bp=(\w+)', dmarc, re.I) or [None, ''])[1].lower()
     entity.properties['postura'] = {
         'spf': spf[:200] or None, 'spf_all': (re.search(r'([~?+-])all\b', spf) or [None, None])[1],
@@ -151,7 +155,7 @@ def _t_security_txt(entity, ctx):
 
 
 @transform(input='hash', outputs=(), name='hashlookup',
-           description='Defense: CIRCL hashlookup -- is it a KNOWN legitimate file (NSRL etc.)? Cuts false positives in triage. Keyless')
+           description='Defense: CIRCL hashlookup -- is it a KNOWN file (NSRL etc.), or known malware? Cuts false positives in triage. Keyless')
 def _t_hashlookup(entity, ctx):
     h = entity.value.lower()
     algo = {32: 'md5', 40: 'sha1', 64: 'sha256'}.get(len(h))
@@ -164,6 +168,14 @@ def _t_hashlookup(entity, ctx):
     if r.status_code != 200:
         raise RuntimeError(f'hashlookup HTTP {r.status_code} -- could not check')
     d = r.json() or {}
+    # la ficha trae el hash pedido; sin el, cualquier 200 marcaba el archivo como legitimo
+    if h not in {str(v).lower() for v in d.values()}:
+        raise RuntimeError('hashlookup: the answer is not about this hash -- could not check')
+    # tambien cataloga malware: WannaCry esta ahi, y salia como 'known-file' (= legitimo)
+    if d.get('KnownMalicious'):
+        entity.properties['malware_segun'] = str(d['KnownMalicious'])
+        entity.tag('malicious')
+        return
     entity.properties['archivo_conocido'] = d.get('FileName') or True
     if d.get('ProductCode'):
         entity.properties['producto'] = (d['ProductCode'] or {}).get('ProductName')
@@ -292,7 +304,7 @@ def _t_openphish(entity, ctx):
     feed = _lista('openphish', 'https://openphish.com/feed.txt')
     raiz = entity.value
     hits = [u for u in feed if (urlsplit(u).hostname or '') in (raiz,) or (urlsplit(u).hostname or '').endswith('.' + raiz)]
-    for u in sorted(hits)[:20]:
+    for u in ctx.primeros(sorted(hits), 20):
         ctx.emit('url', u, label='phishing')
     if hits:
         entity.tag('phishing')
@@ -378,7 +390,7 @@ def _t_pgp_keys(entity, ctx):
         raise RuntimeError(f'keyserver HTTP {r.status_code} -- could not check')
     from urllib.parse import unquote
     claves = []
-    for linea in r.text.splitlines():
+    for linea in W._texto_plano('keyserver', r).splitlines():
         p = linea.split(':')
         if p[0] == 'pub' and len(p) > 4:
             claves.append({'id': p[1][-16:], 'creada': p[4]})

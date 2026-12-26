@@ -17,7 +17,10 @@ Examples:
     obsidian_cli.py workspaces
 """
 import argparse
+import json
 import os
+import re
+import shlex
 import sys
 
 import importlib
@@ -28,9 +31,18 @@ from core.correlacion import correlate, risk_score
 
 from core.reporte import generate_report
 from core import grafo
+from core.espejo import espejo, fractura, origenes
 from core.exportar import export_json, export_csv, export_obsidian_vault
 from core.workspaces import Manager
 from core.config import VERSION, WORKSPACES_DIR, STATIC_DIR, VIS_FILE
+
+# Lo que se imprime viene del objetivo (titulos web, TXT, WHOIS): sus secuencias de control
+# mandarian ordenes a tu terminal, y las marcas bidi disfrazan un dominio de otro.
+_CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]')
+
+
+def print(*args, _print=print, **kw):
+    _print(*(_CONTROL.sub('\N{REPLACEMENT CHARACTER}', str(x)) for x in args), **kw)
 
 _gestor = Manager(WORKSPACES_DIR)
 
@@ -107,16 +119,30 @@ def cmd_run(a):
         t = REGISTRO.by_name(a.transform)
         if t is None:
             raise KeyError(f"transform not registered: {a.transform}")
-        seed = store.create(a.type, a.value)
+        seed = store.find(a.type, a.value) or store.sembrar(a.type, a.value)
+        antes, tags = dict(seed.properties), set(seed.tags)
+        store.saltar_alcance = (a.out_of_scope or '').strip()
         produced, status, error = run_with_status(t, seed, store)
     except (KeyError, ValueError) as e:
         return _err(str(e))
+    except KeyboardInterrupt:   # lo que se alcanzo a tocar queda en la bitacora
+        _save(a.workspace, store)
+        return _err("interrupted")
     _save(a.workspace, store)
+    if status == 'blocked':
+        return _err(f"{a.transform} NOT run -- {error}. To run it anyway: --out-of-scope \"your reason\"")
     if status == 'error':   # fallo de la fuente/herramienta: NO es "+0 resultados"
         return _err(f"{a.transform} failed: {error}")
     print(f"✓ {a.transform} → +{len(produced)} entity(ies) (total {len(store)})")
     for e in produced:
         print(f"    {e.type:12} {e.value}")
+    # eol, cve_intel, gravatar... no crean entidades: anotan el dato en la semilla
+    for k, v in seed.properties.items():
+        if k not in ('explorado', 'fallaron') and antes.get(k) != v:
+            txt = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+            print(f"    {k} = {txt[:300]}{'…' if len(txt) > 300 else ''}")
+    if nuevas := sorted(set(seed.tags) - tags):
+        print(f"    tags: {', '.join(nuevas)}")
     if not a.workspace:
         print("  (not saved: pass -w <workspace> to keep results)")
     return 0
@@ -258,8 +284,13 @@ def cmd_recon(a):
         r = run_recursivo(store, a.type, a.value, a.depth, a.budget, a.with_keys, pasivo,
                           on_progreso=_prog, on_salto=_salto, contacto=a.contacto)
     except KeyboardInterrupt:
-        return _err("interrupted -- nothing saved (results merge at the end of the batch)")
+        _save(a.workspace, store)   # cada fuente se mezcla al terminar: lo que ya llego sirve
+        return _err(f"interrupted -- {len(store)} entities " + (f"saved in {a.workspace}" if a.workspace else "NOT saved (no -w)"))
     res = r['results']
+    for v, motivo in list(r['fuera'].items())[:15]:
+        print(f"  not touched: {motivo}")
+    if len(r['fuera']) > 15:
+        print(f"  not touched: {len(r['fuera']) - 15} more out of scope (obsidian scope -w {a.workspace})")
     if r['agotado']:
         print(f"  budget reached ({a.budget}): raise --budget to go deeper")
     for name, n in sorted(res):
@@ -306,6 +337,206 @@ def cmd_insights(a):
     return 0
 
 
+def _reforzar(a, store, d):
+    """Corre las siguientes pruebas del espejo, una por una (cada respuesta cambia cual conviene
+    despues). Nunca las que contactan al objetivo."""
+    if (msg := _preparar_red(a)):
+        return _err(msg)
+    antes, hechas, fallos = d['firmeza'], set(), 0
+    try:
+        while len(hechas) < a.strengthen:
+            x = next((x for x in d['pruebas'] if not x['toca'] and (x['transform'], x['sobre']['id']) not in hechas), None)
+            if x is None:
+                break
+            hechas.add((x['transform'], x['sobre']['id']))
+            _, status, error = run_with_status(REGISTRO.by_name(x['transform']), store.get(x['sobre']['id']), store)
+            fallos += status == 'error'
+            print(f"  {'✕' if status == 'error' else '✓'} {x['transform']:<20} {x['sobre']['value']}" + (f"  {error}" if error else ''))
+            d = espejo(store, REGISTRO)
+    except KeyboardInterrupt:
+        print("  interrupted: what already arrived is saved")
+    _save(a.workspace, store)
+    if not hechas:
+        print("no test left that can strengthen this case without contacting the target or using a key")
+        return 0
+    print(f"FIRMNESS {antes}% → {d['firmeza']}%  ({len(hechas)} test(s), {fallos} did not answer, {d['total']} findings)")
+    return 0
+
+
+def cmd_scope(a):
+    """Authorized scope of a case: what may be contacted, how proven each asset is, and what was contacted."""
+    from core import alcance
+    if not _gestor._path(a.workspace):
+        return _err(f"invalid workspace name: {a.workspace}")
+    cambia = a.allow or a.exclude or a.remove or a.file or a.clear
+    if not _gestor.exists(a.workspace):
+        if not cambia or a.clear:
+            return _err(f"no such workspace: {a.workspace}")
+    try:
+        actual = (_gestor.load(a.workspace).alcance if _gestor.exists(a.workspace) and not a.clear else None) or {'in': [], 'out': []}
+        dentro, fuera = actual['in'] + (a.allow or []), actual['out'] + (a.exclude or [])
+        if a.file:
+            with open(a.file, encoding='utf-8') as f:
+                mas = alcance.leer_texto(f.read())
+            dentro, fuera = dentro + mas[0], fuera + mas[1]
+        quitar = {alcance.entrada(x) for x in a.remove or []}
+        nuevo = alcance.crear(dentro, fuera) or {'in': [], 'out': []}
+        if falta := quitar - set(nuevo['in']) - set(nuevo['out']):
+            return _err(f"not in the scope: {', '.join(sorted(falta))}")
+        if cambia:
+            queda = [x for x in nuevo['in'] if x not in quitar]
+            # sin nada permitido, un alcance deja pasar todo lo no excluido: que no ocurra por quitar una linea
+            if nuevo['in'] and not queda and not a.clear:
+                return _err("that would leave nothing allowed: use --clear to remove the scope")
+            if not _gestor.exists(a.workspace):
+                _gestor.create(a.workspace)
+            store = _gestor.load(a.workspace)
+            _gestor.alcance(a.workspace, store, queda, [x for x in nuevo['out'] if x not in quitar])
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        return _err(str(e))
+    store = _gestor.load(a.workspace)
+    contactos = _gestor.contactos(a.workspace)
+    if a.check:
+        motivos = []
+        for v in a.check:
+            try:
+                x = alcance.entrada(v)
+            except ValueError as e:
+                return _err(str(e))
+            m = next((m for que in alcance._redes(x) or [x] if (m := alcance.decidir(store.alcance, que))), '')
+            motivos.append(m)
+            print(f"  {'✕' if m else '✓'} {v}" + (f"  {m}" if m else ''))
+        return 1 if any(motivos) else 0
+    if a.log:
+        for c in contactos:
+            print(f"{c['ts']}  {c['ended'] or '(did not finish)':<25}  {c['tool']:<18} {c['target']:<32} {c['verdict']:<12} {c['status']:<8} {c['note']}")
+        return 0
+    if a.json:
+        print(json.dumps({'scope': store.alcance, 'contacts': contactos, 'review': alcance.revision(
+            store, espejo(store, REGISTRO), contactos) if store.alcance else None}, ensure_ascii=False, indent=2))
+        return 0
+    if not store.alcance:
+        print("no scope set: nothing is blocked")
+    else:
+        print("ALLOWED   " + (', '.join(store.alcance['in']) or 'everything not excluded'))
+        print("EXCLUDED  " + (', '.join(store.alcance['out']) or '-'))
+        r = alcance.revision(store, espejo(store, REGISTRO), contactos)
+        for tit, k in (("IN SCOPE  (weakest evidence first: confirm before touching)", 'in'),
+                       ("NOT IN THE SCOPE  (best supported first: ask the client)", 'unlisted'), ("EXCLUDED ASSETS", 'excluded')):
+            if r[k]:
+                print(f"{tit} · {len(r[k])}")
+                for x in r[k][:20]:
+                    print(f"  {x['type']:<10} {x['value']:<40} {x['nivel']}{'  contacted' if x['touched'] else ''}")
+                if len(r[k]) > 20:
+                    print(f"  … {len(r[k]) - 20} more (--json)")
+    n = sum(c['verdict'] not in ('blocked', 'scope') for c in contactos)
+    print(f"LOG · {n} contact(s), {sum(c['verdict'] == 'blocked' for c in contactos)} blocked  (--log)")
+    return 0
+
+
+def cmd_mirror(a):
+    """How true the case is: independence of sources, what falls if a datum is false, contradictions."""
+    store = _store(a.workspace)
+    if not len(store):
+        return _err("empty or nonexistent workspace")
+    if a.breaks or a.without:
+        if a.breaks:
+            e = next((x for x in store.entities if x.value == a.breaks.strip().lower() or x.value == a.breaks), None)
+            if e is None:
+                return _err(f"not in this case: {a.breaks}")
+        elif not any(a.without in origenes(p['transform']) for x in store.entities for p in x.provenance if p.get('transform')):
+            return _err(f"no datum comes from {a.without!r} -- see the SOURCES list of: obsidian mirror -w {a.workspace}")
+        f = fractura(store, e.id if a.breaks else None, a.without)
+        print(f"if {a.breaks or a.without} were wrong: {len(f['caen'])} entity(ies) fall, {f['quedan']} stand"
+              + (f"  ({', '.join(f'{n} {t}' for t, n in f['por_tipo'].items())})" if f['caen'] else ''))
+        for i in f['caen'][:40]:
+            print(f"  ✕ {store.get(i).type:<10} {store.get(i).value}")
+        if len(f['caen']) > 40:
+            print(f"  … and {len(f['caen']) - 40} more")
+        return 0
+    d = espejo(store, REGISTRO, correlate(store))
+    if a.strengthen is not None:
+        return _reforzar(a, store, d)
+    if a.json:
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        return 0
+    if d['firmeza'] is None:
+        return _err("nothing to weigh yet: run a recon first")
+    print(f"FIRMNESS {d['firmeza']}%  of {d['total']} findings were seen directly or by 2+ independent sources")
+    print('  ' + ' · '.join(f'{n} {k}' for k, n in reversed(d['niveles'].items()) if n))
+    print(f"CONTRADICTIONS · {len(d['contradicciones'])}")
+    for x in d['contradicciones']:
+        print(f"  {x['type']} {x['value']} ({x['que']}): " + ' / '.join(f'{k}: {v}' for k, v in x['dicen'].items()))
+    print("LOAD-BEARING  (check these first; obsidian mirror -w WS --breaks VALUE)")
+    for x in d['claves']:
+        print(f"  {x['caen']:>4} fall with  {x['type']:<10} {x['value']}  [{x['nivel']}]")
+    print("SOURCES")
+    for x in d['fuentes'][:12]:
+        print(f"  {x['datos']:>4} data, {x['caen']:>4} only from it   {x['fuente']}")
+    print(f"ECHOES · {d['total_ecos']}  (several modules, one origin)")
+    for x in d['ecos'][:5]:
+        print(f"  {x['type']:<10} {x['value']}  {' + '.join(x['transforms'])} = {x['origen']}")
+    print("NEXT TEST")
+    for x in d['pruebas']:
+        print(f"  {x['value']} [{x['nivel']}]: obsidian run {x['sobre']['type']} "
+              f"{shlex.quote(x['sobre']['value'])} {x['transform']} -w {shlex.quote(a.workspace)}" + ('   (contacts the target)' if x['toca'] else ''))
+    if d['fallaron']:
+        print("DID NOT ANSWER  (missing data here proves nothing)")
+        for x in d['fallaron'][:8]:
+            print(f"  {x['value']}: {', '.join(x['transforms'])}")
+    h = d['huella']
+    print(f"THEY KNOW · {len(h['terceros'])} service(s) were asked about this case: "
+          + ', '.join(f"{x['quien']} ({x['datos']})" for x in h['terceros'][:10]))
+    for x in h['objetivo'][:5]:
+        print(f"  the target {x['quien']} could see you {x['veces']} time(s)")
+    return 0
+
+
+def cmd_map(a):
+    """The case by place: what lives where, how certain it is, who it depends on."""
+    from core import mapa
+    store = _store(a.workspace)
+    if not len(store):
+        return _err("empty or nonexistent workspace")
+    d = mapa.proyectar(store, espejo(store, REGISTRO), correlate(store))
+    r = mapa.resumen(store, d)
+    if a.json:
+        print(json.dumps({**d, 'summary': r}, ensure_ascii=False, indent=2, default=str))
+        return 0
+    que = {'exact': 'exact', 'marked': 'marked by you', 'measured': 'measured', 'agree': 'databases agree, not measured', 'single': 'only one source says it',
+           'disagree': 'SOURCES DISAGREE', 'shared': 'shared IP: not the real place'}
+    print(f"{d['placed']} of {d['total']} data have a place · {len(d['sites'])} site(s)")
+    for s in d['sites'][:40]:
+        lugar_ = ', '.join(x for x in (s['city'], s['country']) if x) or f"{s['lat']:.4f}, {s['lon']:.4f}"
+        extra = [que[s['estado']] + (f" ±{s['km']} km" if s['km'] >= 1 else '')] + [x for x in (s['risk'] and f"risk {s['risk']}", s['scope'] and f"scope: {s['scope']}") if x]
+        print(f"  {lugar_} · {len(s['ids'])} · {' · '.join(extra)}")
+        for i in s['ids'][:6]:
+            print(f"      {store.get(i).type:<10} {store.get(i).value}")
+        if len(s['ids']) > 6:
+            print(f"      … and {len(s['ids']) - 6} more")
+    if len(d['sites']) > 40:
+        print(f"  … and {len(d['sites']) - 40} more sites (--json has them all)")
+    if r['proveedores']:
+        c = r['concentracion']
+        print(f"PROVIDERS · {', '.join(f'{k} ({n})' for k, n in r['proveedores'][:6])} · {c['pct']}% on {c['quien']}")
+    for x in r['dudosas'][:10]:
+        print(f"DO NOT TRUST · {x['value']}: " + '; '.join(
+            f"{o['fuente']}: {o['ciudad'] or o['pais'] or '?'}" + (f" (impossible: {o['imposible']})" if o.get('imposible') else '') for o in x['opiniones']))
+    if d['missing']:
+        print(f"NO PLACE YET · {len(d['missing'])} IP(s): obsidian run ip {store.get(d['missing'][0]).value} geo_ip -w {shlex.quote(a.workspace)}")
+    if d['single']:
+        print(f"ONE SOURCE · {len(d['single'])} IP(s): a second opinion with geo_ipwhois, or measure it with triangulate")
+    return 0
+
+
+def _tierra():
+    try:
+        with open(os.path.join(STATIC_DIR, 'land-110m.geojson'), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def cmd_report(a):
     store = _store(a.workspace)
     if not len(store):
@@ -313,7 +544,8 @@ def cmd_report(a):
     h = correlate(store)
     html = generate_report(store, h, risk_score(h),
                            meta={'workspace': a.workspace},
-                           vis_js=None if a.no_graph else _vis_js())
+                           vis_js=None if a.no_graph else _vis_js(), contactos=_gestor.contactos(a.workspace),
+                           tierra=_tierra())
     if a.output:
         with open(a.output, 'w', encoding='utf-8') as f:
             f.write(html)
@@ -379,7 +611,6 @@ def cmd_findings(a):
         return _err("empty or nonexistent workspace")
     h = correlate(store)
     if a.json:
-        import json
         print(json.dumps({'score': risk_score(h), 'findings': [x.to_dict() for x in h],
                           'attack_paths': rutas(h)}, ensure_ascii=False, indent=2))
         return 0
@@ -544,9 +775,11 @@ def cmd_playbook(a):
     if act and not a.activo:
         return _err(f"{a.name} runs ACTIVE steps ({', '.join(act)}) -- add --active, only on authorized targets")
     store = _store(a.workspace)
-    seed = store.create(pb['input'], a.value)
+    seed = store.find(pb['input'], a.value) or store.sembrar(pb['input'], a.value)
     produced = Runner(store).run_machine(Machine(name=pb['name'], steps=tuple(pb['steps'])), seed)
     _save(a.workspace, store)
+    for b in store.bloqueados:
+        print(f"  NOT run {b['tool']} on {b['target']}: out of scope: {b['reason']}")
     print(f"✓ playbook {pb['name']} → +{len(produced)} entity(ies) (total {len(store)})")
     return 0
 
@@ -591,6 +824,7 @@ def build_parser():
     s = sub.add_parser('run', help='run a transform')
     s.add_argument('type'); s.add_argument('value'); s.add_argument('transform')
     s.add_argument('-w', '--workspace')
+    s.add_argument('--out-of-scope', metavar='REASON', help='run it even if the case scope does not allow it (the reason is logged)')
     s.set_defaults(fn=cmd_run)
 
     s = sub.add_parser('import', help='import a Maltego (.mtgx/.graphml) or SpiderFoot (CSV/JSON) case')
@@ -611,6 +845,33 @@ def build_parser():
     s.add_argument('--depth', type=int, default=1, help='chain recon N hops over new in-scope entities (1-4)')
     s.add_argument('--budget', type=int, default=80, help='max transforms in total (default 80)')
     s.set_defaults(fn=cmd_recon)
+
+    s = sub.add_parser('scope', help='what you are authorized to contact in a case (optional), and the log of what you did contact')
+    s.add_argument('-w', '--workspace', required=True)
+    s.add_argument('--allow', nargs='+', metavar='X', help='host, *.host, IP, network or range: acme.com is ONLY that host')
+    s.add_argument('--exclude', nargs='+', metavar='X', help='never contact this (wins over --allow; a host drags what hangs from it)')
+    s.add_argument('--file', help='one entry per line; "!" in front = excluded, "#" = comment')
+    s.add_argument('--remove', nargs='+', metavar='X', help='take entries out of the scope')
+    s.add_argument('--clear', action='store_true', help='remove the scope: nothing is blocked any more')
+    s.add_argument('--check', nargs='+', metavar='X', help='may I contact this? exit code 1 = no')
+    s.add_argument('--log', action='store_true', help='everything that contacted a target, with times')
+    s.add_argument('--json', action='store_true')
+    s.set_defaults(fn=cmd_scope)
+
+    s = sub.add_parser('mirror', help='how true the case is: independent sources, what falls if a datum is false, contradictions')
+    s.add_argument('-w', '--workspace', required=True)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument('--breaks', metavar='VALUE', help='what falls if this datum is false')
+    g.add_argument('--without', metavar='SOURCE', help='what falls without this source, e.g. "Shodan"')
+    g.add_argument('--strengthen', metavar='N', type=int, nargs='?', const=20,
+                   help='run up to N (20) next tests, one by one, without contacting the target')
+    s.add_argument('--json', action='store_true')
+    s.set_defaults(fn=cmd_mirror)
+
+    s = sub.add_parser('map', help='the case by place: what lives where, how certain it is, who it depends on')
+    s.add_argument('-w', '--workspace', required=True)
+    s.add_argument('--json', action='store_true')
+    s.set_defaults(fn=cmd_map)
 
     s = sub.add_parser('insights', help='what the graph says: convergences, hubs, next moves')
     s.add_argument('-w', '--workspace', required=True)

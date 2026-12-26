@@ -89,3 +89,14 @@ def test_yaml_rules_arg_isolated():
     # aunque B tuviera el tag, con yaml_rules=[] no hay regla que lo marque
     b2 = Store(); d2 = b2.create('domain', 'c.com'); d2.tag('x')
     assert not any(f.rule == 'flagme' for f in correlate(b2, yaml_rules=[]))
+
+
+def test_malware_conocido_es_hallazgo_y_la_ip_dice_quien():
+    from core.correlacion import correlate
+    from core.modelo import Store
+    s = Store()
+    s.create('hash', 'a' * 64, properties={'malware_segun': 'malshare.com'}).tag('malicious')
+    s.create('ip', '45.0.0.1', properties={'threats': ['Emotet']}).tag('malicious')
+    s.create('hash', 'b' * 64).tag('known-file')
+    d = {x.rule: x.message for x in correlate(s)}
+    assert 'malshare.com' in d['malware-hash'] and '(ThreatFox)' in d['ip-malicious'] and 'GreyNoise' not in d['ip-malicious']

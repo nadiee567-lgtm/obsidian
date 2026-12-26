@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from core import alcance as _alcance
 from core.modelo import Store, Entity, valid_type, host_tipo
 
 import logging
@@ -44,6 +45,10 @@ class Transform:
     # conecta con el host del objetivo desde tu IP (HTTP, TLS, navegador) aunque no
     # escanee: el objetivo ve la visita. El perfil pasivo lo salta; 'contacto' lo permite
     toca_objetivo: bool = False
+    # segundos que puede tardar de verdad (nmap, sherlock...); 0 = el limite del batch
+    tope: float = 0
+    # gasta una cuota corta o es a proposito: solo cuando el analista lo pide, nunca en un recon
+    a_mano: bool = False
     # archivo del plugin de usuario que lo registro ('' = integrado)
     plugin: str = ''
 
@@ -80,7 +85,7 @@ class _Registry:
         y filtra la red interna a terceros). pasivo = solo fuentes de terceros (nada
         toca el objetivo); pasivo+contacto = tambien visitas ligeras (HTTP/TLS) pero
         sin escaneos; pasivo=False = todo."""
-        ts = [t for t in self.applicable(type) if (con_keys or not t.requires_key) and not t.third_party
+        ts = [t for t in self.applicable(type) if (con_keys or not t.requires_key) and not t.third_party and not t.a_mano
               and not (pasivo and t.activo) and not (pasivo and not contacto and t.toca_objetivo)]
         if type == 'ip':
             import ipaddress
@@ -111,7 +116,7 @@ REGISTRO = _Registry()
 
 
 def transform(input: str, outputs=(), name=None, requires_key=False, description='', third_party=False, local=False,
-              activo=False, toca_objetivo=False):
+              activo=False, toca_objetivo=False, tope=0, a_mano=False):
     """Decorator that registers a function as a transform.
 
     @transform(input='domain', outputs=('ip','subdomain'))
@@ -122,7 +127,7 @@ def transform(input: str, outputs=(), name=None, requires_key=False, description
         t = Transform(name=name or fn.__name__, input=input,
                       outputs=tuple(outputs), fn=fn,
                       requires_key=requires_key, description=description or (fn.__doc__ or '').strip(),
-                      third_party=third_party, local=local, activo=activo, toca_objetivo=toca_objetivo)
+                      third_party=third_party, local=local, activo=activo, toca_objetivo=toca_objetivo, tope=tope, a_mano=a_mano)
         REGISTRO.registrar(t)
         return fn
     return deco
@@ -158,9 +163,20 @@ class Context:
             return None
         viva = self.store.add(ent)
         viva.note_provenance(self._nombre, input_id=self.input.id)
-        self.store.relate(self.input, viva, label)
+        if viva.id != self.input.id:   # la fuente devolvio el mismo dato: no es un enlace
+            self.store.relate(self.input, viva, label)
         self.emitidas.append(viva)
         return viva
+
+    def primeros(self, cosas, n: int) -> list:
+        """The first n (sorted if it is a set, so every run picks the same ones). A cut is written on
+        the node: showing 30 of 323 as if they were all is another way of lying."""
+        cosas = sorted(cosas) if isinstance(cosas, (set, frozenset)) else list(cosas)
+        clave = f'{self._nombre}_shown'
+        self.input.properties.pop(clave, None)
+        if len(cosas) > n:
+            self.input.properties[clave] = f'{n} of {len(cosas)}'
+        return cosas[:n]
 
 
 import threading as _threading
@@ -200,21 +216,30 @@ def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
     if entity.type != t.input:
         raise ValueError(f"{t.name} expects '{t.input}', got '{entity.type}'")
     ctx = Context(store, entity, t.name)
+    fila = None
+    if _alcance.contacta(t):   # el unico punto por el que pasan todos: web, CLI, lotes, playbooks y monitor
+        fila, motivo = _alcance.permiso(store, t.name, entity.value, _alcance.objetivo_de(t, entity.type, entity.value))
+        if motivo:
+            ctx.status, ctx.error = 'blocked', f'out of scope: {motivo}'
+            return ctx
     sem = _SEMAFOROS.get(t.name)
     try:
-        if sem is not None:
-            if not sem.acquire(timeout=ESPERA_LIMITE):
-                raise TimeoutError(f"{t.name} still busy after {ESPERA_LIMITE}s (concurrency limit)")
-            try:
+        with _alcance.rigiendo(store.alcance if fila and not store.saltar_alcance else None):
+            if sem is not None:
+                if not sem.acquire(timeout=ESPERA_LIMITE):
+                    raise TimeoutError(f"{t.name} still busy after {ESPERA_LIMITE}s (concurrency limit)")
+                try:
+                    t.fn(entity, ctx)
+                finally:
+                    sem.release()
+            else:
                 t.fn(entity, ctx)
-            finally:
-                sem.release()
-        else:
-            t.fn(entity, ctx)
     except Exception as e:
         ctx.status = 'error'
         from core.registro import redactar
         ctx.error = redactar(f"{e.__class__.__name__}: {e}")   # la URL del error traia la key
+        # el caso recuerda a quien no pudo preguntar: que no haya datos no es que no existan
+        entity.properties['fallaron'] = sorted(set(entity.properties.get('fallaron') or ()) | {t.name})
         log.warning("transform %s failed on %s=%s: %s",
                     t.name, entity.type, entity.value, ctx.error)
     else:
@@ -223,6 +248,11 @@ def _ejecutar(t: Transform, entity: Entity, store: Store) -> Context:
         # deja rastro aunque no saliera nada: NEXT MOVES no vuelve a sugerirlo
         hechos = set(entity.properties.get('explorado') or ())
         entity.properties['explorado'] = sorted(hechos | {t.name})
+        pend = set(entity.properties.pop('fallaron', None) or ()) - {t.name}
+        if pend:
+            entity.properties['fallaron'] = sorted(pend)
+    if fila:
+        _alcance.cerrar(fila, ctx.status)
     return ctx
 
 
@@ -236,7 +266,7 @@ def run(t: Transform, entity: Entity, store: Store) -> list:
 
 def run_with_status(t: Transform, entity: Entity, store: Store):
     """Como run() pero devuelve (entidades, status, error), status = 'ok' |
-    'error' | 'empty'. Deja que la UI avise cuando una fuente fallo o fue
+    'error' | 'empty' | 'blocked' (fuera del alcance del caso: no se corrio). Deja que la UI avise cuando una fuente fallo o fue
     baneada, en vez de pintarlo como 'sin resultados'."""
     ctx = _ejecutar(t, entity, store)
     return ctx.emitidas, ctx.status, ctx.error
@@ -259,9 +289,9 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
 
     FAILURE ISOLATION: a transform that *raises* is isolated per-task (run_with_status
     marks it 'error'). A transform that *hangs* (while True, a request without a
-    timeout, a dead-slow endpoint) is bounded by a WALL-CLOCK budget derived from
-    `task_timeout`: when it is exceeded, the stragglers are abandoned as
-    'error: timeout' and the batch returns instead of blocking the whole recon. The
+    timeout, a dead-slow endpoint) gets `task_timeout` seconds from ITS OWN start (or
+    `Transform.tope`, for tools that really take longer): then it is abandoned as
+    'error: timeout' and another worker takes its slot, so the rest of the recon goes on. The
     workers are daemon threads, so they do not block process exit either. (A hung
     worker thread cannot be force-killed in Python, so it keeps running in the background -- hence transforms must still set their own
     request timeouts; this is the safety net, not a substitute.)
@@ -281,7 +311,7 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
 
     def _uno(t):
         type, value, name = t
-        local = Store()
+        local = store.aislado()
         n, status, error = 0, 'ok', None
         try:
             seed = local.create(type, value)
@@ -299,14 +329,13 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
 
     results, total = [], len(tasks)
     workers = max(1, min(max_workers, total))
-    # presupuesto global acotado: aunque un transform ignore su propio timeout, el
-    # recon no se cuelga para siempre. ~task_timeout por "oleada" de workers + margen.
-    oleadas = (total + workers - 1) // workers
-    overall = task_timeout * oleadas + 2   # +slack de planificacion
+    topes = [max(task_timeout, getattr(REGISTRO.by_name(n), 'tope', 0)) for _, _, n in tasks]
+    inicio: dict = {}   # indice -> cuando arranco: el limite es de cada uno, no del lote
     pendientes, hechos = queue.SimpleQueue(), queue.SimpleQueue()
     for i in range(total):
         pendientes.put(i)
     parar = _threading.Event()
+    faltan, abandonados = set(range(total)), set()
 
     def _worker():
         while not parar.is_set():
@@ -314,7 +343,10 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
                 i = pendientes.get_nowait()
             except queue.Empty:
                 return
+            inicio[i] = time.monotonic()
             hechos.put((i, _uno(tasks[i])))
+            if i in abandonados:   # lo dieron por colgado y su lugar ya lo tiene otro
+                return
 
     def _avisar(name, n, status, error):
         results.append((name, n))
@@ -329,17 +361,29 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
     ctx = lock if lock is not None else contextlib.nullcontext()
     with ctx:   # lo que el analista borre DURANTE el batch no debe resucitar al mezclar
         borradas_antes = set(getattr(store, '_borradas', ()))
-    faltan = set(range(total))
-    limite = time.monotonic() + overall
     for _ in range(workers):
         _threading.Thread(target=_worker, daemon=True).start()
     try:
         while faltan:
             try:
                 i, (name, n, status, error, local) = hechos.get(
-                    timeout=max(0, limite - time.monotonic()))
+                    timeout=max(0.05, min([inicio[j] + topes[j] for j in faltan if j in inicio],
+                                          default=time.monotonic() + 1) - time.monotonic()))
             except queue.Empty:
-                break
+                for j in sorted(faltan & set(inicio)):
+                    if time.monotonic() - inicio[j] >= topes[j]:   # colgado: se abandona y otro toma su lugar
+                        abandonados.add(j)
+                        faltan.discard(j)
+                        with ctx:   # el caso recuerda que esta fuente no contesto
+                            e = store.find(*tasks[j][:2])
+                            if e:
+                                e.properties['fallaron'] = sorted(set(e.properties.get('fallaron') or ()) | {tasks[j][2]})
+                        log.warning("run_batch: %s passed its limit (%.0fs), abandoned", tasks[j][2], topes[j])
+                        _avisar(tasks[j][2], 0, 'error', f'timeout (> {topes[j]:.0f}s)')
+                        _threading.Thread(target=_worker, daemon=True).start()
+                continue
+            if i in abandonados:
+                continue   # llego despues de darlo por colgado
             faltan.discard(i)
             with ctx:
                 recien = set(getattr(store, '_borradas', ())) - borradas_antes
@@ -353,11 +397,6 @@ def run_batch(tasks, store: Store, max_workers: int = 8, lock=None,
     finally:
         # no esperamos a los hilos colgados (los que no arrancaron ya no arrancan)
         parar.set()
-    # stragglers: no terminaron dentro del presupuesto -> se abandonan
-    for i in sorted(faltan):
-        name = tasks[i][2]
-        log.warning("run_batch: %s excedio el presupuesto (%.0fs) y se abandona", name, overall)
-        _avisar(name, 0, 'error', f'timeout (> {overall:.0f}s)')
     return results
 
 
@@ -371,7 +410,7 @@ ymail.com icloud.com me.com mac.com aol.com proton.me protonmail.com gmx.com gmx
 yandex.com yandex.ru zoho.com tutanota.com tuta.io fastmail.com hey.com qq.com 163.com""".split())
 
 
-def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
+def en_alcance(seed: Entity, e: Entity, pasivo: bool = True, alcance: dict | None = None) -> bool:
     """Puede el recon encadenado seguir desde `e`? Semilla con dominio (domain,
     subdomain, url, email corporativo): solo hosts/emails/urls bajo SU dominio
     registrable; IPs solo en pasivo (en activo nmap terminaria en CDNs ajenas).
@@ -384,6 +423,9 @@ def en_alcance(seed: Entity, e: Entity, pasivo: bool = True) -> bool:
         return False
     if 'no-dns' in e.tags or 'wildcard' in e.tags:   # nombre muerto/comodin: no gastar presupuesto
         return False
+    if (alcance and alcance['in'] and e.type in ('domain', 'subdomain', 'ip')
+            and not _alcance.decidir(alcance, _alcance.objetivo(e.type, e.value), dns=False)):
+        return True   # lo autorizaron por nombre: se sigue aunque sea otro dominio o una IP
 
     def _host(x):
         if x.type in ('domain', 'subdomain'):
@@ -420,16 +462,16 @@ def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, pre
     ctx = lock if lock is not None else contextlib.nullcontext()
     profundidad = max(1, min(int(profundidad), 4))
     presupuesto = max(1, int(presupuesto))
-    with ctx:
-        seed = store.create(type, value)
+    with ctx:   # solo una semilla NUEVA es del analista: un recon sobre un hallazgo no lo vuelve cierto
+        seed = store.find(type, value) or store.sembrar(type, value)
     frontera, vistos = [seed], {seed.id}
-    gastado, saltos, results = 0, [], []
+    gastado, saltos, results, fuera = 0, [], [], {}
     for n in range(1, profundidad + 1):
         tasks = []
         for e in frontera:
             hechos = set(e.properties.get('explorado') or ()) if n > 1 else set()
             tasks += [(e.type, e.value, t.name) for t in REGISTRO.para_recon(e.type, e.value, con_keys, pasivo, contacto)
-                      if t.name not in hechos]
+                      if t.name not in hechos and not _fuera(store, t, e, fuera)]
         tasks = tasks[:presupuesto - gastado]
         if not tasks:
             break
@@ -443,13 +485,22 @@ def run_recursivo(store: Store, type: str, value: str, profundidad: int = 1, pre
             nuevas = [x for x in store.entities if x.id not in antes]
         saltos.append({'salto': n, 'frontera': len(frontera), 'transforms': len(tasks), 'nuevas': len(nuevas)})
         # con presupuesto escaso, primero hosts (abren mas superficie) y al final las URLs
-        frontera = sorted((x for x in nuevas if x.id not in vistos and en_alcance(seed, x, pasivo)),
+        frontera = sorted((x for x in nuevas if x.id not in vistos and en_alcance(seed, x, pasivo, store.alcance)),
                           key=lambda x: _PRIORIDAD.get(x.type, 9))
         vistos |= {x.id for x in frontera}
         if gastado >= presupuesto or not frontera:
             break
     return {'results': results, 'saltos': saltos, 'transforms': gastado,
-            'agotado': gastado >= presupuesto}
+            'agotado': gastado >= presupuesto, 'fuera': fuera}
+
+
+def _fuera(store, t, e, fuera: dict) -> bool:
+    """El alcance del caso no deja que `t` toque `e`: no gasta presupuesto y queda dicho en `fuera`."""
+    if not store.alcance or not _alcance.contacta(t) or not (
+            motivo := _alcance.decidir(store.alcance, _alcance.objetivo_de(t, e.type, e.value), dns=False)):
+        return False
+    fuera.setdefault(e.value, motivo)
+    return True
 
 
 @dataclass

@@ -9,11 +9,13 @@ run_tool, _rotating_key, caches...) se leen en tiempo de llamada, igual que cuan
 estos transforms vivian dentro del monolito (y los monkeypatch de los tests sobre
 obsidian_web siguen aplicando)."""
 import sys
+import contextvars
 import datetime
 import html
 import os
 import re
 import threading
+import time
 from urllib.parse import parse_qs
 from core.transforms import transform
 from core.imagen import reverse_links, facial_links
@@ -105,6 +107,11 @@ def _t_buckets(entity, ctx):
         return
     variants = [base, f'{base}-backup', f'{base}-dev', f'{base}-prod', f'{base}-staging',
                  f'{base}-assets', f'{base}-media', f'backup-{base}', f'dev-{base}', f'assets-{base}']
+    # una cuenta de Azure que no existe no tiene DNS: preguntarlo en lote evita esperar cada nombre
+    try:
+        sin_azure = {n.split('.')[0] for n, rr in W._dig_lote([f'{b}.blob.core.windows.net' for b in variants], 'A').items() if not rr}
+    except Exception:   # con Tor/proxy no hay dig: se prueba cada una por HTTP
+        sin_azure = set()
     found, lock = {}, threading.Lock()
     probes = {'ok': 0}   # H4: cuantas sondas obtuvieron respuesta (no excepcion)
     def _chk(bucket):
@@ -112,9 +119,15 @@ def _t_buckets(entity, ctx):
         for url in (f'https://{bucket}.s3.amazonaws.com',
                     f'https://storage.googleapis.com/{bucket}',
                     f'https://{bucket}.blob.core.windows.net/{bucket}?restype=container&comp=list'):
+            if 'windows.net' in url and bucket in sin_azure:
+                continue
             try:
                 r = W.SESSION.get(url, timeout=5)
             except Exception:
+                continue
+            # el almacen contesta en XML (o 400/404); 429, 5xx o una pagina web no dicen si existe
+            xml = '<?xml' in (r.text or '')[:200]
+            if not (xml or r.status_code in (400, 404)) or r.status_code == 429 or r.status_code >= 500:
                 continue
             with lock:
                 probes['ok'] += 1
@@ -122,7 +135,7 @@ def _t_buckets(entity, ctx):
             # (private). A non-existent name returns 404 -> NOT recorded, so the
             # bucket graph isn't inflated with names that simply don't exist.
             azure_existe = 'windows.net' in url and r.status_code == 404 and 'ContainerNotFound' in (r.text or '')
-            if r.status_code in (200, 403) or azure_existe:
+            if (xml and r.status_code in (200, 403)) or azure_existe:
                 with lock:
                     found[bucket] = {'url': url, 'public': r.status_code == 200,
                                      'access': 'public' if r.status_code == 200 else 'private'}
@@ -130,11 +143,15 @@ def _t_buckets(entity, ctx):
     ths = [threading.Thread(target=_chk, args=(b,)) for b in variants]
     for t in ths:
         t.start()
+    limite = time.monotonic() + 30   # uno solo para todos: antes eran 15 s por nombre
     for t in ths:
-        t.join(timeout=15)
+        t.join(timeout=max(0, limite - time.monotonic()))
     if probes['ok'] == 0:
         raise RuntimeError('no cloud provider answered -- buckets not checked')
-    for bucket, info in found.items():
+    entity.properties['buckets_checked'] = f'{sum(not t.is_alive() for t in ths)} of {len(ths)} names'
+    with lock:
+        listos = dict(found)
+    for bucket, info in listos.items():
         # el nombre solo COINCIDE: cualquiera pudo crear 'acme-backup'; no es prueba de dueno
         b = ctx.emit('bucket', bucket, label=f"bucket ({info['access']})",
                      url=info['url'], publico=info['public'], access=info['access'],
@@ -182,7 +199,8 @@ def _t_takeover(entity, ctx):
                 except Exception:
                     pass
                 return
-    ths = [threading.Thread(target=_chk, args=(s, rr[0])) for s, rr in cnames.items() if rr]
+    # copy_context: un hilo nuevo no hereda el alcance que rige esta corrida
+    ths = [threading.Thread(target=contextvars.copy_context().run, args=(_chk, s, rr[0])) for s, rr in cnames.items() if rr]
     for t in ths:
         t.start()
     for t in ths:
@@ -241,6 +259,9 @@ def _t_github_sec(entity, ctx):
     fulls = [r.get('full_name', '') for r in repos[:10] if r.get('full_name')]
     for full in fulls:
         ctx.emit('repo', full, label='repo')
+    if fulls:   # sin esto "vacio" se leia "no hay secretos en su GitHub"
+        entity.properties['github_sec_scope'] = (f'only the last 3 commits (5 files each) of {len(fulls)} repos; '
+                                                 'for the whole history use gitleaks or trufflehog')
 
     def _get(url):
         return W.SESSION.get(url, headers=hdr, timeout=8)
@@ -319,7 +340,9 @@ def _t_darkweb(entity, ctx):
     if r.status_code != 200:
         raise RuntimeError(f'Ahmia HTTP {r.status_code} -- could not check')
     if '/search' not in W.urlparse(r.url).path:   # rechaza la busqueda mandando a su portada
-        raise RuntimeError('Ahmia redirected outside /search -- NOT searched')
+        # Ahmia no quiere programas en /search (robots.txt + token): no se le da la vuelta
+        entity.properties['darkweb_search'] = f'https://ahmia.fi/search/?q={_q(entity.value)}'
+        raise RuntimeError('Ahmia only lets people search -- NOT searched. Type it yourself at https://ahmia.fi')
     n = 0
     for m in re.finditer(r'<h4[^>]*><a href="([^"]+)"[^>]*>([^<]+)</a>', r.text, re.DOTALL):
         href = html.unescape(m.group(1))
@@ -382,6 +405,12 @@ def _t_render_js(entity, ctx):
                        'you are authorized to test')
 def _t_exposed_files(entity, ctx):
     base = f'https://{entity.value}'
+    try:
+        W._fetch_seguro(base, timeout=8)
+    except W.requests.ConnectionError:   # sin https: los sitios viejos solo tienen http
+        base = f'http://{entity.value}'
+    except Exception as _e:
+        W.log.debug('exposed_files %s: %s', base, _e)
     ok = 0   # H4: si NINGUNA ruta obtuvo respuesta (o un WAF contesta 403/429 a todo),
              # no se reviso nada -> error. Una ruta suelta que falla solo se salta.
     for path in W._EXPOSED_PATHS:
@@ -417,11 +446,17 @@ def _t_secret_scan(entity, ctx):
         corpus = (W._fetch_ok(entity.value, timeout=10).text or '')[:500000]
     except Exception as _e:
         raise RuntimeError(f'could not download {entity.value} -- not scanned, NOT "no secrets": {_e}')
-    for src in re.findall(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', corpus)[:8]:
+    fuera = 0
+    for src in ctx.primeros(re.findall(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', corpus), 8):
         try:
             corpus += '\n' + (W._fetch_seguro(W.urljoin(entity.value, src), timeout=8).text or '')[:300000]
+        except W._alcance.FueraDeAlcance:
+            fuera += 1
         except Exception:
             continue
+    entity.properties.pop('secret_scan_unchecked', None)
+    if fuera:
+        entity.properties['secret_scan_unchecked'] = f'{fuera} script(s) on hosts out of the scope'
     seen = set()
     for label, rx in W._SECRET_RE:
         for val in rx.findall(corpus):
@@ -437,7 +472,7 @@ def _t_secret_scan(entity, ctx):
                 return
 
 
-@transform(input='file', outputs=(), name='yara_bulk', local=True,
+@transform(input='file', outputs=(), name='yara_bulk', tope=610, local=True,
            description='Scans a file or folder with YARA rules from ~/.obsidian/yara/*.yar (local only, one multithreaded pass)')
 def _t_yara_bulk(entity, ctx):
     import glob

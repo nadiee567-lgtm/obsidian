@@ -46,13 +46,29 @@ def available():
         return False
 
 
+def installed_model(quiero):
+    """`quiero` if Ollama has it; otherwise one it does have. The default (7b) is not
+    on every machine, and asking for a missing model is a bare 404. A model the user
+    chose by hand is never swapped. No model at all -> raises with the command to run."""
+    try:
+        hay = [m['name'] for m in _S.get(f'{OLLAMA}/api/tags', timeout=3).json().get('models', [])]
+    except Exception:
+        return quiero   # sin lista no se decide nada: que falle la peticion real
+    if quiero in hay or f'{quiero}:latest' in hay or os.environ.get('OBSIDIAN_MODELO_IA') == quiero:
+        return quiero
+    hay = [m for m in hay if 'embed' not in m]
+    if not hay:
+        raise RuntimeError(f'Ollama has no model installed. Run: ollama pull {quiero}')
+    return next((m for m in ('qwen2.5:7b', 'qwen2.5:3b', 'qwen2.5:1.5b') if m in hay), hay[0])
+
+
 def ask(prompt, sistema=None, max_tokens=300, temp=0.4, modelo=None):
     """The ONLY function that talks to the AI. Returns text (or raises if Ollama
     does not respond -- the caller decides how to degrade).
 
     If OBSIDIAN_NEXO is active (and `modelo` is not forced), it routes to the best
     local model for the task (step 168), without touching the callers."""
-    m = modelo or (pick_model(f'{sistema or ""} {prompt}') if NEXO else MODELO)
+    m = installed_model(modelo or (pick_model(f'{sistema or ""} {prompt}') if NEXO else MODELO))
     mensajes = ([{'role': 'system', 'content': sistema}] if sistema else [])
     mensajes.append({'role': 'user', 'content': prompt})
     r = _S.post(f'{OLLAMA}/api/chat', json={

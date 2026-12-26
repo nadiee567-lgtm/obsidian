@@ -22,7 +22,7 @@ log = logging.getLogger("obsidian.monitor")
 
 # contabilidad interna y texto del analista: no son cambios del objetivo
 # contadores que cambian con DNS inestable: darian alertas falsas
-_IGNORADAS = {'explorado', 'nota', 'takeover_checked', 'typosquat_checked', 'yara_no_leidos'}
+_IGNORADAS = {'explorado', 'fallaron', 'nota', 'takeover_checked', 'typosquat_checked', 'yara_no_leidos'}
 
 
 def _estable(v) -> str:
