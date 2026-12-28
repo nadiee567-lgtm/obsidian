@@ -249,3 +249,13 @@ def test_un_cve_se_agrega_a_mano_y_uno_mal_escrito_no():
     from core.modelo import Entity
     assert Entity('cve', 'CVE-2026-145459').well_formed() and Entity('cve', 'cve-2021-44228').well_formed()
     assert not Entity('cve', 'log4shell').well_formed()
+
+
+def test_el_icono_no_es_la_pagina_a_la_que_se_vuelve_tras_entrar():
+    import obsidian_web as W
+    c = W.app.test_client()
+    c.get('/v2')
+    c.get('/favicon.ico')
+    c.get('/v2/es.js', headers={'Sec-Fetch-Dest': 'script'})
+    with c.session_transaction() as s:
+        assert s['next'] == '/v2'

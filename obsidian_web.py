@@ -276,7 +276,8 @@ def _require_auth():
         return
     if request.path.startswith('/api/'):
         return jsonify({'error': 'Not authenticated'}), 401
-    session['next'] = request.path
+    if request.headers.get('Sec-Fetch-Dest', 'document') == 'document' and request.path != '/favicon.ico':
+        session['next'] = request.path   # solo paginas: el icono que pide solo el navegador dejaba en un 404 tras entrar
     return redirect('/login')
 
 @app.before_request

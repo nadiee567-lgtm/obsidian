@@ -6,6 +6,12 @@ to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.3.1] - unreleased
+
+### Fixed
+- After logging in, some browsers landed on "Not Found": the icon they ask for on their own was saved
+  as the page to go back to. Only real pages are remembered now.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added
