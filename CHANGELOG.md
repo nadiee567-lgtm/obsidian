@@ -17,6 +17,7 @@ to follow [Semantic Versioning](https://semver.org/).
 - With a `socks5://` proxy, or the repeater over Tor, the names you look up no longer go through your own DNS.
 - A username that starts with `-` could be read as an option by the tools it was sent to.
 - One broken character in the log of contacts stopped the whole case from being saved.
+- Names inside boxes (companies, breaches, countries) were light text on a light color; now they can be read.
 
 ## [2.3.0] - 2026-12-26
 

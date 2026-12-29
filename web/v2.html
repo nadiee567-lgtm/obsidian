@@ -585,6 +585,8 @@ const COLOR={target:'#a98b62',domain:'#6f8aa8',subdomain:'#89a0b5',ip:'#a86a70',
 const SHAPE={target:'star',ip:'diamond',email:'triangle',user:'hexagon',org:'box',country:'box',
   port:'square',cve:'triangleDown',tech:'dot',platform:'dot',repo:'dot',wallet:'diamond',
   credential:'triangleDown',asn:'box',place:'square'};
+// una caja lleva el texto dentro: claro sobre su color no se leia
+const letra=t=>SHAPE[t]==='box'?'#0b0d12':'#b8bcc4';
 const SEVCOLOR={critical:'#f7768e',high:'#ff9e64',medium:'#e0af68',low:'#7dcfff'};
 const $=s=>document.querySelector(s);
 // Cada pestana trabaja en SU caso ('~' = efimero): se manda en cada peticion propia, asi que
@@ -738,7 +740,7 @@ async function pintarGrafo(){   // -> false si no se pudo cargar (ya lo dejo dic
   nodes.update(g.entities.map(e=>{
     const nodo={id:e.id,label:e.value.length>26?e.value.slice(0,26)+'…':e.value,
       color:{background:COLOR[e.type]||'#8b8b98',border:'#0b0d12'},shape:SHAPE[e.type]||'dot',
-      opacity:1,font:{color:'#b8bcc4'},shapeProperties:{borderDashes:false},   // el espejo los cambia: aqui vuelven a su sitio
+      opacity:1,font:{color:letra(e.type)},shapeProperties:{borderDashes:false},   // el espejo los cambia: aqui vuelven a su sitio
       title:e.type+': '+e.value,size:14+Math.min(26,4*Math.sqrt(grado[e.id]||0)),   // mas conexiones = mas grande
       tipoNodo:e.type,hoja:(grado[e.id]||0)<=1,...cerca[e.id]};
     if(e.tags&&e.tags.length) nodo.color.border=SEVCOLOR.critical;   // highlight entities that have tags
@@ -845,7 +847,7 @@ function pintarEspejo(){
   const r=_esp.rota;
   nodes.update(nodes.getIds().filter(id=>entMap[id]).map(id=>{
     const x=_esp.d.entidades[id], n=NIVEL[x?x.nivel:'guess'], cae=r&&r.caen.has(id), rota=r&&r.id===id;
-    return {id,opacity:cae?.08:n[2],font:{color:cae?'#4a4f58':'#b8bcc4'},shapeProperties:{borderDashes:n[2]<1?[4,3]:false},
+    return {id,opacity:cae?.08:n[2],font:{color:cae?'#4a4f58':letra(entMap[id].type)},shapeProperties:{borderDashes:n[2]<1?[4,3]:false},
       color:{background:cae?'#4a4f58':(COLOR[entMap[id].type]||'#8b8b98'),border:rota?'#f7768e':n[1]},
       title:entMap[id].type+': '+entMap[id].value+'\n'+n[0]+(x&&x.caen?' · '+x.caen+_t(' depend on it'):'')};
   }));
