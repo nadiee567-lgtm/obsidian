@@ -6,7 +6,7 @@ to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [2.3.1] - unreleased
+## [2.3.1] - 2026-12-29
 
 ### Fixed
 - After logging in, some browsers landed on "Not Found": the icon they ask for on their own was saved
