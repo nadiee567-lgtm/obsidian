@@ -1095,11 +1095,11 @@ def _pastes_github(entity):
     token = _rotating_key('github') or os.environ.get('GITHUB_TOKEN', '')
     if not token:
         raise RuntimeError('GitHub code search needs GITHUB_TOKEN (free) -- NOT searched')
-    d = _get_json('GitHub code search', 'https://api.github.com/search/code',
-                  params={'q': f'"{entity.value}" (password OR secret OR api_key OR token)', 'per_page': 10},
-                  headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'},
-                  timeout=12)
-    n = d.get('total_count')
+    # una pregunta por palabra: con parentesis la API contesta 422, y sin ellos lee OR como AND
+    n = max(_get_json('GitHub code search', 'https://api.github.com/search/code',
+                      params={'q': f'"{entity.value}" {palabra}', 'per_page': 1},
+                      headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json'},
+                      timeout=12).get('total_count') or 0 for palabra in ('password', 'secret', 'token'))
     if n:
         entity.properties['github_mentions'] = n
         entity.tag('github-mentioned')
@@ -2233,7 +2233,8 @@ def api_v2_distro_run():
         return _error('unknown toolset', 404)
     tool, arg = str(d.get('tool', '')), str(d.get('arg', ''))
     filas = []
-    for blanco, que in _blancos(arg):
+    plantilla = next((t for g in cat.values() for t in g if t['id'] == tool), {})
+    for blanco, que in _blancos(arg, plantilla):
         fila, err = _tocar(f'{d.get("distro", "").lower()}:{tool}', blanco, que, d)
         if err:
             for f in filas:   # no se corre nada
@@ -2249,17 +2250,28 @@ def api_v2_distro_run():
     return jsonify(r)
 
 
-def _blancos(arg):
+_PIDE_RED = re.compile(r'https?:|domain|\bIP\b|\d/\d+$', re.I)
+
+
+def _blancos(arg, plantilla=None):
     """Los hosts, IPs y redes que hay en el argumento de una herramienta. Un archivo de muestras no
-    es un objetivo aunque 'mal.exe' tenga forma de dominio."""
-    r = []
-    for x in arg.replace(',', ' ').split():
+    es un objetivo aunque 'mal.exe' tenga forma de dominio. Si la herramienta sale a la red, lo que no se
+    entiende ('127.1', '10.0.0-3.1', 'localhost') tambien es un blanco: (texto, None), que un alcance bloquea."""
+    r, p = [], plantilla or {}
+    red_ = bool(_PIDE_RED.search(p.get('placeholder') or '')) and '{arg}' in p.get('cmd', '')
+    solo_el_primero = bool(re.match(r'IP (port|user)', p.get('placeholder') or ''))   # nc 1.2.3.4 80
+    for n, x in enumerate(arg.replace(',', ' ').split()):
         if os.path.exists(os.path.join(SAMPLES_DIR, x)):
             continue
+        dudoso = red_ and not (n and solo_el_primero)
+        if '://' not in x and '@' in x:   # psexec: dominio/usuario:clave@1.2.3.4. La clave no va a la bitacora
+            x = x.rpartition('@')[2]
         host = x if '://' in x or re.fullmatch(r'[\d./:a-fA-F]+/\d+', x) else x.split('/')[0]
         try:
             limpia = _alcance.entrada(re.sub(r'^(\w+://[^/?#]+).*', r'\1', re.sub(r':\d+(?=/|$)', '', host)))
         except ValueError:
+            if dudoso:
+                r.append((x[:200], None))
             continue
         redes = _alcance._redes(limpia)
         r += [(limpia, red) for red in redes] or [(limpia, limpia)]
@@ -2870,7 +2882,7 @@ def _rotate_proxy():
     pool = _PROXIES['pool']
     if not pool:
         return None
-    p = pool[_PROXIES['i'] % len(pool)]
+    p = re.sub(r'^socks5://', 'socks5h://', pool[_PROXIES['i'] % len(pool)])   # socks5:// le cuenta los nombres al DNS de casa
     _PROXIES['i'] += 1
     SESSION.proxies = {'http': p, 'https': p}
     SESSION.cookies.clear()   # una cookie compartida enlazaria las salidas del pool
@@ -4061,9 +4073,6 @@ def api_v2_repeater():
     url = (d.get('url') or '').strip()
     if '://' not in url:
         url = 'https://' + url
-    _ssrf_ip = _public_ip(url)
-    if _ssrf_ip is None:
-        return _error('URL blocked (SSRF): internal/private/loopback or disallowed scheme', 400)
     headers = {}
     raw_h = d.get('headers')
     if isinstance(raw_h, dict):
@@ -4078,6 +4087,10 @@ def api_v2_repeater():
         _opsec_guard()
     except ValueError as e:
         return jsonify({'error': str(e)}), 200
+    # con Tor/proxy el nombre lo resuelve el otro lado: preguntarlo aqui se lo decia al DNS de casa
+    _ssrf_ip = None if SESSION.proxies else _public_ip(url)
+    if not (_public_url_sin_dns(url) if SESSION.proxies else _ssrf_ip):
+        return _error('URL blocked (SSRF): internal/private/loopback or disallowed scheme', 400)
     fila, err = _tocar(f'repeater {method}', url[:500], _alcance.objetivo('url', url), d)
     if err:
         return err
@@ -4085,7 +4098,7 @@ def api_v2_repeater():
     _p = urlparse(url)
     _port = _p.port or (443 if _p.scheme == 'https' else 80)
     try:
-        with pin_host(_p.hostname, _port, _ssrf_ip):  # pin vs DNS rebinding (seg #4)
+        with pin_host(_p.hostname, _port, _ssrf_ip) if _ssrf_ip else contextlib.nullcontext():  # pin vs DNS rebinding (seg #4)
             r = SESSION.request(method, url, headers=headers or None,
                                 data=(d.get('body') or None), timeout=20, allow_redirects=False)
         _alcance.cerrar(fila, f'HTTP {r.status_code}')

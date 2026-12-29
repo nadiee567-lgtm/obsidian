@@ -11,6 +11,12 @@ to follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - After logging in, some browsers landed on "Not Found": the icon they ask for on their own was saved
   as the page to go back to. Only real pages are remembered now.
+- `pastes_github` never worked: GitHub rejected its query. It asks one word at a time now.
+- Scope: `::ffff:1.2.3.4` is the same address as `1.2.3.4`, and a tool that goes out to the network no
+  longer runs on a target the scope cannot read (`127.1`, `localhost`).
+- With a `socks5://` proxy, or the repeater over Tor, the names you look up no longer go through your own DNS.
+- A username that starts with `-` could be read as an option by the tools it was sent to.
+- One broken character in the log of contacts stopped the whole case from being saved.
 
 ## [2.3.0] - 2026-12-26
 

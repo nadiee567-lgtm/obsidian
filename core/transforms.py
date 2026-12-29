@@ -161,6 +161,8 @@ class Context:
             return None
         if ent.type in ('ip', 'email') and not ent.well_formed():
             return None
+        if ent.type == 'user' and ent.value.startswith('-'):   # un perfil ajeno puede llamarse '--proxy': sherlock lo leeria como opcion
+            return None
         viva = self.store.add(ent)
         viva.note_provenance(self._nombre, input_id=self.input.id)
         if viva.id != self.input.id:   # la fuente devolvio el mismo dato: no es un enlace

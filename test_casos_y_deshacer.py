@@ -259,3 +259,32 @@ def test_el_icono_no_es_la_pagina_a_la_que_se_vuelve_tras_entrar():
     c.get('/v2/es.js', headers={'Sec-Fetch-Dest': 'script'})
     with c.session_transaction() as s:
         assert s['next'] == '/v2'
+
+
+def test_arreglos_de_seguridad_de_la_2_3_1(monkeypatch, tmp_path):
+    import dataclasses
+    import ipaddress
+    import obsidian_web as W
+    from core import alcance
+    from core.modelo import Store
+    from core.persistencia import record_event, save_store
+    from core.transforms import REGISTRO, run_with_status
+    a, red = {'in': ['1.2.3.0/24'], 'out': ['1.2.3.4']}, ipaddress.ip_network
+    assert alcance.decidir(a, red('::ffff:1.2.3.4/128')) == alcance.decidir(a, red('1.2.3.4/32')) != ''
+    nmap = {'placeholder': 'IP / domain', 'cmd': 'nmap {arg}'}
+    assert W._blancos('127.1', nmap) == [('127.1', None)]
+    monkeypatch.setitem(W._PROXIES, 'pool', ['socks5://p:1080'])
+    monkeypatch.setattr(W.SESSION, 'proxies', {})
+    assert W._rotate_proxy() == 'socks5h://p:1080'
+    s = Store()
+    falso = dataclasses.replace(REGISTRO.by_name('gravatar'), fn=lambda e, c: c.emit('user', '--proxy=http://malo'), toca_objetivo=False)
+    run_with_status(falso, s.create('email', 'a@b.com'), s)
+    assert not s.of_type('user')
+    f = str(tmp_path / 'c.db')
+    save_store(s, f)
+    record_event(f, 'x', 'medio \ud83d', 0)
+    preguntas = []
+    monkeypatch.setattr(W, '_rotating_key', lambda x: 'k')
+    monkeypatch.setattr(W, '_get_json', lambda n, u, params=None, **k: preguntas.append(params['q']) or {'total_count': 1})
+    run_with_status(REGISTRO.by_name('pastes_github'), s.create('domain', 'x.com'), s)
+    assert preguntas and not any('(' in q for q in preguntas)

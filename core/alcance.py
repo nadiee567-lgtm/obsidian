@@ -142,6 +142,8 @@ def decidir(alcance: dict | None, que, dns: bool = True) -> str:
         if not alcance['in'] or any(que == x or (x.startswith('*.') and que.endswith(x[1:])) for x in alcance['in']):
             return ''
         return f'{que} is not in the scope (to allow it add {que} or *.{registrable(que)})'
+    if que.version == 6 and que.prefixlen >= 96 and (v4 := que.network_address.ipv4_mapped):
+        que = ipaddress.ip_network(f'{v4}/{que.prefixlen - 96}')   # ::ffff:1.2.3.4 ES 1.2.3.4
     if r := next((r for r in _todas(alcance['out']) if r.version == que.version and r.overlaps(que)), None):
         return f'{_corta(que)} is excluded by {r}'
     if not alcance['in']:
@@ -154,7 +156,8 @@ def decidir(alcance: dict | None, que, dns: bool = True) -> str:
 
 def _cabe(ip, red) -> bool:
     try:
-        return ipaddress.ip_address(ip) in red
+        ip = ipaddress.ip_address(ip)
+        return (getattr(ip, 'ipv4_mapped', None) or ip) in red
     except ValueError:
         return False
 

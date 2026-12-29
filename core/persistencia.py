@@ -270,13 +270,18 @@ def _connect(db_path):
 _COLS = 'id,type,value,properties,sources,tags,provenance,confidence,created'
 
 
+def _texto(s):
+    """SQLite no acepta medio emoji (surrogate suelto): uno solo impedia guardar TODO el caso."""
+    return s.encode('utf-8', 'replace').decode('utf-8') if isinstance(s, str) else s
+
+
 def _fila(e) -> tuple:
     return (e.id, e.type, e.value,
             json.dumps(e.properties, default=str),
             json.dumps(sorted(e.sources)),
             json.dumps(sorted(e.tags)),
             json.dumps(e.provenance, default=str),
-            e.confidence, e.created)
+            e.confidence, _texto(e.created))
 
 
 def _huella_archivo(db_path):
@@ -362,7 +367,7 @@ _CONTACTO = ('id', 'ts', 'tool', 'target', 'verdict', 'note', 'status', 'ended')
 
 def _escribir_contactos(con, filas) -> None:
     con.executemany(f"INSERT OR REPLACE INTO contacts ({','.join(_CONTACTO)}) VALUES (?,?,?,?,?,?,?,?)",
-                    [tuple(c[k] for k in _CONTACTO) for c in filas])
+                    [tuple(_texto(c[k]) for k in _CONTACTO) for c in filas])
 
 
 def _leer_alcance(con) -> dict | None:
@@ -406,7 +411,7 @@ def record_event(db_path: str, transform: str, input_: str, outputs: int) -> Non
     with con:
         con.execute(
             "INSERT INTO history (ts,transform,input,outputs) VALUES (?,?,?,?)",
-            (datetime.datetime.now().isoformat(timespec='seconds'), transform, input_, outputs),
+            (datetime.datetime.now().isoformat(timespec='seconds'), transform, _texto(input_), outputs),
         )
     con.close()
 

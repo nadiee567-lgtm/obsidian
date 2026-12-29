@@ -178,7 +178,7 @@ def test_repetidor_y_herramientas_del_host(cl, monkeypatch):
     cl.post('/api/v2/workspaces', json={'name': 'uno'})
     cl.post('/api/v2/scope', json={'in': ['acme.com', '10.0.0.0/24']})
     assert cl.post('/api/v2/repeater', json={'url': 'https://otro.com/a?b=1'}).status_code == 403
-    for arg, ok in (('acme.com', 1), ('https://otro.com/x', 0), ('10.0.0.0/25', 1), ('10.0.0.0/16', 0), ('10.0.0.5:80', 1), ('hola', 1)):
+    for arg, ok in (('acme.com', 1), ('https://otro.com/x', 0), ('10.0.0.0/25', 1), ('10.0.0.0/16', 0), ('10.0.0.5:80', 1), ('hola', 0)):
         n = len(corridas)
         r = cl.post('/api/v2/distro/run', json={'distro': 'kali', 'tool': 'nmap', 'arg': arg})
         assert (r.status_code == 200, len(corridas) - n) == (bool(ok), ok), arg
